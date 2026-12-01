@@ -120,6 +120,12 @@ namespace
 				return;
 			}
 		}
+		const FString Names = PlaytestRefusal::RefusedNames(Function, Parms);
+		if (!Names.IsEmpty())
+		{
+			Bridge.RespondError(Id, Names, Refusal);
+			return;
+		}
 		Object->ProcessEvent(Function, Parms);
 		TSharedRef<FJsonObject> Result = MakeShared<FJsonObject>();
 		for (TFieldIterator<FProperty> It(Function); It && It->HasAnyPropertyFlags(CPF_Parm); ++It)

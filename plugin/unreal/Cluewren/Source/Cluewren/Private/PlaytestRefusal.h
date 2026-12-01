@@ -7,6 +7,7 @@
 #include "Dom/JsonValue.h"
 
 class FProperty;
+class UFunction;
 class UObject;
 
 namespace PlaytestRefusal
@@ -22,6 +23,9 @@ namespace PlaytestRefusal
 	FString Refused(const UObject* Object, FName Member, EOp Op);
 
 	FString RefusedValue(const FProperty* Property, const void* ValuePtr);
+
+	/** Why a call with these arguments would have the engine make a name of text too long for one, or "". */
+	FString RefusedNames(const UFunction* Function, const void* Parms);
 
 	bool DataPath(const FString& Path);
 

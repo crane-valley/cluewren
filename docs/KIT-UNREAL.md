@@ -13,8 +13,9 @@ their properties, protected and Blueprint variables included. The editor's own m
 network, console commands, calls and property writes by name, bound delegates, the project's settings and anything under
 `.cluewren` answer 403 "... is refused": read the project with your own tools. Of the engine's own functions `game.Call`
 reaches those Blueprints can call, and none that is a console command (CheatManager's cheats among them) or an RPC; the
-game's own functions, Blueprint or C++, are all in reach. On a class default object (`Default__...`) and on the user's
-settings objects (GameUserSettings) only static functions and getters are called. `game.Describe(path)` lists its class, properties and
+game's own functions, Blueprint or C++, are all in reach. On the default object (`Default__...`) of a class that keeps
+settings in the config files, on the user's settings objects (GameUserSettings) and on what those own (a key profile) only
+static functions and getters are called. `game.Describe(path)` lists its class, properties and
 Blueprint-callable functions with their arguments. Static library functions go to class default objects, as
 `game.Ret("/Script/Engine.Default__GameplayStatics", "GetPlayerCharacter", new { WorldContextObject = await game.World(),
 PlayerIndex = 0 })`. A rotation is `{"Pitch","Yaw","Roll"}` in degrees. A destroyed actor can still be read until garbage

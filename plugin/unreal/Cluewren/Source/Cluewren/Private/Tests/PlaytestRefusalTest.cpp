@@ -187,6 +187,21 @@ bool FCluewrenRcRefusalTest::RunTest(const FString& Parameters)
 	{
 		Refuses(TEXT("C4 PythonScriptLibrary"), Python->GetDefaultObject(), TEXT("ExecutePythonCommand"), EOp::Call);
 	}
+	// The same shape with the property's name as a string: only the Remote Control plugin has it.
+	if (UClass* Remote = FindObject<UClass>(nullptr, TEXT("/Script/RemoteControl.RemoteControlFunctionLibrary")))
+	{
+		for (const TCHAR* Each : {TEXT("ApplyColorWheelDelta"), TEXT("ApplyColorGradingWheelDelta")})
+		{
+			if (TestNotNull(FString::Printf(TEXT("RemoteControlFunctionLibrary.%s exists"), Each), Remote->FindFunctionByName(Each)))
+			{
+				Refuses(FString::Printf(TEXT("C4 RemoteControlFunctionLibrary.%s"), Each), Remote->GetDefaultObject(), Each, EOp::Call);
+			}
+		}
+	}
+	else
+	{
+		AddInfo(TEXT("RemoteControlFunctionLibrary isn't loaded here: a property's name as a string is not tried"));
+	}
 
 	TestTrue(TEXT("C5 UnrealEd is flagged editor-only"), PlaySettings->GetPackage()->HasAnyPackageFlags(PKG_EditorOnly));
 	Refuses(TEXT("C5 EditorEngine"), Class(TEXT("/Script/UnrealEd.EditorEngine")), nullptr, EOp::Argument);
@@ -243,11 +258,19 @@ bool FCluewrenRcRefusalTest::RunTest(const FString& Parameters)
 	}
 	// A Blueprint's function is judged as the Blueprint declares it, not as the engine declares what it overrides.
 	UClass* Sky = LoadObject<UClass>(nullptr, TEXT("/Engine/EngineSky/BP_Sky_Sphere.BP_Sky_Sphere_C"));
-	const UFunction* Script = Sky ? Sky->FindFunctionByName(TEXT("UserConstructionScript")) : nullptr;
+	UFunction* Script = Sky ? Sky->FindFunctionByName(TEXT("UserConstructionScript")) : nullptr;
 	if (TestTrue(TEXT("BP_Sky_Sphere has a construction script of its own"), Script && Script->GetOwnerClass() == Sky))
 	{
 		Allows(TEXT("a Blueprint's own UserConstructionScript"), Sky, TEXT("UserConstructionScript"), EOp::Call);
 		Refuses(TEXT("C4 Actor.UserConstructionScript"), Class(TEXT("/Script/Engine.Actor")), TEXT("UserConstructionScript"), EOp::Call);
+		// Compiling a Blueprint keeps its class object and makes its functions anew: an answer given for a name is good
+		// for the function the name stood for then. Here the Blueprint loses its function, as a compile without it would.
+		Sky->RemoveFunctionFromFunctionMap(Script);
+		Sky->ClearFunctionMapsCaches();
+		Refuses(TEXT("C4 the engine's UserConstructionScript, once the Blueprint has none"), Sky, TEXT("UserConstructionScript"), EOp::Call);
+		Sky->AddFunctionToFunctionMap(Script, Script->GetFName());
+		Sky->ClearFunctionMapsCaches();
+		Allows(TEXT("the Blueprint's own UserConstructionScript, once it has one again"), Sky, TEXT("UserConstructionScript"), EOp::Call);
 	}
 	Open.Sort();
 	AddInfo(FString::Printf(TEXT("%d engine functions are console commands, RPCs or out of Blueprints' reach"), Closed));
@@ -324,6 +347,40 @@ bool FCluewrenRcRefusalTest::RunTest(const FString& Parameters)
 		Allows(TEXT("C8 GameUserSettings.GetScreenResolution"), Instance, TEXT("GetScreenResolution"), EOp::Call);
 		Allows(TEXT("C8 GameUserSettings.GetGameUserSettings, static"), UserSettings->GetDefaultObject(), TEXT("GetGameUserSettings"),
 			EOp::Call);
+		// A getter's name that comes to stand for a function that changes the settings, as it does when a Blueprint
+		// settings class is compiled with the function no longer pure.
+		UFunction* Getter = UserSettings->FindFunctionByName(TEXT("GetScreenResolution"));
+		UFunction* Setter = UserSettings->FindFunctionByName(TEXT("ApplySettings"));
+		if (TestTrue(TEXT("GameUserSettings has GetScreenResolution and ApplySettings"), Getter && Setter))
+		{
+			UserSettings->AddFunctionToFunctionMap(Setter, Getter->GetFName());
+			UserSettings->ClearFunctionMapsCaches();
+			Refuses(TEXT("C8 a getter's name, once it stands for a function that changes the settings"), Instance,
+				TEXT("GetScreenResolution"), EOp::Call);
+			UserSettings->AddFunctionToFunctionMap(Getter, Getter->GetFName());
+			UserSettings->ClearFunctionMapsCaches();
+			Allows(TEXT("C8 GameUserSettings.GetScreenResolution, once it is the getter again"), Instance, TEXT("GetScreenResolution"),
+				EOp::Call);
+		}
+	}
+	// What a settings object owns is its settings too: the key profile holds the user's key bindings.
+	UClass* InputUserSettings = FindObject<UClass>(nullptr, TEXT("/Script/EnhancedInput.EnhancedInputUserSettings"));
+	UClass* KeyProfile = FindObject<UClass>(nullptr, TEXT("/Script/EnhancedInput.EnhancedPlayerMappableKeyProfile"));
+	if (InputUserSettings && KeyProfile)
+	{
+		UObject* Owned = NewObject<UObject>(NewObject<UObject>(GetTransientPackage(), InputUserSettings), KeyProfile);
+		TestNotNull(TEXT("EnhancedPlayerMappableKeyProfile.ResetToDefault exists"), KeyProfile->FindFunctionByName(TEXT("ResetToDefault")));
+		Refuses(TEXT("C8 a key profile's ResetToDefault"), Owned, TEXT("ResetToDefault"), EOp::Call);
+		Refuses(TEXT("C8 a key profile's SetDisplayName"), Owned, TEXT("SetDisplayName"), EOp::Call);
+		Refuses(TEXT("C8 a key profile write"), Owned, TEXT("DisplayName"), EOp::Write);
+		Allows(TEXT("C8 a key profile read"), Owned, TEXT("DisplayName"), EOp::Read);
+		Allows(TEXT("C8 a key profile's GetProfileDisplayName, const"), Owned, TEXT("GetProfileDisplayName"), EOp::Call);
+		Allows(TEXT("a key profile no settings object owns"), NewObject<UObject>(GetTransientPackage(), KeyProfile), TEXT("ResetToDefault"),
+			EOp::Call);
+	}
+	else
+	{
+		AddInfo(TEXT("Enhanced Input's user settings aren't loaded here"));
 	}
 
 	const FString Data = FPaths::ProjectDir() / TEXT(".cluewren/runs/x/evil.umap");
@@ -703,10 +760,87 @@ bool FCluewrenRcLongNamesTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("an enum's value"), Converts(TEXT("SetEditorProperty"), TEXT("ChangeNotifyMode"), TEXT("Default")));
 	TestFalse(TEXT("an enum's value too long"), Converts(TEXT("SetEditorProperty"), TEXT("ChangeNotifyMode"), Long));
 
+	// A string stays a string until an engine function makes a name of it: the call is refused, by what the function
+	// answers with or by what it calls the parameter, and not made.
+	const auto Names = [this](const TCHAR* Library, const TCHAR* Function, const TCHAR* Param, const FString& Text)
+	{
+		UClass* Owner = FindObject<UClass>(nullptr, Library);
+		UFunction* Found = Owner ? Owner->FindFunctionByName(Function) : nullptr;
+		const FStrProperty* Property = Found ? CastField<FStrProperty>(Found->FindPropertyByName(Param)) : nullptr;
+		if (!Property)
+		{
+			AddError(FString::Printf(TEXT("no string %s of %s.%s"), Param, Library, Function));
+			return FString();
+		}
+		FStructOnScope Scope(Found);
+		Property->SetPropertyValue_InContainer(Scope.GetStructMemory(), Text);
+		return PlaytestRefusal::RefusedNames(Found, Scope.GetStructMemory());
+	};
+	const TCHAR* Strings = TEXT("/Script/Engine.KismetStringLibrary");
+	const TCHAR* Statics = TEXT("/Script/Engine.GameplayStatics");
+	TestFalse(TEXT("a string to a name, too long"), Names(Strings, TEXT("Conv_StringToName"), TEXT("InString"), Long).IsEmpty());
+	TestTrue(TEXT("a string to a name"), Names(Strings, TEXT("Conv_StringToName"), TEXT("InString"), Half).IsEmpty());
+	TestFalse(TEXT("a string to a soft path, too long"),
+		Names(TEXT("/Script/Engine.KismetSystemLibrary"), TEXT("MakeSoftObjectPath"), TEXT("PathString"), Long).IsEmpty());
+	TestFalse(TEXT("a string the function calls a key, too long"), Names(Statics, TEXT("HasOption"), TEXT("InKey"), Long).IsEmpty());
+	TestTrue(TEXT("the string beside it stays"), Names(Statics, TEXT("HasOption"), TEXT("Options"), Long).IsEmpty());
+	TestTrue(TEXT("a string to print stays"),
+		Names(TEXT("/Script/Engine.KismetSystemLibrary"), TEXT("PrintString"), TEXT("InString"), Long).IsEmpty());
+	TestTrue(TEXT("a string to join stays"), Names(Strings, TEXT("Concat_StrStr"), TEXT("A"), Long).IsEmpty());
+	// Over every engine function loaded here that rc calls: none that answers with a name takes a long string.
+	int32 Answering = 0;
+	int32 Guarded = 0;
+	int32 Taking = 0;
+	for (TObjectIterator<UFunction> It; It; ++It)
+	{
+		const UClass* Owner = It->GetOwnerClass();
+		if (!Owner || !Owner->HasAnyClassFlags(CLASS_Native) || It->HasAnyFunctionFlags(FUNC_Delegate)
+			|| !PlaytestRefusal::Refused(Owner, It->GetFName(), EOp::Call).IsEmpty())
+		{
+			continue;
+		}
+		const FStrProperty* Input = nullptr;
+		const FProperty* Return = It->GetReturnProperty();
+		for (TFieldIterator<FProperty> P(*It); P && P->HasAnyPropertyFlags(CPF_Parm) && !Input; ++P)
+		{
+			Input = P->HasAnyPropertyFlags(CPF_ReturnParm) ? nullptr : CastField<FStrProperty>(*P);
+		}
+		if (!Input)
+		{
+			continue;
+		}
+		++Taking;
+		FStructOnScope Scope(*It);
+		Input->SetPropertyValue_InContainer(Scope.GetStructMemory(), Long);
+		const bool bRefused = !PlaytestRefusal::RefusedNames(*It, Scope.GetStructMemory()).IsEmpty();
+		Guarded += bRefused ? 1 : 0;
+		if (Return && CastField<FNameProperty>(Return))
+		{
+			++Answering;
+			TestTrue(FString::Printf(TEXT("%s.%s answers with a name and takes no long string"), *Owner->GetName(), *It->GetName()), bRefused);
+		}
+	}
+	AddInfo(FString::Printf(TEXT("%d engine functions rc calls take a string: %d refuse a long one, %d of them answering with a name"),
+		Taking, Guarded, Answering));
+	TestTrue(TEXT("there are functions that make a name of a string"), Answering > 0);
+
 	UPlaytestSubsystem* Bridge = UPlaytestSubsystem::Get();
 	if (!TestNotNull(TEXT("the bridge"), Bridge))
 	{
 		return false;
+	}
+	{
+		// The call itself: made with a long string, it would stop the editor here.
+		TSharedRef<FJsonObject> Parameters = MakeShared<FJsonObject>();
+		Parameters->SetStringField(TEXT("InString"), Long);
+		TSharedRef<FJsonObject> Body = MakeShared<FJsonObject>();
+		Body->SetStringField(TEXT("objectPath"), TEXT("/Script/Engine.Default__KismetStringLibrary"));
+		Body->SetStringField(TEXT("functionName"), TEXT("Conv_StringToName"));
+		Body->SetObjectField(TEXT("parameters"), Parameters);
+		TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("verb"), TEXT("call"));
+		Args->SetObjectField(TEXT("body"), Body);
+		PlaytestOps::Handle(*Bridge, 0, TEXT("rc"), Args);
 	}
 	const auto Rc = [Bridge](const TCHAR* Verb, const FString& Path, const TCHAR* Field, const FString& Member)
 	{

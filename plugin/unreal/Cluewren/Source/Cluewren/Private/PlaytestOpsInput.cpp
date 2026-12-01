@@ -86,7 +86,42 @@ namespace
 		SendInput(PC, Key, Event, Event == IE_Released ? 0.0f : 1.0f, 1.0f / 60.0f, 0);
 	}
 
-	// What `input` and `move` hold; the keys of `key` are ReleaseHeldKeys'
+	// The quick presses that are down. Each is let go by its pending op, which stands still while the brain is away and
+	// is dropped when another session begins: letting go of everything lets go of them too
+	struct FTap
+	{
+		uint32 Id = 0;
+		TWeakObjectPtr<APlayerController> Controller;
+		FKey Key;
+	};
+	TArray<FTap> Taps;
+	uint32 TapsBegun = 0;
+
+	uint32 BeginTap(APlayerController* PC, const FKey& Key)
+	{
+		SendKey(PC, Key, IE_Pressed);
+		Taps.Add({++TapsBegun, PC, Key});
+		return TapsBegun;
+	}
+
+	void EndTap(uint32 Id, bool bRelease)
+	{
+		const int32 At = Taps.IndexOfByPredicate([Id](const FTap& Tap) { return Tap.Id == Id; });
+		if (At == INDEX_NONE)
+		{
+			return;  // let go already, with everything
+		}
+		APlayerController* PC = Taps[At].Controller.Get();
+		if (PC && bRelease)
+		{
+			SendKey(PC, Taps[At].Key, IE_Released);
+		}
+		Taps.RemoveAt(At);
+	}
+
+	bool HeldByKey(const APlayerController* PC, const FKey& Key);
+
+	// What `input` and `move` hold and the quick presses; the keys `key` holds are ReleaseHeldKeys'
 	void ReleaseInputs()
 	{
 		for (const FHeldAction& Held : HeldActions)
@@ -94,6 +129,16 @@ namespace
 			StopAction(Held);
 		}
 		HeldActions.Reset();
+		for (const FTap& Tap : Taps)
+		{
+			APlayerController* PC = Tap.Controller.Get();
+			// A key that is held as well goes up once, with the holds
+			if (PC && !HeldByKey(PC, Tap.Key) && !(PC == LegacyController.Get() && HeldLegacyKeys.Contains(Tap.Key)))
+			{
+				SendKey(PC, Tap.Key, IE_Released);
+			}
+		}
+		Taps.Reset();
 		if (APlayerController* PC = LegacyController.Get())
 		{
 			for (const FKey& Key : HeldLegacyKeys)
@@ -141,9 +186,9 @@ namespace
 			Bridge.Respond(Id, Obj(MakeShared<FJsonObject>()));
 			return;
 		}
-		SendKey(PC, Key, IE_Pressed);
 		if (Mode == TEXT("hold"))
 		{
+			SendKey(PC, Key, IE_Pressed);
 			if (LegacyController.Get() != PC)
 			{
 				HeldLegacyKeys.Reset();
@@ -153,22 +198,19 @@ namespace
 			Bridge.Respond(Id, Obj(MakeShared<FJsonObject>()));
 			return;
 		}
-		TWeakObjectPtr<APlayerController> WeakPC(PC);
+		const uint32 Tap = BeginTap(PC, Key);
 		FPending Pending;
 		Pending.Id = Id;
 		Pending.Op = TEXT("input");
 		Pending.StartReal = FPlatformTime::Seconds();
 		Pending.Seconds = TapSeconds;
-		Pending.Tick = [&Bridge, WeakPC, Key, StartFrame = GFrameCounter](FPending& P, double Now)
+		Pending.Tick = [&Bridge, Tap, StartFrame = GFrameCounter](FPending& P, double Now)
 		{
 			if (!TapDone(P, Now, StartFrame))
 			{
 				return false;
 			}
-			if (APlayerController* Current = WeakPC.Get())
-			{
-				SendKey(Current, Key, IE_Released);
-			}
+			EndTap(Tap, true);
 			Bridge.Respond(P.Id, Obj(MakeShared<FJsonObject>()));
 			return true;
 		};
@@ -298,6 +340,11 @@ namespace
 	TWeakObjectPtr<APlayerController> KeysController;
 	double KeyLeaseSeconds = 1.0;
 
+	bool HeldByKey(const APlayerController* PC, const FKey& Key)
+	{
+		return PC == KeysController.Get() && HeldKeys.Contains(Key.GetFName());
+	}
+
 	void ReleaseHeldKeys(APlayerController* PC)
 	{
 		if (PC)
@@ -396,24 +443,19 @@ namespace
 			Bridge.Respond(Id, Obj(MakeShared<FJsonObject>()));
 			return;
 		}
-		SendKey(PC, Key, IE_Pressed);
-		TWeakObjectPtr<APlayerController> WeakPC(PC);
+		const uint32 Tap = BeginTap(PC, Key);
 		FPending Pending;
 		Pending.Id = Id;
 		Pending.Op = TEXT("key");
 		Pending.StartReal = FPlatformTime::Seconds();
 		Pending.Seconds = TapSeconds;
-		Pending.Tick = [&Bridge, WeakPC, Key, StartFrame = GFrameCounter](FPending& P, double Now)
+		Pending.Tick = [&Bridge, Key, Tap, StartFrame = GFrameCounter](FPending& P, double Now)
 		{
 			if (!TapDone(P, Now, StartFrame))
 			{
 				return false;
 			}
-			APlayerController* Current = WeakPC.Get();
-			if (Current && !HeldKeys.Contains(Key.GetFName()))  // (unless it is held now)
-			{
-				SendKey(Current, Key, IE_Released);
-			}
+			EndTap(Tap, !HeldKeys.Contains(Key.GetFName()));  // (unless it is held now)
 			Bridge.Respond(P.Id, Obj(MakeShared<FJsonObject>()));
 			return true;
 		};
@@ -430,7 +472,7 @@ namespace
 		for (int32 I = HeldActions.Num() - 1; I >= 0; --I)
 		{
 			const UInputAction* Action = HeldActions[I].Action.Get();
-			if (!Action || HeldActions[I].Subsystem.Get() != Played)
+			if (!Action || !Played || HeldActions[I].Subsystem.Get() != Played)
 			{
 				StopAction(HeldActions[I]);  // the session is gone
 				HeldActions.RemoveAt(I);
