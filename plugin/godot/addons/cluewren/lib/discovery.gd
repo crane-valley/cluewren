@@ -167,14 +167,13 @@ func finish() -> void:
 ## 0, then the sha256 of the bytes that pid was read from; anything else when they aren't. The file is read only after
 ## its owner passed.
 func _ask_windows(path: String) -> void:
-	var folder := path.get_base_dir().replace("'", "''")
-	var file := path.replace("'", "''")
 	var script := ("$ErrorActionPreference='Stop';$me=[Security.Principal.WindowsIdentity]::GetCurrent().User;" +
-		"foreach($p in @('%s','%s')){$i=Get-Item -LiteralPath $p -Force;" % [folder, file] +
+		"$folder=%s;$file=%s;" % [_as_data(path.get_base_dir()), _as_data(path)] +
+		"foreach($p in @($folder,$file)){$i=Get-Item -LiteralPath $p -Force;" +
 		"if($i.Attributes -band [IO.FileAttributes]::ReparsePoint){'link';exit}" +
 		"if($i.GetAccessControl('Owner').GetOwner([Security.Principal.SecurityIdentifier]) -ne $me){'other';exit}}" +
 		"if($i.Length -gt %d){'large';exit}" % MAX_BYTES +
-		"$b=[IO.File]::ReadAllBytes('%s');" % file +
+		"$b=[IO.File]::ReadAllBytes($file);" +
 		"$h=-join([Security.Cryptography.SHA256]::Create().ComputeHash($b)|ForEach-Object{$_.ToString('x2')});" +
 		"$n=0;try{$n=[int]([Text.Encoding]::UTF8.GetString($b)|ConvertFrom-Json).pid}catch{}" +
 		"if(-not($n -gt 0 -and (Get-Process -Id $n -ErrorAction SilentlyContinue))){$n=0};\"$n $h\"")
@@ -182,6 +181,12 @@ func _ask_windows(path: String) -> void:
 	var out := []
 	var code := OS.execute(shell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Marshalls.raw_to_base64(script.to_utf16_buffer())], out)
 	_task_said = str(out[0]).strip_edges() if code == 0 and out.size() > 0 else ""
+
+
+## A PowerShell expression that gives the text back. No path is written into the script itself: Windows PowerShell ends
+## a quoted string at U+2018 to U+201B as it does at ', and base64 has none of them, nor anything else a script reads.
+static func _as_data(text: String) -> String:
+	return "[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('%s'))" % Marshalls.raw_to_base64(text.to_utf16_buffer())
 
 
 static func _number(value) -> bool:

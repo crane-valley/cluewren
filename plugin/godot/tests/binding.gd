@@ -34,6 +34,7 @@ static func run(t) -> void:
 		a_new_session_gets_no_answer_owed_to_the_one_before(t)
 		a_new_session_drops_the_games_work(t)
 		a_map_rooted_elsewhere_is_no_scene(t)
+		an_invite_under_a_folder_named_with_a_quote(t)
 		the_invite_is_checked_in_order(t)
 		the_handshake(t)
 	else:
@@ -325,12 +326,18 @@ static func _still(id: int):
 	return job
 
 
+## A PowerShell expression that gives the text back. A path is handed over as data, never as part of the script: Windows
+## PowerShell ends a quoted string at U+2018 to U+201B as it does at ', and a folder's name may hold any of them.
+static func _text(text: String) -> String:
+	return "[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('%s'))" % Marshalls.raw_to_base64(text.to_utf16_buffer())
+
+
 ## "" once this user owns each path, as discovery.gd checks it, else why not. What an elevated administrator writes is
 ## owned by the Administrators group (the hosted CI runner), which the check rightly refuses.
 static func _own(paths: Array) -> String:
 	var quoted := PackedStringArray()
 	for p in paths:
-		quoted.append("'%s'" % str(p).replace("/", "\\").replace("'", "''"))
+		quoted.append(_text(str(p).replace("/", "\\")))
 	var script := ("$ErrorActionPreference='Stop';$me=[Security.Principal.WindowsIdentity]::GetCurrent().User;" +
 		"foreach($p in @(%s)){" % ",".join(quoted) +
 		"if((Get-Item -LiteralPath $p -Force).GetAccessControl('Owner').GetOwner([Security.Principal.SecurityIdentifier]) -ne $me){" +
@@ -373,7 +380,7 @@ static func _place(t, said, changed := false) -> bool:
 
 ## Sets a file's time to a whole second, as FileAccess counts it.
 static func _dated(path: String, seconds: int) -> String:
-	var script := ("$ErrorActionPreference='Stop';(Get-Item -LiteralPath '%s' -Force).LastWriteTimeUtc=" % path.replace("/", "\\").replace("'", "''") +
+	var script := ("$ErrorActionPreference='Stop';(Get-Item -LiteralPath (%s) -Force).LastWriteTimeUtc=" % _text(path.replace("/", "\\")) +
 		"[DateTimeOffset]::FromUnixTimeSeconds(%d).UtcDateTime;'ok'" % seconds)
 	var shell := OS.get_environment("SystemRoot").path_join("System32/WindowsPowerShell/v1.0/powershell.exe")
 	var out := []
@@ -389,6 +396,21 @@ static func _looked(discovery) -> Dictionary:
 		OS.delay_msec(20)
 		found = discovery.look()
 	return found
+
+
+## Regression: U+2019 in the path (a profile folder named O'Neil with a typographic apostrophe) ended the quoted path in
+## the owner check's script, and every invite was refused as another user's.
+static func an_invite_under_a_folder_named_with_a_quote(t) -> void:
+	var saved := OS.get_environment("LOCALAPPDATA")
+	for quote in ["\u2019", "'"]:
+		var root := OS.get_environment("TEMP").path_join(_own_name("cluewren-godot-test-O%sNeil" % quote))
+		OS.set_environment("LOCALAPPDATA", root)
+		if _place(t, _invite()):
+			var found := _looked(Discovery.new())
+			t.expect("invite", "one under a folder named with U+%04X gives its URL and secret" % quote.unicode_at(0),
+				found.get("url") == "ws://127.0.0.1:1/v1/bridge" and found.get("secret") == _range(0), found)
+		_remove(root)
+	OS.set_environment("LOCALAPPDATA", saved)
 
 
 ## Each invite fails at more than one check: what it is answered with tells which check came first.

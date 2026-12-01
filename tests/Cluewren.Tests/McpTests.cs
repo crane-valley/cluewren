@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -268,6 +270,214 @@ public class WordHitsTests
     static string[] Searched(string project, string engine) =>
         [.. PlaytestRun.SearchedFiles(project, engine).Select(file => Path.GetRelativePath(project, file).Replace('\\', '/'))
             .Order(StringComparer.Ordinal)];
+
+    // Regression: listing the folder threw out of the search, and the run didn't start.
+    [Theory]
+    [InlineData("unity", "Assets", ".cs")]
+    [InlineData("unreal", "Source", ".cpp")]
+    [InlineData("godot", "scripts", ".gd")]
+    public void A_folder_that_cannot_be_listed_is_left_out_and_the_rest_is_searched(string engine, string searched, string extension)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        var project = Directory.CreateTempSubdirectory().FullName;
+        var locked = Directory.CreateDirectory(Path.Combine(project, searched, "Locked"));
+        var deny = new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.ListDirectory, AccessControlType.Deny);
+        try
+        {
+            var open = Directory.CreateDirectory(Path.Combine(project, searched, "Open")).FullName;
+            File.WriteAllText(Path.Combine(open, "Jetpack" + extension), "jetpack ascend");
+            File.WriteAllText(Path.Combine(locked.FullName, "Zeppelin" + extension), "zeppelin");
+            var security = locked.GetAccessControl();
+            security.AddAccessRule(deny);
+            locked.SetAccessControl(security);
+            Assert.Throws<UnauthorizedAccessException>(() => Directory.GetFiles(locked.FullName));
+            var hits = PlaytestRun.WordHits(project, engine, "Verify that the jetpack ascends over the zeppelin")!;
+            Assert.StartsWith($"- {searched}/Open/Jetpack{extension}", hits[0]);
+            Assert.DoesNotContain(hits, line => line.Contains("not in the project"));
+            Assert.Contains(hits, line => line.Contains("not in the files searched") && line.Contains("zeppelin"));
+        }
+        finally
+        {
+            var security = locked.GetAccessControl();
+            security.RemoveAccessRule(deny);
+            locked.SetAccessControl(security);
+            Directory.Delete(project, true);
+        }
+    }
+
+    [Fact]
+    public async Task A_link_inside_the_project_is_not_followed_and_a_project_behind_one_is_searched()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        var root = Directory.CreateTempSubdirectory().FullName;
+        var links = new List<string>();
+        async Task Link(string link, string target)
+        {
+            Assert.Equal(0, await ProjectBindingTests.RunAsync("cmd.exe", "/c", "mklink", "/J", link, target));
+            links.Add(link);
+        }
+        void Write(string folder, string word, params string[] files)
+        {
+            foreach (var file in files)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(folder, file))!);
+                File.WriteAllText(Path.Combine(folder, file), word);
+            }
+        }
+        try
+        {
+            var elsewhere = Path.Combine(root, "Elsewhere");
+            Write(elsewhere, "zeppelin", "Zeppelin.cs", "Zeppelin.cpp", "zeppelin.gd", "export/summary.txt", "export/scenes/Zeppelin.txt");
+
+            var inside = Path.Combine(root, "Inside");
+            Write(inside, "jetpack", "Assets/Jetpack.cs", "Source/Jetpack.cpp", "jetpack.gd");
+            await Link(Path.Combine(inside, "Assets", "Linked"), elsewhere);
+            await Link(Path.Combine(inside, "Source", "Linked"), elsewhere);
+            Assert.Equal(["Assets/Jetpack.cs"], Searched(inside, "unity"));
+            Assert.Equal(["Source/Jetpack.cpp"], Searched(inside, "unreal"));
+            Assert.Equal(["Assets/Jetpack.cs", "jetpack.gd"], Searched(inside, "godot"));
+            foreach (var engine in (string[])["unity", "unreal", "godot"])
+            {
+                var hits = PlaytestRun.WordHits(inside, engine, "Verify that the jetpack ascends over the zeppelin")!;
+                Assert.DoesNotContain(hits, line => line.Contains("Linked"));
+                Assert.DoesNotContain(hits, line => line.Contains("not in the project"));
+                Assert.Contains(hits, line => line.Contains("not in the files searched") && line.Contains("zeppelin"));
+            }
+
+            var roots = Directory.CreateDirectory(Path.Combine(root, "Roots")).FullName;
+            await Link(Path.Combine(roots, "Assets"), elsewhere);
+            await Link(Path.Combine(roots, "Source"), elsewhere);
+            await Link(Path.Combine(roots, ".cluewren"), elsewhere);
+            Assert.Empty(Searched(roots, "unity"));
+            Assert.Empty(Searched(roots, "unreal"));
+
+            var home = Path.Combine(root, "Home");
+            Write(home, "jetpack", "Assets/Jetpack.cs", "Source/Jetpack.cpp");
+            await Link(Path.Combine(home, ".cluewren"), elsewhere);
+            Assert.Equal(["Assets/Jetpack.cs"], Searched(home, "unity"));
+            Assert.Equal(["Source/Jetpack.cpp"], Searched(home, "unreal"));
+            foreach (var engine in (string[])["unity", "unreal"])
+                Assert.Contains(PlaytestRun.WordHits(home, engine, "Verify that the jetpack ascends over the zeppelin")!,
+                    line => line.Contains("not in the files searched") && line.Contains("zeppelin"));
+
+            var behind = Path.Combine(root, "Behind");
+            await Link(behind, inside);
+            Assert.Equal(["Assets/Jetpack.cs"], Searched(behind, "unity"));
+            Assert.Equal(["Source/Jetpack.cpp"], Searched(behind, "unreal"));
+            Assert.Equal(["Assets/Jetpack.cs", "jetpack.gd"], Searched(behind, "godot"));
+        }
+        finally
+        {
+            foreach (var link in links)
+                Directory.Delete(link);
+            Directory.Delete(root, true);
+        }
+    }
+
+    [SymbolicLinkFact]
+    public void A_file_that_is_a_link_is_not_read()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var project = Directory.CreateDirectory(Path.Combine(root, "Project")).FullName;
+            var outside = Path.Combine(root, "outside.txt");
+            File.WriteAllText(outside, "zeppelin");
+            foreach (var file in (string[])["Assets/Jetpack.cs", "Source/Jetpack.cpp", "jetpack.gd"])
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(project, file))!);
+                File.WriteAllText(Path.Combine(project, file), "jetpack");
+            }
+            foreach (var link in (string[])["Assets/Zeppelin.cs", "Source/Zeppelin.cpp", "zeppelin.gd"])
+                File.CreateSymbolicLink(Path.Combine(project, link), outside);
+            Assert.Equal(["Assets/Jetpack.cs"], Searched(project, "unity"));
+            Assert.Equal(["Source/Jetpack.cpp"], Searched(project, "unreal"));
+            Assert.Equal(["Assets/Jetpack.cs", "jetpack.gd"], Searched(project, "godot"));
+            foreach (var engine in (string[])["unity", "unreal", "godot"])
+            {
+                var hits = PlaytestRun.WordHits(project, engine, "Verify that the jetpack ascends over the zeppelin")!;
+                Assert.DoesNotContain(hits, line => line.Contains("eppelin.", StringComparison.Ordinal));
+                Assert.Contains(hits, line => line.Contains("not in the files searched") && line.Contains("zeppelin"));
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    // Regression: a searched folder that couldn't be looked at passed for one that isn't there, and its words for words
+    // the project doesn't have.
+    [Fact]
+    public void A_searched_folder_that_cannot_be_looked_at_is_one_left_out()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        var project = Directory.CreateTempSubdirectory();
+        var assets = project.CreateSubdirectory("Assets");
+        var who = WindowsIdentity.GetCurrent().User!;
+        (DirectoryInfo Folder, FileSystemAccessRule Rule)[] denied =
+        [
+            (assets, new FileSystemAccessRule(who, FileSystemRights.ReadAttributes, AccessControlType.Deny)),
+            (project, new FileSystemAccessRule(who, FileSystemRights.ListDirectory, AccessControlType.Deny)),
+        ];
+        try
+        {
+            File.WriteAllText(Path.Combine(assets.FullName, "Zeppelin.cs"), "zeppelin");
+            var scenes = Directory.CreateDirectory(Path.Combine(PlaytestRun.ExportFolder(project.FullName), "scenes")).FullName;
+            File.WriteAllText(Path.Combine(scenes, "Jetpack.txt"), "jetpack");
+            foreach (var (folder, rule) in denied)
+            {
+                var security = folder.GetAccessControl();
+                security.AddAccessRule(rule);
+                folder.SetAccessControl(security);
+            }
+            Assert.Throws<UnauthorizedAccessException>(() => File.GetAttributes(assets.FullName));
+            var hits = PlaytestRun.WordHits(project.FullName, "unity", "Verify that the jetpack ascends over the zeppelin")!;
+            Assert.StartsWith("- .cluewren/export/scenes/Jetpack.txt", hits[0]);
+            Assert.Contains(hits, line => line.Contains("not in the files searched") && line.Contains("zeppelin"));
+        }
+        finally
+        {
+            foreach (var (folder, rule) in denied.Reverse())
+            {
+                var security = folder.GetAccessControl();
+                security.RemoveAccessRule(rule);
+                folder.SetAccessControl(security);
+            }
+            project.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void A_word_in_a_file_that_was_not_read_is_not_said_to_be_missing_from_the_project()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        var project = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var assets = Directory.CreateDirectory(Path.Combine(project, "Assets")).FullName;
+            File.WriteAllText(Path.Combine(assets, "Jetpack.cs"), "jetpack");
+            var other = Path.Combine(assets, "Zeppelin.cs");
+            File.WriteAllText(other, "zeppelin");
+            using (new FileStream(other, FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert.Contains(PlaytestRun.WordHits(project, "unity", "The jetpack and the zeppelin")!,
+                    line => line.Contains("not in the files searched") && line.Contains("zeppelin"));
+            File.WriteAllText(other, "zeppelin" + new string(' ', 2_000_000));
+            Assert.Contains(PlaytestRun.WordHits(project, "unity", "The jetpack and the zeppelin")!,
+                line => line.Contains("not in the files searched") && line.Contains("zeppelin"));
+            File.WriteAllText(other, "");
+            Assert.Contains(PlaytestRun.WordHits(project, "unity", "The jetpack and the zeppelin")!,
+                line => line.Contains("not in the project") && line.Contains("zeppelin"));
+        }
+        finally
+        {
+            Directory.Delete(project, true);
+        }
+    }
 
     [Fact]
     public void Each_engine_searches_its_own_text_and_never_the_runs_and_memory_in_the_dot_folder()
