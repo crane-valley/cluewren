@@ -99,7 +99,8 @@ Then it connects and does the handshake. The connect flag is the one exception w
 an invite passes validation, because the flag is the user's own request:
 - Unity batch-mode editor: writes the advert, writes the project export when missing or stale, opens the scene (the map
   flag's or the build's first), and enters play mode unless -CluewrenEditMode.
-- Unity built game: makes its client, writes the advert, loads the map flag's scene.
+- Unity built game: makes its client, turns Run In Background on (as the welcome would), writes the advert, loads the
+  map flag's scene.
 - Godot game: sets up its log capture and UI tracking, sizes a headless viewport and caps the frame rate, writes the
   advert, changes to the map flag's scene. Godot acts on --cluewren-map only together with --cluewren-connect.
 - Unreal: writes the advert, attaches its log capture, opens the map flag's level once the first world plays.

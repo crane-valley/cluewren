@@ -860,4 +860,79 @@ bool FCluewrenRcLongNamesTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCluewrenRcValueKindsTest, "Cluewren.Rc.ValueKinds",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// A value of the wrong kind is refused without the engine's LogJson error, which the log capture would report as the
+// game's (the test fails on that error too); an interface takes only an object that implements it.
+bool FCluewrenRcValueKindsTest::RunTest(const FString& Parameters)
+{
+	const auto Converts = [this](const TCHAR* Library, const TCHAR* Function, const TCHAR* Param, const TSharedPtr<FJsonValue>& Value)
+	{
+		UClass* Owner = FindObject<UClass>(nullptr, Library);
+		UFunction* Found = Owner ? Owner->FindFunctionByName(Function) : nullptr;
+		FProperty* Property = Found ? Found->FindPropertyByName(Param) : nullptr;
+		if (!Property)
+		{
+			AddError(FString::Printf(TEXT("no %s of %s.%s"), Param, Library, Function));
+			return false;
+		}
+		FStructOnScope Scope(Found);
+		FString Error;
+		return PlaytestJson::JsonToProperty(Property, Property->ContainerPtrToValuePtr<void>(Scope.GetStructMemory()), Value, Error);
+	};
+	const TCHAR* System = TEXT("/Script/Engine.KismetSystemLibrary");
+	const TCHAR* Texts = TEXT("/Script/Engine.KismetTextLibrary");
+	const TSharedPtr<FJsonValue> Object = MakeShared<FJsonValueObject>(MakeShared<FJsonObject>());
+	const TSharedPtr<FJsonValue> List = MakeShared<FJsonValueArray>(TArray<TSharedPtr<FJsonValue>>());
+	const TSharedPtr<FJsonValue> Null = MakeShared<FJsonValueNull>();
+	for (const TSharedPtr<FJsonValue>& Wrong : {Object, List})
+	{
+		TestFalse(TEXT("a string"), Converts(System, TEXT("PrintString"), TEXT("InString"), Wrong));
+		TestFalse(TEXT("a name"), Converts(System, TEXT("PrintString"), TEXT("Key"), Wrong));
+		TestFalse(TEXT("a text"), Converts(Texts, TEXT("Conv_TextToString"), TEXT("InText"), Wrong));
+		TestFalse(TEXT("a soft reference"), Converts(System, TEXT("Conv_SoftObjectReferenceToString"), TEXT("SoftObjectReference"), Wrong));
+		TestFalse(TEXT("an interface"), Converts(System, TEXT("Conv_InterfaceToObject"), TEXT("Interface"), Wrong));
+	}
+	TestTrue(TEXT("a string from null"), Converts(System, TEXT("PrintString"), TEXT("InString"), Null));
+	TestTrue(TEXT("a string from a number"), Converts(System, TEXT("PrintString"), TEXT("InString"), MakeShared<FJsonValueNumber>(3)));
+	TestTrue(TEXT("a name from null"), Converts(System, TEXT("PrintString"), TEXT("Key"), Null));
+	TestTrue(TEXT("a text from null"), Converts(Texts, TEXT("Conv_TextToString"), TEXT("InText"), Null));
+	TestTrue(TEXT("a soft reference from null"), Converts(System, TEXT("Conv_SoftObjectReferenceToString"), TEXT("SoftObjectReference"), Null));
+	// ui_act's text is read this way too; a UMG widget on screen to act on needs a game played, which no test here has.
+	FString Read;
+	TestFalse(TEXT("an object as text"), PlaytestJson::TextOf(Object, Read));
+	TestFalse(TEXT("a list as text"), PlaytestJson::TextOf(List, Read));
+	TestTrue(TEXT("null as text"), PlaytestJson::TextOf(Null, Read) && Read.IsEmpty());
+	TestTrue(TEXT("a flag as text"), PlaytestJson::TextOf(MakeShared<FJsonValueBoolean>(true), Read) && Read == TEXT("true"));
+
+	const TCHAR* PostProcess = TEXT("/Script/Engine.PostProcessComponent");
+	const auto Blendable = [&Converts, PostProcess](const TSharedPtr<FJsonValue>& Value)
+	{
+		return Converts(PostProcess, TEXT("AddOrUpdateBlendable"), TEXT("InBlendableObject"), Value);
+	};
+	const auto Path = [](const TCHAR* Text) -> TSharedPtr<FJsonValue> { return MakeShared<FJsonValueString>(FString(Text)); };
+	TestTrue(TEXT("an object that implements the interface"), Blendable(Path(TEXT("/Script/Engine.Default__Material"))));
+	TestFalse(TEXT("an object that does not implement it"), Blendable(Path(TEXT("/Script/Engine.Default__KismetSystemLibrary"))));
+	TestFalse(TEXT("an object that is not there"), Blendable(Path(TEXT("/Script/Engine.Default__NoSuchClassForCluewren"))));
+	TestTrue(TEXT("none"), Blendable(Path(TEXT("None"))));
+	TestTrue(TEXT("null"), Blendable(Null));
+	TestTrue(TEXT("any object for an interface of any kind"),
+		Converts(System, TEXT("Conv_InterfaceToObject"), TEXT("Interface"), Path(TEXT("/Script/Engine.Default__KismetSystemLibrary"))));
+
+	UPlaytestSubsystem* Bridge = UPlaytestSubsystem::Get();
+	if (!TestNotNull(TEXT("the bridge"), Bridge))
+	{
+		return false;
+	}
+	const TArray<TSharedPtr<FJsonValue>> Objects = {Object, List};
+	for (const TCHAR* Op : {TEXT("transforms"), TEXT("watch")})
+	{
+		TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetArrayField(TEXT("objects"), Objects);
+		PlaytestOps::Handle(*Bridge, 0, Op, Args);
+	}
+	return true;
+}
+
 #endif

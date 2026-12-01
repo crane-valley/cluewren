@@ -151,7 +151,12 @@ namespace
 		{
 			for (const TSharedPtr<FJsonValue>& Value : *Objects)
 			{
-				const FString Path = Value->AsString();
+				FString Path;
+				if (!PlaytestJson::TextOf(Value, Path))
+				{
+					Bridge.RespondError(Id, TEXT("transforms: objects must be a list of object paths"));
+					return;
+				}
 				UObject* Object = PlaytestJson::ResolveObject(Path);
 				const UActorComponent* Component = Cast<UActorComponent>(Object);
 				const AActor* Actor = Component ? Component->GetOwner() : Cast<AActor>(Object);

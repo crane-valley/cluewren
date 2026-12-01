@@ -1,5 +1,6 @@
 // Modified by Crane Valley: widgets come from the class hash, not a walk of every object.
 #include "PlaytestInternal.h"
+#include "PlaytestJson.h"
 
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
@@ -401,22 +402,36 @@ FString Act(UWorld* World, const TSharedPtr<FJsonObject>& Args)
 	}
 	else if (Action == TEXT("set"))
 	{
+		// GetNumberField and GetStringField log a LogJson error for a value of another kind, and before 5.6 for one not
+		// given, which the log capture reports as the game's.
+		const TSharedPtr<FJsonValue> GivenValue = Args->TryGetField(TEXT("value"));
+		const TSharedPtr<FJsonValue> GivenText = Args->TryGetField(TEXT("text"));
+		FString Typed;
+		if (GivenText.IsValid() && !PlaytestJson::TextOf(GivenText, Typed))
+		{
+			return TEXT("ui_act: text must be a string");
+		}
 		if (USlider* Slider = Cast<USlider>(W))
 		{
-			const float Value = (float)Args->GetNumberField(TEXT("value"));
+			double Number = Slider->GetValue();
+			if (GivenValue.IsValid() && !GivenValue->IsNull() && !GivenValue->TryGetNumber(Number))
+			{
+				return TEXT("ui_act: value must be a number");
+			}
+			const float Value = (float)Number;
 			Slider->SetValue(Value);
 			Slider->OnValueChanged.Broadcast(Value);
 		}
 		else if (UEditableTextBox* Box = Cast<UEditableTextBox>(W))
 		{
-			const FText Text = FText::FromString(Args->GetStringField(TEXT("text")));
+			const FText Text = FText::FromString(Typed);
 			Box->SetText(Text);
 			Box->OnTextChanged.Broadcast(Text);
 			Box->OnTextCommitted.Broadcast(Text, ETextCommit::OnEnter);
 		}
 		else if (UEditableText* Edit = Cast<UEditableText>(W))
 		{
-			const FText Text = FText::FromString(Args->GetStringField(TEXT("text")));
+			const FText Text = FText::FromString(Typed);
 			Edit->SetText(Text);
 			Edit->OnTextChanged.Broadcast(Text);
 			Edit->OnTextCommitted.Broadcast(Text, ETextCommit::OnEnter);
