@@ -75,8 +75,8 @@ public sealed partial class Game
     double _playedAt = double.NaN;
     int _levels;
 
-    // Answers that arrive out of order take the game's time back by a frame or two; a new level takes it back by as
-    // long as the last one ran.
+    // Answers that arrive out of order take the game's time back by a frame or two, and the clock keeps its mark through
+    // them; a new level takes it back by as long as the last one ran.
     const double NewLevelBack = 1;
 
     public Game(IGameLink link, IClock? clock = null, Action<string, Dictionary<string, object?>>? log = null)
@@ -137,12 +137,11 @@ public sealed partial class Game
             // again by the next read.
             var t = T;
             if (double.IsNaN(_playedAt))
-                _played = t;
+                (_played, _playedAt) = (t, t);
             else if (t > _playedAt)
-                _played += t - _playedAt;
+                (_played, _playedAt) = (_played + t - _playedAt, t);
             else if (t < _playedAt - NewLevelBack)
-                _levels++;
-            _playedAt = t;
+                (_playedAt, _levels) = (t, _levels + 1);
             levels = _levels;
             return new Moment(_played, t);
         }

@@ -1129,6 +1129,47 @@ public class KitRuntimeTests : TempTests
         Assert.True(played >= 1.0 - 1e-9, $"the wait ended after {played} s of game time");
     }
 
+    // The game's time runs at twice the kit's clock. While Stale is set, every other read answers from 0.1 s before the
+    // last one, as an answer that arrives after a newer one does.
+    sealed class StaleAnswerLink(VirtualClock clock) : IGameLink
+    {
+        double _start = 10, _last;
+        int _reads;
+
+        public bool Stale { get; set; }
+
+        public double Time => _start + 2 * clock.T;
+
+        public void Rewind() => _start = -2 * clock.T;
+
+        public double? GameTime => Stale && ++_reads % 2 == 0 ? _last - 0.1 : _last = Time;
+
+        public ValueTask<GameAnswer> RequestAsync(string op, Action<Utf8JsonWriter>? args = null, TimeSpan? timeout = null,
+            CancellationToken ct = default) => ValueTask.FromException<GameAnswer>(new GameException(404, $"{op}: no game"));
+
+        public void Post(string op, Action<Utf8JsonWriter>? args = null)
+        {
+        }
+    }
+
+    // Regression: an answer older than the last one set the clock's mark back, and the next answer counted the
+    // difference again, so waits, option limits, cooldowns and stall timers ran out early.
+    [Fact]
+    public async Task An_answer_older_than_the_last_adds_no_game_time_and_a_new_level_still_counts_from_its_start()
+    {
+        var clock = new VirtualClock();
+        var link = new StaleAnswerLink(clock) { Stale = true };
+        var game = new Game(link, clock);
+        var t0 = link.Time;
+        await Control.Wait(game, 1.0);
+        Assert.True(link.Time - t0 >= 1.0 - 1e-9, $"the wait ended after {link.Time - t0} s of game time");
+        link.Stale = false;
+        link.Rewind();
+        t0 = link.Time;
+        await Control.Wait(game, 1.0);
+        Assert.InRange(link.Time - t0, 1.0 - 1e-9, 1.2);
+    }
+
     // Regression: the second controller's tick threw where the thread pool rethrows it, which ended the process.
     [Fact]
     public async Task Two_controllers_ticked_at_once_fail_the_option_and_the_episode_goes_on()
