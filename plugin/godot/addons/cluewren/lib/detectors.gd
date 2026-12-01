@@ -5,6 +5,7 @@
 extends RefCounted
 
 const Frame = preload("frame.gd")
+const Arguments = preload("arguments.gd")
 
 
 class ErrorLog extends Logger:
@@ -74,7 +75,10 @@ func begin_session(stale: bool) -> void:
 		errors.drain()
 
 
+## Checked here as well as where a request is answered: the editor hands its kept settings to each game that attaches.
 func configure(args: Dictionary) -> void:
+	if Arguments.mistyped("detectors", args) != "":
+		return
 	if args.has("enabled"):
 		enabled = bool(args.enabled)
 	for k in config:

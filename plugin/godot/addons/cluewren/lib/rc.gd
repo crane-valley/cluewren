@@ -309,7 +309,8 @@ func resolve(path: String) -> Object:
 		return null
 	if _names_file(path):
 		var file := _file(path)
-		if _refused_text(path) == "" and _in_project(file) and ResourceLoader.exists(file):
+		# (the file, not the uid: verdicts are kept by text, and the file a uid names can change while the game runs)
+		if _refused_text(file) == "" and _in_project(file) and ResourceLoader.exists(file):
 			return load(file)
 		return null
 	if Engine.has_singleton(path):
@@ -326,10 +327,12 @@ func resolve(path: String) -> Object:
 
 
 func _target(path: String, op: String) -> Array:
+	var file := _file(path) if _names_file(path) else ""
 	var named := _refused_text(path)
+	if named == "" and file != "":
+		named = _refused_text(file)
 	if named != "":
 		return [null, named, 403]
-	var file := _file(path) if _names_file(path) else ""
 	if file != "" and not _in_project(file):
 		return [null, OUTSIDE % path, 403]
 	if Engine.has_singleton(path) and _editor_class(path):

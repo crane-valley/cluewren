@@ -132,6 +132,7 @@ func _run() -> void:
 	c7_console()
 	c8_settings()
 	c9_data_folder()
+	a_uid_that_moves()
 	the_addon_itself()
 	the_export()
 	load("res://tests/scenes_test.gd").run(self)
@@ -405,6 +406,31 @@ func c9_data_folder() -> void:
 	refuses("C9", "a path nested past the depth checked", call_rc("/root/Probe", "echo", {"value": deep}))
 	refuses("C9", "a value nested past the depth checked", call_rc("/root/Probe", "echo", {"value": flat}))
 	allows("ok", "a shallow value", call_rc("/root/Probe", "echo", {"value": [[1]]}))
+
+
+## rc keeps its verdicts by a path's text, and the file a uid names can change while the game runs: a uid is judged
+## by the file it names now.
+func a_uid_that_moves() -> void:
+	var home := "res://.cluewren"
+	var hidden := home + "/rc_moved-%d-%08x.json" % [OS.get_process_id(), randi()]
+	if DirAccess.dir_exists_absolute(home):
+		expect("C9", "no res://.cluewren before the test", false, ProjectSettings.globalize_path(home))
+		return
+	DirAccess.make_dir_absolute(home)
+	var f := FileAccess.open(hidden, FileAccess.WRITE)
+	f.store_string("{\"kept\": true}")
+	f.close()
+	var id := ResourceUID.create_id()
+	ResourceUID.add_id(id, "res://tests/fixture.gd")
+	var uid := ResourceUID.id_to_text(id)
+	allows("ok", "a uid while it names a project file", call_rc(uid, "twice", {"x": 2}))
+	ResourceUID.set_id(id, hidden)
+	refuses("C9", "the same uid once it names a file under res://.cluewren/", read(uid, "data"))
+	var held := call_rc("/root/Probe", "holds", {"what": uid})
+	expect("C9", "nor is that file loaded as an object argument", not held[0] or held[1].ReturnValue == false, held)
+	ResourceUID.remove_id(id)
+	DirAccess.remove_absolute(hidden)
+	DirAccess.remove_absolute(home)
 
 
 ## The 8.3 name Windows gave a folder, "" when it gave none.

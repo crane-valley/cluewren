@@ -18,6 +18,23 @@ class Game extends "res://addons/cluewren/game.gd":
 		pass
 
 
+class Editor extends "res://addons/cluewren/editor_bridge.gd":
+	var forwarded := []
+	var answered := []
+	var refused := []
+
+	func _forward(_id, text: String) -> bool:
+		if _game_ready:
+			forwarded.append(text)
+		return _game_ready
+
+	func _respond(_id, result) -> void:
+		answered.append(result)
+
+	func _respond_error(_id, _message: String, code := 400) -> void:
+		refused.append(code)
+
+
 static var _next_id := 0
 
 
@@ -38,6 +55,7 @@ static func run(test) -> void:
 	wheel(test)
 	sessions(test)
 	arguments(test)
+	detector_settings(test)
 	names_load_nothing(test)
 	test.current_scene = null
 	scene.free()
@@ -187,6 +205,9 @@ static func arguments(test) -> void:
 			["key", {"key": "W", "mode": "hold", "seconds": {}}],
 			["pause", {"paused": "yes"}],
 			["input", {"action": "ui_accept", "value": {"X": {}}}],
+			["input", {"action": "ui_accept", "mode": "hold", "value": "hard"}],
+			["input", {"action": "ui_accept", "mode": "hold", "value": [0.0, 1.0]}],
+			["input", {"action": "ui_accept", "mode": "hold", "value": true}],
 			["move", {"direction": "north"}],
 			["move", {"direction": {"X": "east"}}],
 			["move", {"direction": {"X": 1.0}, "seconds": [1.0]}],
@@ -224,6 +245,10 @@ static func arguments(test) -> void:
 		and test._errors.count() == errors, game.sent)
 	test.expect("arguments", "a null argument is one not given", _ok(_ask(game, "pause", {"paused": null}))
 		and _ok(_ask(game, "find", {"limit": null, "name": "Probe"})) and test._errors.count() == errors, game.sent)
+	for strength in [0.5, {"X": 0.5}, null]:
+		test.expect("arguments", "an action is held with the strength %s" % JSON.stringify(strength),
+			_ok(_ask(game, "input", {"action": "ui_accept", "mode": "hold", "value": strength})) and Input.is_action_pressed("ui_accept"), game.sent)
+		game._release_all()
 	test.expect("arguments", "a right one still passes", _ok(_ask(game, "pause", {"paused": true})) and test.paused)
 	test.expect("arguments", "pause off", _ok(_ask(game, "pause", {"paused": false})) and not test.paused)
 	var sum := _ask(game, "rc", {"verb": "call", "body": {"objectPath": "/root/Probe", "functionName": "add", "parameters": {"a": 1.0, "b": "2"}}})
@@ -232,6 +257,39 @@ static func arguments(test) -> void:
 		"propertyValue": {"position": [1.0, 2.0, 3.0]}}})
 	test.expect("arguments", "and a vector from a list", _ok(placed) and test.root.get_node("Probe").position == Vector3(1, 2, 3), game.sent)
 	game._release_all()
+	game.free()
+
+
+## The editor keeps the detectors' settings for the play sessions to come and hands them to each game that attaches:
+## what the game would answer 400 for is not kept, and a game applies none of it however it comes.
+static func detector_settings(test) -> void:
+	var editor := Editor.new()
+	for running in [false, true]:
+		editor._game_ready = running
+		var wrong := {"type": "request", "id": 1, "op": "detectors", "args": {"hitch_seconds": "long"}}
+		editor._on_request(wrong, JSON.stringify(wrong))
+		test.expect("detectors", "the editor answers a wrong setting with status 400 (a game running: %s)" % running,
+			editor.refused == [400] and editor.answered.is_empty() and editor.forwarded.is_empty(), [editor.refused, editor.answered])
+		test.expect("detectors", "and keeps none of it (a game running: %s)" % running, editor._detector_config.is_empty(),
+			editor._detector_config)
+		editor.refused.clear()
+		editor.answered.clear()
+		editor.forwarded.clear()
+	editor._game_ready = false
+	var right := {"type": "request", "id": 2, "op": "detectors", "args": {"hitch_seconds": 2.0, "enabled": null}}
+	editor._on_request(right, JSON.stringify(right))
+	test.expect("detectors", "a right setting is kept, without what was not given", editor.answered == [{}]
+		and editor._detector_config == {"hitch_seconds": 2.0}, editor._detector_config)
+	editor.free()
+	var game := _game(test)
+	var errors: int = test._errors.count()
+	var before: Dictionary = game.detectors.config.duplicate()
+	game.detectors.configure({"hitch_seconds": "long"})
+	game.detectors.configure({"enabled": "yes", "hitch_seconds": 0.5})
+	test.expect("detectors", "a game applies nothing of a wrong setting", game.detectors.enabled and game.detectors.config == before
+		and test._errors.count() == errors, game.detectors.config)
+	game.detectors.configure({"hitch_seconds": 0.5})
+	test.expect("detectors", "and applies a right one", game.detectors.config.hitch_seconds == 0.5)
 	game.free()
 
 
