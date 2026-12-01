@@ -134,6 +134,38 @@ namespace
 		return Numeric->IsFloatingPoint() ? Numeric->GetFloatingPointPropertyValue(Ptr) : (double)Numeric->GetSignedIntPropertyValue(Ptr);
 	}
 
+	// Compiling a Blueprint in the editor keeps its class object and frees the class's properties, which a check points
+	// at. The engine gives a class a new serial number whenever it destroys its properties, a class that inherits them
+	// included: a class's checks are good for as long as these stay as they were.
+	bool SameLayout(const UClass* Class, const TArray<int32>& Layout)
+	{
+#if WITH_EDITORONLY_DATA
+		int32 Depth = 0;
+		for (const UStruct* Each = Class; Each; Each = Each->GetSuperStruct(), ++Depth)
+		{
+			if (Depth >= Layout.Num() || Layout[Depth] != Each->FieldPathSerialNumber)
+			{
+				return false;
+			}
+		}
+		return Depth == Layout.Num();
+#else
+		return true;
+#endif
+	}
+
+	TArray<int32> LayoutOf(const UClass* Class)
+	{
+		TArray<int32> Layout;
+#if WITH_EDITORONLY_DATA
+		for (const UStruct* Each = Class; Each; Each = Each->GetSuperStruct())
+		{
+			Layout.Add(Each->FieldPathSerialNumber);
+		}
+#endif
+		return Layout;
+	}
+
 	TSharedRef<FJsonObject> Vec(const FVector& V)
 	{
 		TSharedRef<FJsonObject> O = MakeShared<FJsonObject>();
@@ -495,9 +527,13 @@ void FPlaytestDetectors::CheckProperties(UWorld* InWorld, double GameTime)
 
 const TArray<FPlaytestDetectors::FNumberCheck>& FPlaytestDetectors::ChecksOf(const UClass* Class)
 {
-	if (const TArray<FNumberCheck>* Known = Checks.Find(Class))
+	const FObjectKey Key(Class);
+	if (const FClassChecks* Known = Checks.Find(Key))
 	{
-		return *Known;
+		if (SameLayout(Class, Known->Layout))
+		{
+			return Known->Checks;
+		}
 	}
 	TArray<FNumberCheck> Found;
 	if (IsProjectClass(Class))
@@ -544,7 +580,7 @@ const TArray<FPlaytestDetectors::FNumberCheck>& FPlaytestDetectors::ChecksOf(con
 			}
 		}
 	}
-	return Checks.Add(Class, MoveTemp(Found));
+	return Checks.Add(Key, FClassChecks{LayoutOf(Class), MoveTemp(Found)}).Checks;
 }
 
 void FPlaytestDetectors::CheckObjectProperties(const UObject* Object, const AActor* Actor, double GameTime)

@@ -46,12 +46,13 @@ namespace
 	{
 		const FString Path = StringField(Body, TEXT("objectPath"));
 		const FString Name = StringField(Body, TEXT("functionName"));
-		UObject* Object = Target(Bridge, Id, Path, FName(*Name), EOp::Call);
+		const FName Member = PlaytestJson::FitsName(Name) ? FName(*Name) : FName();
+		UObject* Object = Target(Bridge, Id, Path, Member, EOp::Call);
 		if (!Object)
 		{
 			return;
 		}
-		UFunction* Function = Object->FindFunction(FName(*Name));
+		UFunction* Function = Member.IsNone() ? nullptr : Object->FindFunction(Member);
 		if (!Function)
 		{
 			Bridge.RespondError(Id, FString::Printf(TEXT("Function: %s does not exist on object: %s"), *Name, *Path));
@@ -119,6 +120,12 @@ namespace
 				return;
 			}
 		}
+		const FString Names = PlaytestRefusal::RefusedNames(Function, Parms);
+		if (!Names.IsEmpty())
+		{
+			Bridge.RespondError(Id, Names, Refusal);
+			return;
+		}
 		Object->ProcessEvent(Function, Parms);
 		TSharedRef<FJsonObject> Result = MakeShared<FJsonObject>();
 		for (TFieldIterator<FProperty> It(Function); It && It->HasAnyPropertyFlags(CPF_Parm); ++It)
@@ -172,7 +179,8 @@ namespace
 		const FString Name = StringField(Body, TEXT("propertyName"));
 		const TSharedPtr<FJsonObject> NewValue = ObjectField(Body, TEXT("propertyValue"));
 		const bool bWrite = NewValue.IsValid() || StringField(Body, TEXT("access")).StartsWith(TEXT("WRITE"));
-		UObject* Object = Target(Bridge, Id, Path, FName(*Name), bWrite ? EOp::Write : EOp::Read);
+		const FName Member = PlaytestJson::FitsName(Name) ? FName(*Name) : FName();
+		UObject* Object = Target(Bridge, Id, Path, Member, bWrite ? EOp::Write : EOp::Read);
 		if (!Object)
 		{
 			return;

@@ -4,6 +4,7 @@
 #include "CoreMinimal.h"
 #include "Dom/JsonObject.h"
 #include "Misc/OutputDevice.h"
+#include "UObject/ObjectKey.h"
 #include "UObject/WeakObjectPtr.h"
 
 class UPlaytestSubsystem;
@@ -217,8 +218,13 @@ private:
 		FString MinText;
 		FString MaxText;
 	};
+	struct FClassChecks
+	{
+		TArray<int32> Layout;  // see SameLayout
+		TArray<FNumberCheck> Checks;
+	};
 	const TArray<FNumberCheck>& ChecksOf(const UClass* Class);
-	TMap<const UClass*, TArray<FNumberCheck>> Checks;  // emptied with the session: its classes may go with it
+	TMap<FObjectKey, FClassChecks> Checks;
 	TArray<TMap<FString, int32>> GrowthSamples;
 	TSet<FString> ProjectPackages;
 };
