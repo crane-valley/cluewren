@@ -256,15 +256,23 @@ func outside_the_project() -> void:
 		refuses("C2", "a read of %s" % path, read(path, "data"))
 		refuses("C2", "a describe of %s" % path, rc.handle("describe", {"objectPath": path}))
 		refuses("C2", "a call on %s" % path, call_rc(path, "get_data"))
-		var held := call_rc("/root/Probe", "holds", {"what": path})
-		expect("C2", "no object argument is loaded from %s" % path, held[0] and held[1].ReturnValue == false, held)
+		refused_as_a_value(path)
 	ResourceUID.remove_id(id)
 	for path in ["res://tests//fixture.gd", "res://./tests/fixture.gd", "res://tests/./fixture.gd", "res://tests/fixture.gd/",
 			"res://tests/x/../fixture.gd"]:
 		refuses("C2", "a project file spelled %s" % path, call_rc(path, "twice", {"x": 2}))
+		refused_as_a_value(path)
 	id = ResourceUID.create_id()
 	ResourceUID.add_id(id, "res://tests/fixture.gd")
 	allows("ok", "a project file by its uid", call_rc(ResourceUID.id_to_text(id), "twice", {"x": 2}))
+	var probe = root.get_node("Probe")
+	for path in ["res://tests/fixture.gd", ResourceUID.id_to_text(id)]:
+		probe.kept = null
+		var held := call_rc("/root/Probe", "holds", {"what": path})
+		expect("ok", "a project file as an object argument by %s" % path, held[0] and held[1].ReturnValue == true, held)
+		allows("ok", "a project file as an object property's value by %s" % path, write("/root/Probe", "kept", path))
+		expect("ok", "written by %s" % path, probe.kept == load("res://tests/fixture.gd"), probe.kept)
+	probe.kept = null
 	ResourceUID.remove_id(id)
 	gone("ok", "a uid nothing has", read(ResourceUID.id_to_text(id)))
 	allows("ok", "a resource built into a scene, by the path rc gives for it", read(built_in, "bake_interval"))
@@ -272,6 +280,34 @@ func outside_the_project() -> void:
 	packed = null
 	DirAccess.remove_absolute(scene)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(outside).simplify_path())
+
+
+## Read as no object, a path rc refuses as a target would be called with or written as null and answered as done.
+func refused_as_a_value(path: String) -> void:
+	var probe = root.get_node("Probe")
+	var kept: Script = load("res://tests/fixture.gd")
+	probe.kept = kept
+	probe.items.assign([kept])
+	probe.bag = {"kept": kept}
+	probe.asked = 0
+	var as_target := read(path)
+	var answers := {
+		"an argument by name": call_rc("/root/Probe", "holds", {"what": path}),
+		"an argument by place": call_rc("/root/Probe", "holds", [path]),
+		"a property's value": write("/root/Probe", "kept", path),
+		"an item of a typed list": write("/root/Probe", "items", [path]),
+		"a value under a property path": write("/root/Probe", "bag:kept", path),
+	}
+	for what in answers:
+		var r: Array = answers[what]
+		expect("C2", "%s as %s is refused as it is as a target" % [path, what],
+			not r[0] and r.size() > 2 and r[2] == 403 and r[1] == as_target[1], r)
+	expect("C2", "nothing is called or written with %s" % path, probe.asked == 0 and probe.kept == kept
+		and probe.items.size() == 1 and probe.items[0] == kept and probe.bag.get("kept") == kept,
+		[probe.asked, probe.kept, probe.items, probe.bag])
+	probe.kept = null
+	probe.items.clear()
+	probe.bag = {}
 
 
 func c3_network() -> void:

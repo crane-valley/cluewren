@@ -908,8 +908,11 @@ namespace Cluewren
             if (mode == "release_all")
             {
                 // It is all the brain sends when it stops a harness: what the input op holds and a move still
-                // walking are let go with the keys.
-                ReleaseAll();
+                // walking are let go with the keys. A quick press is left to its own release (Tap): the kit sends
+                // this right after a probe's or an option's last press, and let go in that same frame the key would
+                // go out in the frame's one state event as up, a press the Input System never sees.
+                foreach (var hid in held.Where(p => !p.Value.Owner.StartsWith("tap:", StringComparison.Ordinal)).Select(p => p.Key).ToList())
+                    Release(hid);
                 client.EndNow("move");
                 client.Respond(id, new Dictionary<string, object>());
                 return;

@@ -112,6 +112,37 @@ namespace Cluewren.Tests
             }
         }
 
+        [TestCase("key", "SpaceBar", "<Keyboard>/space")]
+        [TestCase("key", "LeftMouseButton", "<Mouse>/leftButton")]
+        [TestCase("input", "Use", "<Keyboard>/e")]
+        public void AQuickPressSentJustBeforeReleaseAllStillReachesTheGame(string op, string pressed, string binding)
+        {
+            var fire = new InputAction("Fire", InputActionType.Button, "<Keyboard>/f");
+            var use = new InputAction("Use", InputActionType.Button, binding);
+            var presses = 0;
+            use.performed += _ => ++presses;
+            fire.Enable();
+            use.Enable();
+            try
+            {
+                Ops.Handle(client, 1, "input", Args(("action", "Fire"), ("mode", "hold")));
+                NextFrame();
+                Assert.IsTrue(Bridge().fKey.isPressed, "held");
+                Ops.Handle(client, 2, op, Args((op == "key" ? "key" : "action", pressed), ("mode", "press")));
+                Ops.Handle(client, 3, "key", Args(("mode", "release_all")));
+                NextFrame();
+                Assert.AreEqual(1, presses, "presses the game saw");
+                Assert.IsFalse(Bridge().fKey.isPressed, "the action's key is still down after release_all");
+            }
+            finally
+            {
+                fire.Disable();
+                fire.Dispose();
+                use.Disable();
+                use.Dispose();
+            }
+        }
+
         [TestCase("W, A")]
         [TestCase("w,a")]
         [TestCase("Mouse0, Mouse1")]

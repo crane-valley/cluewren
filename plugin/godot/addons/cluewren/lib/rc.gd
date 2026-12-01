@@ -66,6 +66,7 @@ var _class_verdicts := {}  # class -> why the class is refused whole, "" when it
 var _class_properties := {}  # class -> {property name: true}
 var _own_sources := {}  # sha256 of each of the addon's scripts' text -> true
 var _sources := {}  # script -> whether its source is one of the addon's
+var _unloaded := ""  # why _object loaded nothing for a value of the request being read, "" when it refused none
 
 
 func _init(owner_node: Node) -> void:
@@ -326,15 +327,33 @@ func resolve(path: String) -> Object:
 	return load(_classes[path])
 
 
-func _target(path: String, op: String) -> Array:
+## Why rc loads nothing by a path, "" when it may: one answer for a target and for a path that stands for an object among
+## the arguments or as a property's value.
+func _refused_file(path: String) -> String:
 	var file := _file(path) if _names_file(path) else ""
 	var named := _refused_text(path)
 	if named == "" and file != "":
 		named = _refused_text(file)
 	if named != "":
-		return [null, named, 403]
-	if file != "" and not _in_project(file):
-		return [null, OUTSIDE % path, 403]
+		return named
+	return OUTSIDE % path if file != "" and not _in_project(file) else ""
+
+
+## The object a parameter's or a property value's path names. A file rc doesn't load is kept as a refusal: read as null,
+## the call or the write would go ahead without the object and be answered as done.
+func _object(path: String) -> Object:
+	var why := _refused_file(path)
+	if why == "":
+		return resolve(path)
+	if _unloaded == "":
+		_unloaded = why
+	return null
+
+
+func _target(path: String, op: String) -> Array:
+	var unloaded := _refused_file(path)
+	if unloaded != "":
+		return [null, unloaded, 403]
 	if Engine.has_singleton(path) and _editor_class(path):
 		return [null, "%s is refused: the editor's classes are out of rc's reach" % path, 403]
 	var obj := resolve(path)
@@ -402,10 +421,11 @@ func _call(body: Dictionary) -> Array:
 	var first_default := args.size() - defaults.size()
 	var argv := []
 	Values.unread = false
+	_unloaded = ""
 	if typeof(params) == TYPE_ARRAY:
 		for i in params.size():
 			var a: Dictionary = args[i] if i < args.size() else {}
-			argv.append(Values.from_json(params[i], a.get("type", TYPE_NIL), null, a, resolve))
+			argv.append(Values.from_json(params[i], a.get("type", TYPE_NIL), null, a, _object))
 			if Values.unread:
 				return [false, UNREAD % [fname, path, "parameter %s" % a.get("name", i), Values.type_label(a)]]
 		# The defaults callv would fill in, here: what is checked is what is called with.
@@ -418,7 +438,7 @@ func _call(body: Dictionary) -> Array:
 		for i in args.size():
 			var a: Dictionary = args[i]
 			if params.has(a.name):
-				argv.append(Values.from_json(params[a.name], a.get("type", TYPE_NIL), null, a, resolve))
+				argv.append(Values.from_json(params[a.name], a.get("type", TYPE_NIL), null, a, _object))
 				if Values.unread:
 					return [false, UNREAD % [fname, path, "parameter %s" % a.name, Values.type_label(a)]]
 				used[a.name] = true
@@ -432,7 +452,7 @@ func _call(body: Dictionary) -> Array:
 					argv.append(Values.infer(params[k]))
 					if Values.unread:
 						return [false, UNREAD % [fname, path, "parameter %s" % k, "Variant"]]
-	why = refused_arguments(params, argv)
+	why = _unloaded if _unloaded != "" else refused_arguments(params, argv)
 	if why != "":
 		return [false, why, 403]
 	var ret = obj.callv(fname, argv)
@@ -545,10 +565,11 @@ func _property(body: Dictionary) -> Array:
 		var current = obj.get_indexed(NodePath(name)) if ":" in name else obj.get(name)
 		var type: int = TYPE_NIL if ":" in name else info.get("type", TYPE_NIL)
 		Values.unread = false
-		var v = Values.from_json(value, type, current, {} if ":" in name else info, resolve)
+		_unloaded = ""
+		var v = Values.from_json(value, type, current, {} if ":" in name else info, _object)
 		if Values.unread:
 			return [false, UNREAD % [name, path, "the value", type_string(typeof(current) if type == TYPE_NIL else type)]]
-		why = refused_arguments(value, v)
+		why = _unloaded if _unloaded != "" else refused_arguments(value, v)
 		if why != "":
 			return [false, why, 403]
 		if ":" in name:
