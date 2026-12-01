@@ -10,10 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Godot invite check: the addon hands the invite's path to its PowerShell owner check as base64 data and writes no part of it into the script. Windows PowerShell 5.1 ends a single-quoted string at U+2018 to U+201B as it does at `'`, and only `'` was escaped: with one of them in `%LOCALAPPDATA%` (a profile folder named with a typographic apostrophe) the script did not parse and every invite was refused as "isn't owned by this user", and what followed that character in the path was read as script. Unity and Unreal check the owner without PowerShell and were not affected.
+- Godot remote calls (rc) and files outside the project: Godot keeps a ".." at the start of a `res://` path and reads the file it leads to, so an rc target or object argument such as `res://../../x.json` loaded a JSON, `.tres` or script file outside the project, and its existence could be asked. rc loads a file only by a `res://` path as the engine spells a file of the project (no ".", ".." or empty part, no backslash; "::" only before the name of a resource built into that file), a `uid://` path and a script class name through the same check; any other spelling is answered with status 403 and nothing is asked about the file. `transforms` and `watch` resolve nodes only and load nothing. The refusals are defense in depth, not a boundary; a junction or symbolic link inside the project is followed as before.
 
 ### Fixed
 
 - `start_run` failed with "The run didn't start: Access to the path ... is denied" when a folder of the project could not be listed: a Godot project at a drive root, a junction whose target is gone, a folder this user may not list. The search for the request's words in the project is best effort: such a folder is left out and the rest is searched, and a junction or symbolic link inside the project, to a folder or to a file, is not followed. When anything was left out, a file that could not be read or is over 2 MB included, the briefing says "not in the files searched" where it says "not in the project" after a complete search.
+- Godot: `key` with mode `release_all` (what `stop` and an abandoned call send) ends a `move` still going; its movement keys were pressed again on the next frame for the rest of the move's seconds.
+- Godot: an argument of the wrong kind (an object where a number is read, a number where a list is) is answered with status 400 and the name of the argument, for the game's ops and for rc parameters and property values. It stopped the addon on a script error: the request got no answer and the error was reported as a finding of the game's. Numbers are JSON numbers and flags JSON booleans for the ops (rc still reads a number from text); a null argument counts as not given; a `view` with a negative `max_count` is empty.
+- Godot: findings are counted per session of the brain's, and errors logged while no session was on are not reported to the next one. An error an earlier run had reported came back only at its 10th, 100th or 1000th occurrence.
+- Godot: `MouseWheelAxis` releases the wheel button it presses; an action bound to the wheel stayed pressed.
+- Godot: an infinity in an answer leaves as null, as NaN does and as on Unity and Unreal; it was written as `1e99999`.
 
 ## [0.2.0] - 2026-11-16
 

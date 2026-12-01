@@ -30,6 +30,30 @@ const KEY_TAP_SECONDS := 0.05
 const KEY_TAP_FRAMES := 2  # a tap stays down this many frames too: input read once a frame misses a shorter one
 const MOVE_KEYS := ["W", "S", "A", "D"]
 const NO_ID := -1
+const FINITE_DEPTH := 32
+
+# What an op's code reads an argument as. One of another kind would stop that code on a script error: the request
+# would get no answer, and the error would be reported as a finding of the game's.
+const NUMBER := "a number"
+const FLAG := "true or false"
+const LIST := "a list"
+const NUMBERS := "a list of numbers"
+const VECTOR := "an object of numbers"
+const AMOUNT := "a number or an object of numbers"
+const ARGUMENTS := {
+	"pause": {"paused": FLAG},
+	"key": {"value": NUMBER, "rate": FLAG, "lease": NUMBER, "seconds": NUMBER},
+	"input": {"value": AMOUNT},
+	"move": {"direction": VECTOR, "scale": NUMBER, "seconds": NUMBER},
+	"watch": {"objects": LIST, "seconds": NUMBER, "drawn": FLAG, "parts": NUMBER, "turned": NUMBER, "moved": NUMBER,
+		"resized": NUMBER},
+	"view": {"max_distance": NUMBER, "max_count": NUMBER, "sonar_reach": NUMBER, "sonar_turns": NUMBERS},
+	"find": {"limit": NUMBER},
+	"transforms": {"objects": LIST},
+	"timestep": {"fps": NUMBER},
+	"detectors": {"enabled": FLAG, "long_fall_seconds": NUMBER, "hitch_seconds": NUMBER, "hud_every": NUMBER,
+		"scan_every": NUMBER, "out_of_world_margin": NUMBER},
+}
 
 var rc
 var world
@@ -56,6 +80,7 @@ var _held_actions := {}  # actions an `input` hold pressed (as events), released
 var _heartbeat_at := 0.0
 var _last_real := 0.0
 var _max_fps_saved := -1  # Engine.max_fps from before a fixed timestep (-1: none is on)
+var _served := false  # a session of the brain's has been on: what is logged between two is no finding of the next
 var _summary_task := -1
 
 var cli_connect := false
@@ -173,8 +198,28 @@ func t_value():
 
 # --- sending ----------------------------------------------------------------------------------------
 
+## JSON has no NaN and no infinity. Godot writes the one as null with a warning in the log and the other as 1e99999,
+## which the brain reads back as an infinity: both leave as null, as Unity's and Unreal's do. In place: what is sent is
+## the addon's own, but for a list or map that takes no null (read-only or typed), which is left as it is.
+static func _finite(v, depth := 0):
+	var t := typeof(v)
+	if t == TYPE_FLOAT:
+		return v if is_finite(v) else null
+	if (t != TYPE_DICTIONARY and t != TYPE_ARRAY) or depth > FINITE_DEPTH or v.is_read_only() or v.is_typed():
+		return v
+	for k in (v if t == TYPE_DICTIONARY else v.size()):
+		var x = v[k]
+		var tx := typeof(x)
+		if tx == TYPE_FLOAT:
+			if not is_finite(x):
+				v[k] = null
+		elif tx == TYPE_DICTIONARY or tx == TYPE_ARRAY:
+			_finite(x, depth + 1)
+	return v
+
+
 func _send(frame: Dictionary) -> void:
-	var text := JSON.stringify(frame)
+	var text := JSON.stringify(_finite(frame))
 	if relay:
 		EngineDebugger.send_message(CAPTURE + ":frame", [NO_ID, true, text])
 	elif link:
@@ -208,7 +253,7 @@ func send_media(head: Dictionary, jpeg: PackedByteArray) -> void:
 
 
 func respond(id, result) -> void:
-	send_answer(id, true, JSON.stringify({"type": "response", "id": id, "ok": true, "result": result, "t": t_value()}))
+	send_answer(id, true, JSON.stringify({"type": "response", "id": id, "ok": true, "result": _finite(result), "t": t_value()}))
 
 
 func respond_error(id, error: String, status := 400) -> void:
@@ -225,9 +270,12 @@ func emit_event(event: Dictionary) -> void:
 func _on_editor_message(message: String, data: Array) -> bool:
 	match message:
 		"attach":
+			var began := not active  # (the editor asks again until the game answers: one session, begun once)
 			relay = true
 			active = true
 			_begin()
+			if began:
+				_begin_session()
 			if data.size() > 0 and typeof(data[0]) == TYPE_STRING:
 				var cfg = JSON.parse_string(data[0])
 				if typeof(cfg) == TYPE_DICTIONARY:
@@ -328,6 +376,7 @@ func _on_welcomed(resumed: bool) -> void:
 	if not resumed:
 		_drop_work()
 		media.stop()  # (a new connection: no recording goes on from the one before)
+		_begin_session()
 	_write_summary()
 	print("Cluewren: connected (%s)" % link.role)
 
@@ -337,6 +386,13 @@ func _drop_work() -> void:
 	_release_all()
 	_pending.clear()
 	media.drop_stills()
+
+
+## What the game logged before its first session stays a finding of that one (a game started with the connect flag was
+## started for it); what it logged between two sessions belongs to neither.
+func _begin_session() -> void:
+	detectors.begin_session(_served)
+	_served = true
 
 
 func _on_closed(was_connected: bool) -> void:
@@ -405,8 +461,42 @@ func _handle_request(frame: Dictionary) -> void:
 		respond_error(id, str(r[1]), r[2] if r.size() > 2 else 400)
 
 
+static func _is(kind: String, v) -> bool:
+	var t := typeof(v)
+	match kind:
+		NUMBER:
+			return t == TYPE_INT or t == TYPE_FLOAT
+		FLAG:
+			return t == TYPE_BOOL
+		LIST:
+			return t == TYPE_ARRAY
+		NUMBERS:
+			return t == TYPE_ARRAY and v.all(func(x): return _is(NUMBER, x))
+		VECTOR:
+			return t == TYPE_DICTIONARY and v.values().all(func(x): return _is(NUMBER, x))
+		AMOUNT:
+			return t != TYPE_DICTIONARY or _is(VECTOR, v)
+	return true
+
+
+## Why an op's arguments can't be read, or "". A null argument is one not given.
+static func _mistyped(op: String, args: Dictionary) -> String:
+	var kinds: Dictionary = ARGUMENTS.get(op, {})
+	for name in kinds:
+		if not args.has(name):
+			continue
+		if args[name] == null:
+			args.erase(name)
+		elif not _is(kinds[name], args[name]):
+			return "%s: %s must be %s" % [op, name, kinds[name]]
+	return ""
+
+
 ## [true, result] | [false, error, status?] | null (the op answers later).
 func dispatch(id, op: String, args: Dictionary):
+	var mistyped := _mistyped(op, args)
+	if mistyped != "":
+		return [false, mistyped]
 	match op:
 		"rc":
 			return rc.handle(str(args.get("verb", "")), args.get("body", null))
@@ -457,7 +547,7 @@ func dispatch(id, op: String, args: Dictionary):
 		"find":
 			return [true, world.find(args)]
 		"transforms":
-			return [true, world.transforms(args, rc.resolve)]
+			return [true, world.transforms(args, rc.node)]
 		"pose":
 			return world.pose(args)
 		"movement":
@@ -660,7 +750,8 @@ func _send_key(spec: Dictionary, pressed: bool, value := 1.0) -> void:
 	var ev := _event(spec, pressed, value)
 	if ev:
 		_deliver(ev)
-	if spec.kind == "wheel" and pressed:
+	# A wheel is turned, not held: Input keeps its button and the actions bound to it down until the release comes.
+	if (spec.kind == "wheel" or spec.kind == "wheel_axis") and pressed:
 		_deliver(_event(spec, false, value))
 
 
@@ -825,11 +916,15 @@ func move_op(id, args: Dictionary):
 	var started := _now()
 	var keys_down := {}
 	var pid := player.get_instance_id()  # (never capture a node: it may be freed meanwhile)
-	var release := func(): _drive(0.0, 0.0, actions, keys_down)
+	# Letting go ends the move: its tick would press again on the next frame, for the rest of its seconds.
+	var state := {"let_go": false}
+	var release := func():
+		state.let_go = true
+		_drive(0.0, 0.0, actions, keys_down)
 	_pending.append({"id": id, "op": "move", "release": release, "tick": func(now: float) -> bool:
 		var p = instance_from_id(pid)
 		var alive: bool = p != null and is_instance_valid(p) and p.is_inside_tree()
-		if alive and now - started < seconds:
+		if alive and not state.let_go and now - started < seconds:
 			var f := 0.0
 			var r := 0.0
 			if is3d:
@@ -880,7 +975,7 @@ func _drive(f: float, r: float, actions: Array, keys_down: Dictionary) -> void:
 
 
 func watch_op(id, args: Dictionary):
-	var st: Dictionary = sight.watch_start(args, rc.resolve)
+	var st: Dictionary = sight.watch_start(args, rc.node)
 	var seconds := float(args.get("seconds", 0.6))
 	var started := _now()
 	sight.watch_tick(st, game_time)

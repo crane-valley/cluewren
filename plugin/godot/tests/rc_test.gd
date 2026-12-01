@@ -124,6 +124,7 @@ func _run() -> void:
 	tables()
 	c1_process()
 	c2_files()
+	outside_the_project()
 	c3_network()
 	c4_code()
 	c5_editor()
@@ -135,6 +136,7 @@ func _run() -> void:
 	the_export()
 	load("res://tests/scenes_test.gd").run(self)
 	still_reachable()
+	load("res://tests/ops_test.gd").run(self)
 	census()
 	Binding.run(self)
 	_ran = true
@@ -221,6 +223,54 @@ func c2_files() -> void:
 	refuses("C2", "ResourceSaver.save", call_rc("ResourceSaver", "save", {"resource": "", "path": "res://x.tres"}))
 	refuses("C2", "ResourceLoader.load", call_rc("ResourceLoader", "load", {"path": "res://project.godot"}))
 	refuses("C2", "ProjectSettings.save_custom", call_rc("ProjectSettings", "save_custom", {"file": "res://x.godot"}))
+
+
+## Godot keeps a ".." at the start of a res:// path and reads the file it leads to: rc loads no path spelled otherwise
+## than the engine spells a file of the project, whichever way the name comes in.
+func outside_the_project() -> void:
+	var own := "%d-%08x" % [OS.get_process_id(), randi()]
+	var file := "rc_outside-%s.json" % own
+	var outside := "res://../" + file
+	var scene := "res://tests/rc_built_in-%s.tscn" % own
+	if FileAccess.file_exists(outside) or FileAccess.file_exists(scene):
+		expect("C2", "names of the test's own", false, [outside, scene])
+		return
+	var f := FileAccess.open(outside, FileAccess.WRITE)
+	f.store_string("{\"secret\": \"outside\"}")
+	f.close()
+	expect("C2", "a file outside the project that Godot would load", ResourceLoader.exists(outside), outside)
+	var path2d := Path2D.new()
+	path2d.name = "BuiltIn"
+	path2d.curve = Curve2D.new()
+	var packed := PackedScene.new()
+	packed.pack(path2d)
+	path2d.free()
+	expect("C2", "a scene with a resource built in", ResourceSaver.save(packed, scene) == OK, scene)
+	var made: Path2D = load(scene).instantiate()
+	var built_in := made.curve.resource_path
+	var id := ResourceUID.create_id()
+	ResourceUID.add_id(id, outside)
+	for path in [outside, "res://tests/../../" + file, "res://./../" + file, "res://..\\" + file, "res://tests\\..\\..\\" + file,
+			built_in + "/../../../" + file, ResourceUID.id_to_text(id)]:
+		refuses("C2", "a read of %s" % path, read(path, "data"))
+		refuses("C2", "a describe of %s" % path, rc.handle("describe", {"objectPath": path}))
+		refuses("C2", "a call on %s" % path, call_rc(path, "get_data"))
+		var held := call_rc("/root/Probe", "holds", {"what": path})
+		expect("C2", "no object argument is loaded from %s" % path, held[0] and held[1].ReturnValue == false, held)
+	ResourceUID.remove_id(id)
+	for path in ["res://tests//fixture.gd", "res://./tests/fixture.gd", "res://tests/./fixture.gd", "res://tests/fixture.gd/",
+			"res://tests/x/../fixture.gd"]:
+		refuses("C2", "a project file spelled %s" % path, call_rc(path, "twice", {"x": 2}))
+	id = ResourceUID.create_id()
+	ResourceUID.add_id(id, "res://tests/fixture.gd")
+	allows("ok", "a project file by its uid", call_rc(ResourceUID.id_to_text(id), "twice", {"x": 2}))
+	ResourceUID.remove_id(id)
+	gone("ok", "a uid nothing has", read(ResourceUID.id_to_text(id)))
+	allows("ok", "a resource built into a scene, by the path rc gives for it", read(built_in, "bake_interval"))
+	made.free()
+	packed = null
+	DirAccess.remove_absolute(scene)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(outside).simplify_path())
 
 
 func c3_network() -> void:

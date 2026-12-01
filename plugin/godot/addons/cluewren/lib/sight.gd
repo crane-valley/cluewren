@@ -104,7 +104,7 @@ func view3d(args: Dictionary) -> Array:
 		return [false, "No camera"]
 	var p: Node = world.player()
 	var max_m := float(args.get("max_distance", 5000.0)) / Frame.SCALE
-	var max_count := int(args.get("max_count", 24))
+	var max_count := maxi(0, int(args.get("max_count", 24)))
 	var only = args.get("only", null)
 	var only_set := {}
 	if typeof(only) == TYPE_ARRAY:
@@ -360,7 +360,7 @@ func view2d(args: Dictionary) -> Array:
 	var canvas := vp.get_canvas_transform()
 	var screen := vp.get_visible_rect()
 	var world_rect := canvas.affine_inverse() * screen
-	var max_count := int(args.get("max_count", 24))
+	var max_count := maxi(0, int(args.get("max_count", 24)))
 	var max_d := float(args.get("max_distance", 5000.0))
 	var only = args.get("only", null)
 	var only_set := {}

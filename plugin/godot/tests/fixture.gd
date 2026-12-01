@@ -29,3 +29,7 @@ func pick_safe(path := "res://tests/fixture.gd") -> String:
 
 func echo(value) -> Variant:
 	return value
+
+
+func holds(what: Object) -> bool:
+	return what != null

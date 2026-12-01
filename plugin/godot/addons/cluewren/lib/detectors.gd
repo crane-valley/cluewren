@@ -64,6 +64,16 @@ func shutdown() -> void:
 	OS.remove_logger(errors)
 
 
+## A session of the brain's counts from nothing: a finding is told at its 1st, 10th, 100th and 1000th time, so one the
+## session before was told would stay untold in this one. `stale`: the log's lines came while no session was on.
+func begin_session(stale: bool) -> void:
+	counts.clear()
+	_flagged.clear()
+	_falling = 0.0
+	if stale:
+		errors.drain()
+
+
 func configure(args: Dictionary) -> void:
 	if args.has("enabled"):
 		enabled = bool(args.enabled)
