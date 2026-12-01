@@ -38,6 +38,10 @@ namespace PlaytestJson
 	/** A number value, rounded to float precision when it came from a float. */
 	CLUEWREN_API TSharedRef<FJsonValue> Number(double Value, bool bFromFloat = false);
 
+	/** A string, number or boolean value as its text, null as "". False for a list or an object: FJsonValue::AsString
+	 *  logs a LogJson error for those, which the log capture reports as an error of the game's. */
+	CLUEWREN_API bool TextOf(const TSharedPtr<FJsonValue>& Json, FString& OutText);
+
 	/** Whether the engine can make a name of a text, or of any part of it: it stops with a check on an FName of NAME_SIZE
 	 *  characters or more, so no longer text from the brain is looked up as a name or a path, or imported as a value. */
 	CLUEWREN_API bool FitsName(const FString& Text);

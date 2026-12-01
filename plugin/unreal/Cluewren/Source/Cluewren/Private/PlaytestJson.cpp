@@ -15,6 +15,7 @@
 #include "UObject/UnrealType.h"
 #include "UObject/SoftObjectPtr.h"
 #include "UObject/Class.h"
+#include "UObject/Interface.h"
 #include "UObject/Package.h"
 
 // A set's or map's element by iterator: before 5.4 the helpers take the iterator's index
@@ -228,6 +229,16 @@ bool IsHidden(const FProperty* Property)
 	}
 	static const FName UberGraphFrame(TEXT("UberGraphFrame"));
 	return Property->GetFName() == UberGraphFrame;
+}
+
+bool TextOf(const TSharedPtr<FJsonValue>& Json, FString& OutText)
+{
+	if (Json.IsValid() && Json->IsNull())
+	{
+		OutText.Reset();
+		return true;
+	}
+	return Json.IsValid() && Json->TryGetString(OutText);
 }
 
 bool FitsName(const FString& Text)
@@ -515,12 +526,23 @@ bool JsonToProperty(const FProperty* Property, void* ValuePtr, const TSharedPtr<
 	}
 	if (const FStrProperty* Str = CastField<FStrProperty>(Property))
 	{
-		Str->SetPropertyValue(ValuePtr, Json->AsString());
+		FString Text;
+		if (!TextOf(Json, Text))
+		{
+			OutError = FString::Printf(TEXT("%s: expected a string"), *Property->GetName());
+			return false;
+		}
+		Str->SetPropertyValue(ValuePtr, Text);
 		return true;
 	}
 	if (const FNameProperty* Name = CastField<FNameProperty>(Property))
 	{
-		const FString Text = Json->AsString();
+		FString Text;
+		if (!TextOf(Json, Text))
+		{
+			OutError = FString::Printf(TEXT("%s: expected a name"), *Property->GetName());
+			return false;
+		}
 		if (!FitsName(Text))
 		{
 			OutError = FString::Printf(TEXT("%s: a name has fewer than %d characters"), *Property->GetName(), NAME_SIZE);
@@ -529,14 +551,25 @@ bool JsonToProperty(const FProperty* Property, void* ValuePtr, const TSharedPtr<
 		Name->SetPropertyValue(ValuePtr, FName(*Text));
 		return true;
 	}
-	if (const FTextProperty* Text = CastField<FTextProperty>(Property))
+	if (const FTextProperty* TextProp = CastField<FTextProperty>(Property))
 	{
-		Text->SetPropertyValue(ValuePtr, FText::FromString(Json->AsString()));
+		FString Text;
+		if (!TextOf(Json, Text))
+		{
+			OutError = FString::Printf(TEXT("%s: expected a string"), *Property->GetName());
+			return false;
+		}
+		TextProp->SetPropertyValue(ValuePtr, FText::FromString(Text));
 		return true;
 	}
 	if (const FSoftObjectProperty* Soft = CastField<FSoftObjectProperty>(Property))
 	{
-		const FString Path = Json->AsString();
+		FString Path;
+		if (!TextOf(Json, Path))
+		{
+			OutError = FString::Printf(TEXT("%s: expected an object path"), *Property->GetName());
+			return false;
+		}
 		if (!FitsName(Path))
 		{
 			OutError = FString::Printf(TEXT("%s: an object path has fewer than %d characters"), *Property->GetName(), NAME_SIZE);
@@ -586,10 +619,31 @@ bool JsonToProperty(const FProperty* Property, void* ValuePtr, const TSharedPtr<
 	}
 	if (const FInterfaceProperty* Interface = CastField<FInterfaceProperty>(Property))
 	{
-		UObject* Value = ResolveObject(Json->AsString());
+		FString Path;
+		if (Json->Type != EJson::Null && !Json->TryGetString(Path))
+		{
+			OutError = FString::Printf(TEXT("%s: expected an object path"), *Property->GetName());
+			return false;
+		}
+		UObject* Value = ResolveObject(Path);
+		if (!Path.IsEmpty() && Path != TEXT("None") && !Value)
+		{
+			OutError = FString::Printf(TEXT("Object %s does not exist"), *Path);
+			return false;
+		}
+		UClass* InterfaceClass = Interface->InterfaceClass;
+		// ImplementsInterface, not GetInterfaceAddress: an interface implemented in a Blueprint has no native address, and
+		// the Blueprint VM passes such an object with a null one. UInterface itself (an FScriptInterface) names no
+		// interface to check, and ImplementsInterface is false for it on every class.
+		if (Value && InterfaceClass && InterfaceClass != UInterface::StaticClass()
+			&& !Value->GetClass()->ImplementsInterface(InterfaceClass))
+		{
+			OutError = FString::Printf(TEXT("%s: %s does not implement %s"), *Property->GetName(), *Path, *InterfaceClass->GetName());
+			return false;
+		}
 		FScriptInterface& Target = *static_cast<FScriptInterface*>(ValuePtr);
 		Target.SetObject(Value);
-		Target.SetInterface(Value && Interface->InterfaceClass ? Value->GetInterfaceAddress(Interface->InterfaceClass) : nullptr);
+		Target.SetInterface(Value && InterfaceClass ? Value->GetInterfaceAddress(InterfaceClass) : nullptr);
 		return true;
 	}
 	if (const FStructProperty* Struct = CastField<FStructProperty>(Property))

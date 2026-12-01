@@ -83,6 +83,10 @@ namespace Cluewren
                 Discovery.Withdraw();
                 client.Shutdown();
             };
+            // The bridge is ticked from the player loop, which a player with Run In Background off stops while its window
+            // is not in front: it would never read its invite, nor exit at the connect timeout. Hands turns it on at the
+            // welcome all the same; the flag is the user's own request to be driven.
+            Application.runInBackground = true;
             Debug.Log("[Cluewren] Waiting for a run to invite this game, as asked on the command line");
             client.Connect();
         }
