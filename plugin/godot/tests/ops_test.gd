@@ -362,6 +362,34 @@ func _drop_data(_at, data):
 """
 
 
+const BESIDE := """extends ColorRect
+var dropped := []
+var clicked := 0
+func _can_drop_data(_at, _data):
+	return true
+func _drop_data(_at, data):
+	dropped.append(data)
+func _gui_input(event):
+	if event is InputEventMouseButton:
+		clicked += 1
+"""
+const REFUSING := """extends ColorRect
+var asked := 0
+func _can_drop_data(_at, _data):
+	asked += 1
+	return false
+"""
+const WATCHER := """extends Node
+var seen := []
+func _input(event):
+	if event is InputEventMouseButton:
+		seen.append("press" if event.pressed else "release")
+	elif event is InputEventMouseMotion:
+		seen.append("motion")
+"""
+const ONE_PRESS := ["motion", "press", "motion", "release"]
+
+
 static func _scripted(source: String) -> GDScript:
 	var s := GDScript.new()
 	s.source_code = source
@@ -377,18 +405,34 @@ static func drag(test) -> void:
 	ui.name = "DragUI"
 	ui.size = Vector2(400, 300)
 	test.root.add_child(ui)
+	var watcher = Node.new()
+	watcher.set_script(_scripted(WATCHER))
+	test.root.add_child(watcher)
 	var from = ColorRect.new()
 	from.name = "From"
 	from.set_script(_scripted(DRAGGED))
 	from.position = Vector2(20, 20)
-	from.size = Vector2(40, 40)
+	from.size = Vector2(20, 20)
 	ui.add_child(from)
+	# (where the pointer is left past the drag threshold, and where a stray drop or click would land)
+	var beside = ColorRect.new()
+	beside.name = "Beside"
+	beside.set_script(_scripted(BESIDE))
+	beside.position = Vector2(40, 10)
+	beside.size = Vector2(40, 40)
+	ui.add_child(beside)
 	var to = ColorRect.new()
 	to.name = "To"
 	to.set_script(_scripted(DROPPED))
 	to.position = Vector2(200, 20)
 	to.size = Vector2(40, 40)
 	ui.add_child(to)
+	var refusing = ColorRect.new()
+	refusing.name = "Refusing"
+	refusing.set_script(_scripted(REFUSING))
+	refusing.position = Vector2(300, 20)
+	refusing.size = Vector2(40, 40)
+	ui.add_child(refusing)
 	var errors: int = test._errors.count()
 	var dragged := _ask(game, "ui_act", {"id": "/root/DragUI/From", "action": "drag", "to": "/root/DragUI/To"})
 	test.expect("drag", "a drag that sets a preview is answered", _ok(dragged), game.sent)
@@ -397,9 +441,21 @@ static func drag(test) -> void:
 	test.expect("drag", "the drag begins and ends once", from.begun == 1 and from.ended == 1, [from.begun, from.ended])
 	test.expect("drag", "its preview goes with it", not is_instance_valid(from.preview))
 	test.expect("drag", "nothing is left dragging", not test.root.gui_is_dragging())
+	test.expect("drag", "the game's _input sees one press and its release", watcher.seen == ONE_PRESS, watcher.seen)
+	test.expect("drag", "the release drops nothing again and clicks nothing", beside.dropped.is_empty() and beside.clicked == 0
+		and to.dropped == ["item"], [beside.dropped, beside.clicked, to.dropped])
+	watcher.seen.clear()
+	var refused := _ask(game, "ui_act", {"id": "/root/DragUI/From", "action": "drag", "to": "/root/DragUI/Refusing"})
+	test.expect("drag", "a drop the target refuses is answered 400", _status(refused) == 400 and refusing.asked == 1, game.sent)
+	test.expect("drag", "and its press is let go once", watcher.seen == ONE_PRESS, watcher.seen)
+	test.expect("drag", "and nothing is dropped, clicked or left dragging", beside.dropped.is_empty() and beside.clicked == 0
+		and to.dropped == ["item"] and from.ended == 2 and not test.root.gui_is_dragging(), [beside.dropped, beside.clicked, from.ended])
+	watcher.seen.clear()
 	var nothing := _ask(game, "ui_act", {"id": "/root/DragUI/To", "action": "drag", "to": "/root/DragUI/From"})
 	test.expect("drag", "a control that gives nothing to drag is answered 400", _status(nothing) == 400
 		and test._errors.count() == errors and not test.root.gui_is_dragging(), game.sent)
+	test.expect("drag", "and its press is let go once", watcher.seen == ONE_PRESS, watcher.seen)
+	watcher.free()
 	ui.free()
 	game.free()
 

@@ -256,6 +256,9 @@ func _drag(c: Control, to: Control, id: String, to_id: String) -> Array:
 			to.call("_drop_data", on, data)
 	if vp.gui_is_dragging():
 		vp.gui_cancel_drag()
+	# The press is let go where the pointer was left: with the drag cancelled there is nothing to drop, and the viewport
+	# took the mouse from every control when the drag began, so no control gets it as a click.
+	_push_button(vp, MOUSE_BUTTON_LEFT, away, false)
 	return [true, {}] if taken else [false, "%s didn't take the drop" % to_id]
 
 
