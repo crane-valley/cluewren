@@ -5,6 +5,9 @@ const LIMIT := 5
 var score := 3
 var bag := {}
 var list := []
+var kept: Resource
+var items: Array[Resource] = []
+var asked := 0
 
 
 func add(a: int, b: int) -> int:
@@ -32,4 +35,5 @@ func echo(value) -> Variant:
 
 
 func holds(what: Object) -> bool:
+	asked += 1
 	return what != null

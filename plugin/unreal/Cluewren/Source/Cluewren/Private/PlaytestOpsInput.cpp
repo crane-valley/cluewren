@@ -87,7 +87,7 @@ namespace
 	}
 
 	// The quick presses that are down. Each is let go by its pending op, which stands still while the brain is away and
-	// is dropped when another session begins: letting go of everything lets go of them too
+	// is dropped when another session begins: a brain that is gone lets go of them too
 	struct FTap
 	{
 		uint32 Id = 0;
@@ -121,24 +121,27 @@ namespace
 
 	bool HeldByKey(const APlayerController* PC, const FKey& Key);
 
-	// What `input` and `move` hold and the quick presses; the keys `key` holds are ReleaseHeldKeys'
-	void ReleaseInputs()
+	// What `input` and `move` hold, and with bTaps the quick presses; the keys `key` holds are ReleaseHeldKeys'
+	void ReleaseInputs(bool bTaps)
 	{
 		for (const FHeldAction& Held : HeldActions)
 		{
 			StopAction(Held);
 		}
 		HeldActions.Reset();
-		for (const FTap& Tap : Taps)
+		if (bTaps)
 		{
-			APlayerController* PC = Tap.Controller.Get();
-			// A key that is held as well goes up once, with the holds
-			if (PC && !HeldByKey(PC, Tap.Key) && !(PC == LegacyController.Get() && HeldLegacyKeys.Contains(Tap.Key)))
+			for (const FTap& Tap : Taps)
 			{
-				SendKey(PC, Tap.Key, IE_Released);
+				APlayerController* PC = Tap.Controller.Get();
+				// A key that is held as well goes up once, with the holds
+				if (PC && !HeldByKey(PC, Tap.Key) && !(PC == LegacyController.Get() && HeldLegacyKeys.Contains(Tap.Key)))
+				{
+					SendKey(PC, Tap.Key, IE_Released);
+				}
 			}
+			Taps.Reset();
 		}
-		Taps.Reset();
 		if (APlayerController* PC = LegacyController.Get())
 		{
 			for (const FKey& Key : HeldLegacyKeys)
@@ -372,7 +375,10 @@ namespace
 		}
 		if (Mode == TEXT("release_all"))
 		{
-			ReleaseInputs();
+			// A quick press is left to its own pending op: released in the frame it went down, a keyboard key's or mouse
+			// button's press never reaches an Enhanced Input action before 5.8, and the kit sends release_all at the end of
+			// every probe and option
+			ReleaseInputs(false);
 			ReleaseHeldKeys(PC == KeysController.Get() ? PC : nullptr);
 			Bridge.Respond(Id, Obj(MakeShared<FJsonObject>()));
 			return;
@@ -466,7 +472,7 @@ namespace
 	{
 		if (!Bridge.IsConnected())
 		{
-			ReleaseInputs();  // the brain is gone
+			ReleaseInputs(true);  // the brain is gone
 		}
 		UEnhancedInputLocalPlayerSubsystem* Played = HeldActions.Num() > 0 ? InputSubsystem(Bridge.GetGameWorld()) : nullptr;
 		for (int32 I = HeldActions.Num() - 1; I >= 0; --I)
