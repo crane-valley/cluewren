@@ -57,6 +57,9 @@ static func run(test) -> void:
 	arguments(test)
 	detector_settings(test)
 	names_load_nothing(test)
+	calls_that_cant_be_made(test)
+	drag(test)
+	meshes(test)
 	test.current_scene = null
 	scene.free()
 	Engine.max_fps = max_fps
@@ -291,6 +294,189 @@ static func detector_settings(test) -> void:
 	game.detectors.configure({"hitch_seconds": 0.5})
 	test.expect("detectors", "and applies a right one", game.detectors.config.hitch_seconds == 0.5)
 	game.free()
+
+
+## A call callv can't make, or an object a path doesn't name, is answered 400 before anything is called or written:
+## callv would log an engine error, a finding against the game, and answer null as if the call were made.
+static func calls_that_cant_be_made(test) -> void:
+	var game := _game(test)
+	var probe = test.root.get_node("Probe")
+	var kept: Script = load("res://tests/fixture.gd")
+	probe.kept = kept
+	probe.asked = 0
+	for body in [
+			{"objectPath": "/root/Probe", "functionName": "add", "parameters": [1.0]},
+			{"objectPath": "/root/Probe", "functionName": "add", "parameters": []},
+			{"objectPath": "/root/Probe", "functionName": "add", "parameters": [1.0, 2.0, 3.0]},
+			{"objectPath": "res://tests/fixture.gd", "functionName": "add", "parameters": {"a": 1.0, "b": 2.0}},
+			{"objectPath": "res://tests/fixture.gd", "functionName": "holds", "parameters": ["/root/Probe"]},
+			{"objectPath": "/root/Probe", "functionName": "holds", "parameters": {"what": "/root/Nothing"}},
+			{"objectPath": "/root/Probe", "functionName": "holds", "parameters": ["Nothing/There"]},
+			{"objectPath": "/root/Probe", "functionName": "holds", "parameters": ["res://tests/nothing.tres"]},
+			{"objectPath": "/root/Probe", "functionName": "holds", "parameters": [3.0]}]:
+		var errors: int = test._errors.count()
+		var said := _ask(game, "rc", {"verb": "call", "body": body})
+		test.expect("calls", "%s is answered with status 400 and logs no error" % JSON.stringify(body),
+			_status(said) == 400 and test._errors.count() == errors, game.sent)
+	for value in ["/root/Nothing", "res://tests/nothing.tres", 3.0]:
+		var errors: int = test._errors.count()
+		var said := _ask(game, "rc", {"verb": "property", "body": {"objectPath": "/root/Probe", "propertyName": "kept",
+			"propertyValue": {"kept": value}}})
+		test.expect("calls", "a write of %s is answered with status 400 and logs no error" % JSON.stringify(value),
+			_status(said) == 400 and test._errors.count() == errors, game.sent)
+	test.expect("calls", "nothing was called or written", probe.asked == 0 and probe.kept == kept, [probe.asked, probe.kept])
+	var held := _ask(game, "rc", {"verb": "call", "body": {"objectPath": "/root/Probe", "functionName": "holds", "parameters": {"what": null}}})
+	test.expect("calls", "an explicit null is still an object argument", _ok(held) and held[0].result.ReturnValue == false, game.sent)
+	test.expect("calls", "and an explicit null is still written", _ok(_ask(game, "rc", {"verb": "property", "body": {
+		"objectPath": "/root/Probe", "propertyName": "kept", "propertyValue": {"kept": null}}})) and probe.kept == null, game.sent)
+	var sum := _ask(game, "rc", {"verb": "call", "body": {"objectPath": "/root/Probe", "functionName": "add", "parameters": [1.0, 2.0]}})
+	test.expect("calls", "a call with its parameters still made", _ok(sum) and sum[0].result.ReturnValue == 3, game.sent)
+	var twice := _ask(game, "rc", {"verb": "call", "body": {"objectPath": "res://tests/fixture.gd", "functionName": "twice", "parameters": [2.0]}})
+	test.expect("calls", "and a static one on the script", _ok(twice) and twice[0].result.ReturnValue == 4, game.sent)
+	test.expect("calls", "and one that leaves its defaults", _ok(_ask(game, "rc", {"verb": "call", "body": {
+		"objectPath": "/root/Probe", "functionName": "pick_safe", "parameters": []}})), game.sent)
+	probe.asked = 0
+	game.free()
+
+
+const DRAGGED := """extends ColorRect
+var begun := 0
+var ended := 0
+var preview: Control
+func _get_drag_data(_at):
+	preview = Label.new()
+	set_drag_preview(preview)
+	return "item"
+func _notification(what):
+	if what == NOTIFICATION_DRAG_BEGIN:
+		begun += 1
+	elif what == NOTIFICATION_DRAG_END:
+		ended += 1
+"""
+const DROPPED := """extends ColorRect
+var dropped := []
+func _can_drop_data(_at, data):
+	return data == "item"
+func _drop_data(_at, data):
+	dropped.append(data)
+"""
+
+
+const BESIDE := """extends ColorRect
+var dropped := []
+var clicked := 0
+func _can_drop_data(_at, _data):
+	return true
+func _drop_data(_at, data):
+	dropped.append(data)
+func _gui_input(event):
+	if event is InputEventMouseButton:
+		clicked += 1
+"""
+const REFUSING := """extends ColorRect
+var asked := 0
+func _can_drop_data(_at, _data):
+	asked += 1
+	return false
+"""
+const WATCHER := """extends Node
+var seen := []
+func _input(event):
+	if event is InputEventMouseButton:
+		seen.append("press" if event.pressed else "release")
+	elif event is InputEventMouseMotion:
+		seen.append("motion")
+"""
+const ONE_PRESS := ["motion", "press", "motion", "release"]
+
+
+static func _scripted(source: String) -> GDScript:
+	var s := GDScript.new()
+	s.source_code = source
+	s.reload()
+	return s
+
+
+## A drag made the way the engine's documentation shows, with a preview set in _get_drag_data: the engine allows that
+## only while it drags, and logs an error otherwise.
+static func drag(test) -> void:
+	var game := _game(test)
+	var ui := Control.new()
+	ui.name = "DragUI"
+	ui.size = Vector2(400, 300)
+	test.root.add_child(ui)
+	var watcher = Node.new()
+	watcher.set_script(_scripted(WATCHER))
+	test.root.add_child(watcher)
+	var from = ColorRect.new()
+	from.name = "From"
+	from.set_script(_scripted(DRAGGED))
+	from.position = Vector2(20, 20)
+	from.size = Vector2(20, 20)
+	ui.add_child(from)
+	# (where the pointer is left past the drag threshold, and where a stray drop or click would land)
+	var beside = ColorRect.new()
+	beside.name = "Beside"
+	beside.set_script(_scripted(BESIDE))
+	beside.position = Vector2(40, 10)
+	beside.size = Vector2(40, 40)
+	ui.add_child(beside)
+	var to = ColorRect.new()
+	to.name = "To"
+	to.set_script(_scripted(DROPPED))
+	to.position = Vector2(200, 20)
+	to.size = Vector2(40, 40)
+	ui.add_child(to)
+	var refusing = ColorRect.new()
+	refusing.name = "Refusing"
+	refusing.set_script(_scripted(REFUSING))
+	refusing.position = Vector2(300, 20)
+	refusing.size = Vector2(40, 40)
+	ui.add_child(refusing)
+	var errors: int = test._errors.count()
+	var dragged := _ask(game, "ui_act", {"id": "/root/DragUI/From", "action": "drag", "to": "/root/DragUI/To"})
+	test.expect("drag", "a drag that sets a preview is answered", _ok(dragged), game.sent)
+	test.expect("drag", "and dropped on the target", to.dropped == ["item"], to.dropped)
+	test.expect("drag", "and logs no error", test._errors.count() == errors)
+	test.expect("drag", "the drag begins and ends once", from.begun == 1 and from.ended == 1, [from.begun, from.ended])
+	test.expect("drag", "its preview goes with it", not is_instance_valid(from.preview))
+	test.expect("drag", "nothing is left dragging", not test.root.gui_is_dragging())
+	test.expect("drag", "the game's _input sees one press and its release", watcher.seen == ONE_PRESS, watcher.seen)
+	test.expect("drag", "the release drops nothing again and clicks nothing", beside.dropped.is_empty() and beside.clicked == 0
+		and to.dropped == ["item"], [beside.dropped, beside.clicked, to.dropped])
+	watcher.seen.clear()
+	var refused := _ask(game, "ui_act", {"id": "/root/DragUI/From", "action": "drag", "to": "/root/DragUI/Refusing"})
+	test.expect("drag", "a drop the target refuses is answered 400", _status(refused) == 400 and refusing.asked == 1, game.sent)
+	test.expect("drag", "and its press is let go once", watcher.seen == ONE_PRESS, watcher.seen)
+	test.expect("drag", "and nothing is dropped, clicked or left dragging", beside.dropped.is_empty() and beside.clicked == 0
+		and to.dropped == ["item"] and from.ended == 2 and not test.root.gui_is_dragging(), [beside.dropped, beside.clicked, from.ended])
+	watcher.seen.clear()
+	var nothing := _ask(game, "ui_act", {"id": "/root/DragUI/To", "action": "drag", "to": "/root/DragUI/From"})
+	test.expect("drag", "a control that gives nothing to drag is answered 400", _status(nothing) == 400
+		and test._errors.count() == errors and not test.root.gui_is_dragging(), game.sent)
+	test.expect("drag", "and its press is let go once", watcher.seen == ONE_PRESS, watcher.seen)
+	watcher.free()
+	ui.free()
+	game.free()
+
+
+## view and watch name the meshes they see: a mesh the game lets go of is freed all the same.
+static func meshes(test) -> void:
+	var sight = load("res://addons/cluewren/lib/sight.gd").new(test.root, null)
+	var shown := MeshInstance3D.new()
+	shown.mesh = BoxMesh.new()
+	test.root.add_child(shown)
+	var look: Dictionary = sight.look_of(shown)
+	test.expect("meshes", "a mesh is named", look.get("parts", []) == ["BoxMesh"], look)
+	var seen: WeakRef = weakref(shown.mesh)
+	shown.mesh = null
+	test.expect("meshes", "and freed once the game lets go of it", seen.get_ref() == null)
+	for i in 600:
+		shown.mesh = BoxMesh.new()
+		sight.look_of(shown)
+	shown.mesh = null
+	test.expect("meshes", "the names of freed meshes don't pile up", sight._mesh_names.size() < 600, sight._mesh_names.size())
+	shown.free()
 
 
 ## transforms and watch take nodes: a res:// name among their objects is no reason to load a file.

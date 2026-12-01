@@ -67,6 +67,7 @@ var _class_properties := {}  # class -> {property name: true}
 var _own_sources := {}  # sha256 of each of the addon's scripts' text -> true
 var _sources := {}  # script -> whether its source is one of the addon's
 var _unloaded := ""  # why _object loaded nothing for a value of the request being read, "" when it refused none
+var _absent := ""  # a path among the values of the request being read that names nothing, "" when there is none
 
 
 func _init(owner_node: Node) -> void:
@@ -339,12 +340,16 @@ func _refused_file(path: String) -> String:
 	return OUTSIDE % path if file != "" and not _in_project(file) else ""
 
 
-## The object a parameter's or a property value's path names. A file rc doesn't load is kept as a refusal: read as null,
-## the call or the write would go ahead without the object and be answered as done.
+## The object a parameter's or a property value's path names. A file rc doesn't load is kept as a refusal, and a path
+## that names nothing as missing: read as null, the call or the write would go ahead without the object and be answered
+## as done.
 func _object(path: String) -> Object:
 	var why := _refused_file(path)
 	if why == "":
-		return resolve(path)
+		var found := resolve(path)
+		if found == null and _absent == "":
+			_absent = missing(path)
+		return found
 	if _unloaded == "":
 		_unloaded = why
 	return null
@@ -419,10 +424,19 @@ func _call(body: Dictionary) -> Array:
 	var args: Array = info.get("args", [])
 	var defaults: Array = info.get("default_args", [])
 	var first_default := args.size() - defaults.size()
+	var flags: int = info.get("flags", 0)
+	# callv logs an engine error for a call it can't make and answers null, which would read as a call made.
+	if obj is Script and not info.is_empty() and not flags & METHOD_FLAG_STATIC:
+		return [false, "%s on %s: %s is not static: call it on an instance" % [fname, path, fname]]
 	var argv := []
 	Values.unread = false
 	_unloaded = ""
+	_absent = ""
 	if typeof(params) == TYPE_ARRAY:
+		if not info.is_empty() and params.size() < first_default:
+			return [false, "%s on %s: missing parameter %s" % [fname, path, args[params.size()].name]]
+		if not info.is_empty() and params.size() > args.size() and not flags & METHOD_FLAG_VARARG:
+			return [false, "%s on %s: takes at most %d parameters, %d given" % [fname, path, args.size(), params.size()]]
 		for i in params.size():
 			var a: Dictionary = args[i] if i < args.size() else {}
 			argv.append(Values.from_json(params[i], a.get("type", TYPE_NIL), null, a, _object))
@@ -430,8 +444,6 @@ func _call(body: Dictionary) -> Array:
 				return [false, UNREAD % [fname, path, "parameter %s" % a.get("name", i), Values.type_label(a)]]
 		# The defaults callv would fill in, here: what is checked is what is called with.
 		for i in range(params.size(), args.size()):
-			if i < first_default:
-				break
 			argv.append(defaults[i - first_default])
 	else:
 		var used := {}
@@ -446,7 +458,7 @@ func _call(body: Dictionary) -> Array:
 				argv.append(defaults[i - first_default])
 			else:
 				return [false, "%s on %s: missing parameter %s" % [fname, path, a.name]]
-		if info.get("flags", 0) & METHOD_FLAG_VARARG:
+		if flags & METHOD_FLAG_VARARG:
 			for k in params:
 				if not used.has(k):
 					argv.append(Values.infer(params[k]))
@@ -455,6 +467,8 @@ func _call(body: Dictionary) -> Array:
 	why = _unloaded if _unloaded != "" else refused_arguments(params, argv)
 	if why != "":
 		return [false, why, 403]
+	if _absent != "":
+		return [false, "%s on %s: %s" % [fname, path, _absent]]
 	var ret = obj.callv(fname, argv)
 	return [true, {"ReturnValue": Values.to_json(ret)}]
 
@@ -566,12 +580,15 @@ func _property(body: Dictionary) -> Array:
 		var type: int = TYPE_NIL if ":" in name else info.get("type", TYPE_NIL)
 		Values.unread = false
 		_unloaded = ""
+		_absent = ""
 		var v = Values.from_json(value, type, current, {} if ":" in name else info, _object)
 		if Values.unread:
 			return [false, UNREAD % [name, path, "the value", type_string(typeof(current) if type == TYPE_NIL else type)]]
 		why = _unloaded if _unloaded != "" else refused_arguments(value, v)
 		if why != "":
 			return [false, why, 403]
+		if _absent != "":
+			return [false, _absent]
 		if ":" in name:
 			obj.set_indexed(NodePath(name), v)
 		else:

@@ -291,6 +291,8 @@ static func from_json(j, type: int, current = null, info := {}, resolve := Calla
 					return null
 				if resolve.is_valid():
 					return resolve.call(j)
+			else:
+				unread = true
 			return null
 		TYPE_DICTIONARY:
 			if typeof(j) != TYPE_DICTIONARY:

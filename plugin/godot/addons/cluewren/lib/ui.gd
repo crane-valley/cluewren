@@ -209,19 +209,57 @@ func _find(id: String) -> Control:
 func _push_mouse(c: Control, button: int, double := false) -> void:
 	var vp := c.get_viewport()
 	var pos := c.get_global_transform_with_canvas() * (c.size / 2.0)
-	var motion := InputEventMouseMotion.new()
-	motion.position = pos
-	motion.global_position = pos
-	vp.push_input(motion, true)
+	_push_motion(vp, pos, pos, 0)
 	for pressed in [true, false]:
-		var ev := InputEventMouseButton.new()
-		ev.button_index = button
-		ev.pressed = pressed
-		ev.double_click = double and pressed
-		ev.position = pos
-		ev.global_position = pos
-		ev.button_mask = (1 << (button - 1)) if pressed else 0
-		vp.push_input(ev, true)
+		_push_button(vp, button, pos, pressed, double and pressed)
+
+
+func _push_motion(vp: Viewport, from: Vector2, to: Vector2, mask: int) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = to
+	motion.global_position = to
+	motion.relative = to - from
+	motion.button_mask = mask
+	vp.push_input(motion, true)
+
+
+func _push_button(vp: Viewport, button: int, pos: Vector2, pressed: bool, double := false) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = button
+	ev.pressed = pressed
+	ev.double_click = double
+	ev.position = pos
+	ev.global_position = pos
+	ev.button_mask = (1 << (button - 1)) if pressed else 0
+	vp.push_input(ev, true)
+
+
+## A drag starts as the mouse starts one, through the viewport, so a game's _get_drag_data runs inside a drag (where
+## set_drag_preview is allowed) and the drag's begin and end are told. The drop is made on the target's own handlers:
+## the viewport drops where the system's pointer is, not where pushed events went, and its drop is cancelled.
+func _drag(c: Control, to: Control, id: String, to_id: String) -> Array:
+	var vp := c.get_viewport()
+	var at := c.get_global_transform_with_canvas() * (c.size / 2.0)
+	var away := at + Vector2(float(ProjectSettings.get_setting("gui/common/drag_threshold", 10)) + 1.0, 0.0)
+	_push_motion(vp, at, at, 0)
+	_push_button(vp, MOUSE_BUTTON_LEFT, at, true)
+	_push_motion(vp, at, away, MOUSE_BUTTON_MASK_LEFT)
+	if not vp.gui_is_dragging():
+		_push_button(vp, MOUSE_BUTTON_LEFT, away, false)
+		return [false, "%s can't be dragged" % id]
+	var data = vp.gui_get_drag_data()
+	var taken := false
+	if is_instance_valid(to) and to.has_method("_can_drop_data"):
+		var on := to.size / 2.0
+		taken = to.call("_can_drop_data", on, data)
+		if taken:
+			to.call("_drop_data", on, data)
+	if vp.gui_is_dragging():
+		vp.gui_cancel_drag()
+	# The press is let go where the pointer was left: with the drag cancelled there is nothing to drop, and the viewport
+	# took the mouse from every control when the drag began, so no control gets it as a click.
+	_push_button(vp, MOUSE_BUTTON_LEFT, away, false)
+	return [true, {}] if taken else [false, "%s didn't take the drop" % to_id]
 
 
 func act(args: Dictionary) -> Array:
@@ -304,13 +342,5 @@ func act(args: Dictionary) -> Array:
 			var to := _find(str(args.get("to", "")))
 			if to == null:
 				return [false, "no element %s on screen to drop on" % str(args.get("to", ""))]
-			var from_pos := c.size / 2.0
-			var data = c.call("_get_drag_data", from_pos) if c.has_method("_get_drag_data") else null
-			if data == null:
-				return [false, "%s can't be dragged" % id]
-			var at := to.size / 2.0
-			if not (to.has_method("_can_drop_data") and to.call("_can_drop_data", at, data)):
-				return [false, "%s didn't take the drop" % str(args.get("to", ""))]
-			to.call("_drop_data", at, data)
-			return [true, {}]
+			return _drag(c, to, id, str(args.get("to", "")))
 	return [false, "unknown action %s" % action]
