@@ -207,9 +207,16 @@ namespace Cluewren
                                 && (name.Length == prefix.Length || name[prefix.Length] == '.');
         }
 
-        // Set by the editor: whether an assembly is compiled for the editor alone. Its compiler knows, a player has none, and
-        // a runtime assembly built in the editor references UnityEditor too, from its UNITY_EDITOR code.
-        public static Func<Assembly, bool> EditorOnly = a => false;
+        // Set by the editor: whether the player being built for holds an assembly. A name can't tell: an editor-only
+        // plugin or the editor's own tooling is named as game code is, and a runtime assembly built in the editor
+        // references UnityEditor too, from its UNITY_EDITOR code. A player holds nothing else; an editor that set
+        // nothing reaches nothing.
+        public static Func<Assembly, bool> InPlayer =
+#if UNITY_EDITOR
+            a => false;
+#else
+            a => true;
+#endif
 
         static readonly Dictionary<Type, bool> reachableTypes = new Dictionary<Type, bool>();
 
@@ -219,7 +226,7 @@ namespace Cluewren
             if (reachableTypes.TryGetValue(t, out var known)) return known;
             var assembly = t.Assembly.GetName().Name;
             known = (IsGameType(t) || InNamespace(t.Namespace, "UnityEngine") || InNamespace(assembly, "UnityEngine")
-                     || assembly.StartsWith("Unity.", StringComparison.Ordinal)) && !EditorOnly(t.Assembly);
+                     || assembly.StartsWith("Unity.", StringComparison.Ordinal)) && InPlayer(t.Assembly);
             reachableTypes[t] = known;
             return known;
         }
@@ -229,16 +236,26 @@ namespace Cluewren
         {
             if (t == null) return false;
             if (refusedTypes.TryGetValue(t, out var known)) return known;
-            var refused = t.HasElementType ? RefusedType(t.GetElementType()) : FindRefused(t);
+            // An address or a native handle in any place of a signature: nothing rc sends can be one, only null.
+            var refused = t.IsPointer || t == typeof(IntPtr) || t == typeof(UIntPtr)
+                          || (t.HasElementType ? RefusedType(t.GetElementType()) : FindRefused(t));
             refusedTypes[t] = refused;
             return refused;
+        }
+
+        // Unity keeps raw memory under namespaces of this name (Unity.Collections.LowLevel.Unsafe, Unity.Jobs.LowLevel.Unsafe):
+        // some of it takes a handle as a plain number, which no signature shows.
+        static bool UnsafeNamespace(string name)
+        {
+            return (InNamespace(name, "Unity") || InNamespace(name, "UnityEngine"))
+                   && (name.EndsWith(".Unsafe", StringComparison.Ordinal) || name.Contains(".Unsafe."));
         }
 
         static bool FindRefused(Type t)
         {
             for (var b = t; b != null; b = b.BaseType)
             {
-                if (RefusedTypeNames.Contains(b.FullName ?? "")) return true;
+                if (RefusedTypeNames.Contains(b.FullName ?? "") || UnsafeNamespace(b.Namespace)) return true;
                 foreach (var ns in RefusedNamespaces)
                     if (InNamespace(b.Namespace, ns))
                         return true;

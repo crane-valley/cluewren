@@ -23,6 +23,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Misc/App.h"
 #include "Particles/ParticleSystemComponent.h"
+#include "PlaytestJson.h"
 #include "UObject/UObjectHash.h"
 
 namespace PlaytestOps
@@ -96,7 +97,7 @@ namespace PlaytestOps
 			for (const TSharedPtr<FJsonValue>& Name : *OnlyNames)
 			{
 				FString Text;
-				if (Name.IsValid() && Name->TryGetString(Text) && !Text.IsEmpty())
+				if (Name.IsValid() && Name->TryGetString(Text) && !Text.IsEmpty() && PlaytestJson::FitsName(Text))
 				{
 					Only.Add(FName(*Text));
 				}

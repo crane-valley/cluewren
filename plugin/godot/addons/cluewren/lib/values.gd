@@ -13,6 +13,10 @@ extends RefCounted
 const MAX_DEPTH := 8
 const MAX_ITEMS := 4000
 
+## Set when from_json met a value its target's type has no reading of, and gave a zero for it: float() and bool() stop
+## the function they are called in on such a value, which would leave rc's request unanswered.
+static var unread := false
+
 
 static func num(x):
 	if typeof(x) == TYPE_FLOAT and not is_finite(x):
@@ -133,7 +137,18 @@ static func prop_to_json(value, info: Dictionary):
 	return to_json(value)
 
 
-static func _field(j: Dictionary, k: String, default = 0.0):
+static func _number(x) -> float:
+	match typeof(x):
+		TYPE_BOOL, TYPE_INT, TYPE_FLOAT, TYPE_STRING:
+			return float(x)
+	unread = true
+	return 0.0
+
+
+static func _field(j, k: String, default = 0.0):
+	if typeof(j) != TYPE_DICTIONARY:
+		unread = true
+		return default
 	if j.has(k):
 		return j[k]
 	if j.has(k.to_upper()):
@@ -145,12 +160,13 @@ static func _floats(j, keys: Array) -> Array:
 	var out := []
 	if typeof(j) == TYPE_ARRAY:
 		for i in keys.size():
-			out.append(float(j[i]) if i < j.size() and j[i] != null else 0.0)
+			out.append(_number(j[i]) if i < j.size() and j[i] != null else 0.0)
 	elif typeof(j) == TYPE_DICTIONARY:
 		for k in keys:
 			var x = _field(j, k)
-			out.append(float(x) if x != null else 0.0)
+			out.append(_number(x) if x != null else 0.0)
 	else:
+		unread = unread or j != null
 		for k in keys:
 			out.append(0.0)
 	return out
@@ -175,7 +191,7 @@ static func to_color(j) -> Color:
 	if typeof(j) == TYPE_STRING:
 		return Color.from_string(j, Color.WHITE)
 	if typeof(j) == TYPE_DICTIONARY:
-		return Color(float(_field(j, "r")), float(_field(j, "g")), float(_field(j, "b")), float(_field(j, "a", 1.0)))
+		return Color(_number(_field(j, "r")), _number(_field(j, "g")), _number(_field(j, "b")), _number(_field(j, "a", 1.0)))
 	if typeof(j) == TYPE_ARRAY:
 		var f := _floats(j, ["r", "g", "b", "a"])
 		return Color(f[0], f[1], f[2], f[3] if j.size() > 3 else 1.0)
@@ -217,7 +233,7 @@ static func from_json(j, type: int, current = null, info := {}, resolve := Calla
 		TYPE_BOOL:
 			if typeof(j) == TYPE_STRING:
 				return j.to_lower() in ["true", "1", "yes", "on"]
-			return bool(j)
+			return _number(j) != 0.0
 		TYPE_INT:
 			if typeof(j) == TYPE_STRING:
 				if info.get("hint", 0) == PROPERTY_HINT_ENUM:
@@ -227,9 +243,9 @@ static func from_json(j, type: int, current = null, info := {}, resolve := Calla
 				return int(j)
 			if typeof(j) == TYPE_BOOL:
 				return 1 if j else 0
-			return int(round(float(j)))
+			return int(round(_number(j)))
 		TYPE_FLOAT:
-			return float(j)
+			return _number(j)
 		TYPE_STRING:
 			return j if typeof(j) == TYPE_STRING else str(j)
 		TYPE_STRING_NAME:
@@ -260,7 +276,7 @@ static func from_json(j, type: int, current = null, info := {}, resolve := Calla
 		TYPE_AABB:
 			return AABB(to_vector3(_field(j, "position", {})), to_vector3(_field(j, "size", {})))
 		TYPE_PLANE:
-			return Plane(to_vector3(_field(j, "normal", {})), float(_field(j, "d", 0.0)))
+			return Plane(to_vector3(_field(j, "normal", {})), _number(_field(j, "d", 0.0)))
 		TYPE_BASIS:
 			return Basis(to_vector3(_field(j, "x", {})), to_vector3(_field(j, "y", {})), to_vector3(_field(j, "z", {})))
 		TYPE_TRANSFORM3D:

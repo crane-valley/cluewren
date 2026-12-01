@@ -60,7 +60,7 @@ namespace
 			OutValue = FCString::Atoi64(*Text);
 			return true;
 		}
-		int64 Value = Enum->GetValueByNameString(Text);
+		int64 Value = FitsName(Text) ? Enum->GetValueByNameString(Text) : INDEX_NONE;
 		if (Value != INDEX_NONE)
 		{
 			OutValue = Value;
@@ -230,9 +230,14 @@ bool IsHidden(const FProperty* Property)
 	return Property->GetFName() == UberGraphFrame;
 }
 
+bool FitsName(const FString& Text)
+{
+	return Text.Len() < NAME_SIZE;
+}
+
 FProperty* FindProperty(const UStruct* Struct, const FString& Name)
 {
-	if (!Struct)
+	if (!Struct || !FitsName(Name))
 	{
 		return nullptr;
 	}
@@ -409,7 +414,7 @@ TSharedRef<FJsonObject> StructToJson(const UStruct* Struct, const void* Containe
 
 UObject* ResolveObject(const FString& Path)
 {
-	if (Path.IsEmpty() || Path == TEXT("None") || PlaytestRefusal::DataPath(Path))
+	if (Path.IsEmpty() || Path == TEXT("None") || !FitsName(Path) || PlaytestRefusal::DataPath(Path))
 	{
 		return nullptr;
 	}
@@ -515,7 +520,13 @@ bool JsonToProperty(const FProperty* Property, void* ValuePtr, const TSharedPtr<
 	}
 	if (const FNameProperty* Name = CastField<FNameProperty>(Property))
 	{
-		Name->SetPropertyValue(ValuePtr, FName(*Json->AsString()));
+		const FString Text = Json->AsString();
+		if (!FitsName(Text))
+		{
+			OutError = FString::Printf(TEXT("%s: a name has fewer than %d characters"), *Property->GetName(), NAME_SIZE);
+			return false;
+		}
+		Name->SetPropertyValue(ValuePtr, FName(*Text));
 		return true;
 	}
 	if (const FTextProperty* Text = CastField<FTextProperty>(Property))
@@ -525,7 +536,13 @@ bool JsonToProperty(const FProperty* Property, void* ValuePtr, const TSharedPtr<
 	}
 	if (const FSoftObjectProperty* Soft = CastField<FSoftObjectProperty>(Property))
 	{
-		*static_cast<FSoftObjectPtr*>(ValuePtr) = FSoftObjectPtr(FSoftObjectPath(Json->AsString()));
+		const FString Path = Json->AsString();
+		if (!FitsName(Path))
+		{
+			OutError = FString::Printf(TEXT("%s: an object path has fewer than %d characters"), *Property->GetName(), NAME_SIZE);
+			return false;
+		}
+		*static_cast<FSoftObjectPtr*>(ValuePtr) = FSoftObjectPtr(FSoftObjectPath(Path));
 		return true;
 	}
 	if (const FObjectPropertyBase* Obj = CastField<FObjectPropertyBase>(Property))
@@ -605,7 +622,7 @@ bool JsonToProperty(const FProperty* Property, void* ValuePtr, const TSharedPtr<
 			return true;
 		}
 		FString S;
-		if (Json->TryGetString(S))
+		if (Json->TryGetString(S) && FitsName(S))
 		{
 			if (Property->ImportText_Direct(*S, ValuePtr, nullptr, PPF_None, GLog))
 			{
@@ -678,7 +695,7 @@ bool JsonToProperty(const FProperty* Property, void* ValuePtr, const TSharedPtr<
 		return true;
 	}
 	FString S;
-	if (Json->TryGetString(S) && Property->ImportText_Direct(*S, ValuePtr, nullptr, PPF_None, GLog))
+	if (Json->TryGetString(S) && FitsName(S) && Property->ImportText_Direct(*S, ValuePtr, nullptr, PPF_None, GLog))
 	{
 		return true;
 	}

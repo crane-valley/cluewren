@@ -243,7 +243,9 @@ public abstract class Harness
 
     public virtual Task<Obs> Observe(Game game) => Task.FromResult(new Obs());
 
-    public virtual object? Facts(Obs obs)
+    public virtual object? Facts(Obs obs) => PlainFacts(obs);
+
+    internal static Dictionary<string, object?> PlainFacts(Obs obs)
     {
         var facts = new Dictionary<string, object?>(obs.Count);
         foreach (var (key, value) in obs)

@@ -102,7 +102,7 @@ public sealed partial class Runtime
     sealed record Pending(Task<Decision> Task, double Asked, List<string> Names, double T, DecisionRequest Request);
 
     sealed record Ending(Option Option, Obs Before, double T0, bool Ok, string Why, Dictionary<string, object?>? Data,
-        double At, double TEnd);
+        double At, double TEnd, double Ended);
 
     sealed class StepSample
     {
@@ -130,11 +130,11 @@ public sealed partial class Runtime
     List<Step> _plan = [];
     readonly Dictionary<string, double?> _planDone = [];
     int? _planStep;
-    double? _stepSince;
+    Moment? _stepSince;
     bool _planSeen;
     readonly HashSet<string> _doneFailed = [];
     readonly HashSet<string> _mismatched = [];
-    double? _progressT;
+    Moment? _progressT;
     Vec? _stallAt;
     Dictionary<string, Counter> _stallTried = [];
     Stall? _stalled;
@@ -149,6 +149,7 @@ public sealed partial class Runtime
     double _lastAsk = -1e9;
     readonly Counter _errors = new();
     Stepper? _idle;
+    bool _idled;
     readonly Dictionary<string, double> _cooldown = [];
     readonly Counter _quickFails = new();
     readonly List<Ending> _ending = [];
@@ -156,10 +157,10 @@ public sealed partial class Runtime
     int _ticks;
     double? _wallStart;
 
-    double _responseT = -1e9;
+    Moment _responseT = new(-1e9, 0);
     double? _responseYaw;
     double _responseAsked;
-    double? _frozenSince;
+    Moment? _frozenSince;
     bool _flagged;
     Task _responseRead = Task.CompletedTask;
     Task<Looked>? _seen;
@@ -235,7 +236,7 @@ public sealed partial class Runtime
     void Ask(Obs obs, List<Option> opts, CancellationToken ct)
     {
         NowDoing? doing = _running is { } running
-            ? new NowDoing(running.Option.Name, Fmt.Round(_game.T - running.T0, 1))
+            ? new NowDoing(running.Option.Name, Fmt.Round(_game.Played - running.T0, 1))
             : null;
         var questions = new Dictionary<string, Question>();
         try
@@ -247,7 +248,7 @@ public sealed partial class Runtime
         {
             Error("questions", e);
         }
-        var request = new DecisionRequest(_h.Goal, _h.Instructions ?? DecisionRequest.DefaultInstructions, _h.Facts(obs),
+        var request = new DecisionRequest(_h.Goal, _h.Instructions ?? DecisionRequest.DefaultInstructions, Facts(obs),
             opts.Select(o => new OfferedOption(o.Name, o.Description, o.Facts)).ToList(), doing, [.. _recent])
         {
             Plan = _plan.Count > 0 ? PlanFacts() : null,
@@ -300,7 +301,7 @@ public sealed partial class Runtime
     {
         var game = _game;
         var stepper = new Stepper(game, _ => option.Run(game, obs), ct);
-        _running = new Running(option, stepper, obs, game.T, p);
+        _running = new Running(option, stepper, obs, game.Played, p);
         _started++;
         Stats(option.Name).Add("started");
         Tried(option.Name).Add("started");
@@ -319,24 +320,24 @@ public sealed partial class Runtime
         {
             return;
         }
-        var (asked, now) = (_game.TurnAsked - _responseAsked, _game.T);
+        var (asked, now) = (_game.TurnAsked - _responseAsked, _game.Now);
         if (_responseYaw is { } was && asked >= ResponseMinTurn)
         {
             var turned = Math.Abs(Geom.Wrap(yaw - was));
             if (turned < Math.Min(1.0, 0.1 * asked))
             {
                 _frozenSince ??= _responseT;
-                if (!_flagged && now - _frozenSince >= UnresponsiveAfter)
+                if (!_flagged && now.Played - _frozenSince.Value.Played >= UnresponsiveAfter)
                 {
                     _flagged = true;
-                    _trace.Log("unresponsive", F(("t", _frozenSince), ("asked_degrees", Fmt.Round(asked)),
+                    _trace.Log("unresponsive", F(("t", _frozenSince.Value.T), ("asked_degrees", Fmt.Round(asked)),
                         ("turned_degrees", Fmt.Round(turned, 1))));
                 }
             }
             else
             {
                 if (_flagged)
-                    _trace.Log("responsive", F(("t", now)));
+                    _trace.Log("responsive", F(("t", _game.T)));
                 (_frozenSince, _flagged) = (null, false);
             }
         }
@@ -395,16 +396,16 @@ public sealed partial class Runtime
         _running = null;
         Stats(r.Option.Name).Add("interrupted");
         Tried(r.Option.Name).Add("interrupted");
-        var seconds = _game.T - r.T0;
+        var seconds = _game.Played - r.T0;
         _trace.Log("option_end", F(("t", _game.T), ("option", r.Option.Name), ("seconds", Fmt.Round(seconds, 2)),
             ("ok", null), ("why", why), ("interrupted", true)));
         Remember(new RecentOption(r.Option.Name, Fmt.Round(seconds, 1), null, $"stopped: {why}"));
     }
 
     void FinishRecord(Option option, Obs before, Obs after, double t0, bool ok, string why,
-        Dictionary<string, object?>? data, double? tEnd = null)
+        Dictionary<string, object?>? data, double? tEnd = null, double? ended = null)
     {
-        var end = tEnd ?? _game.T;
+        var (t, end) = (tEnd ?? _game.T, ended ?? _game.Played);
         bool? effect = null;
         if (option.Effect is not null)
         {
@@ -423,7 +424,7 @@ public sealed partial class Runtime
             _quickFails.Add(option.Name);
             var hold = Math.Min(8.0, 0.5 * Math.Pow(2, _quickFails.Get(option.Name) - 1));
             lock (_cooldown)
-                _cooldown[option.Name] = _game.T + hold;
+                _cooldown[option.Name] = _game.Played + hold;
             Stats(option.Name).Add("held_back");
         }
         else if (worked)
@@ -436,14 +437,14 @@ public sealed partial class Runtime
         Tried(option.Name).Add(how);
         if (worked)
             Progressed(after);
-        _trace.Log("option_end", F(("t", end), ("option", option.Name), ("seconds", Fmt.Round(end - t0, 2)), ("ok", ok),
+        _trace.Log("option_end", F(("t", t), ("option", option.Name), ("seconds", Fmt.Round(end - t0, 2)), ("ok", ok),
             ("why", why), ("effect", effect), ("data", data)));
         Remember(new RecentOption(option.Name, Fmt.Round(end - t0, 1), worked, Fmt.Cut(why, 80)));
     }
 
     async ValueTask StepRunning(Running r)
     {
-        if (_game.T - r.T0 > r.Option.MaxSeconds)
+        if (_game.Played - r.T0 > r.Option.MaxSeconds)
         {
             await StopRunning($"took longer than {Fmt.F(r.Option.MaxSeconds, 0)}s").ConfigureAwait(false);
             Stats(r.Option.Name).Add("timed_out");
@@ -474,7 +475,7 @@ public sealed partial class Runtime
         }
         _running = null;
         _game.ReleaseAll();
-        _ending.Add(new Ending(r.Option, r.Before, r.T0, ok, why, data, _game.Clock.Monotonic(), _game.T));
+        _ending.Add(new Ending(r.Option, r.Before, r.T0, ok, why, data, _game.Clock.Monotonic(), _game.T, _game.Played));
     }
 
     void SettleEndings(Obs? obs, double? begun = null)
@@ -485,7 +486,7 @@ public sealed partial class Runtime
             if (begun is null || begun > e.At)
             {
                 _ending.RemoveAt(i);
-                FinishRecord(e.Option, e.Before, obs!, e.T0, e.Ok, e.Why, e.Data, e.TEnd);
+                FinishRecord(e.Option, e.Before, obs!, e.T0, e.Ok, e.Why, e.Data, e.TEnd, e.Ended);
             }
             else
             {
@@ -564,10 +565,11 @@ public sealed partial class Runtime
         Dictionary<string, object?>? now = null;
         if (step is not null)
         {
-            var since = _stepSince ?? _game.T;
+            var played = _game.Played;
             now = new Dictionary<string, object?>
             {
-                ["step"] = step.Name, ["what"] = step.Description, ["for_seconds"] = Fmt.Round(_game.T - since, 1),
+                ["step"] = step.Name, ["what"] = step.Description,
+                ["for_seconds"] = Fmt.Round(played - (_stepSince?.Played ?? played), 1),
             };
         }
         var i = _planStep ?? _plan.Count;
@@ -590,7 +592,7 @@ public sealed partial class Runtime
             var was = CurrentStep();
             _trace.Log("step", F(("t", _game.T), ("from", was?.Name), ("to", step?.Name),
                 ("done", _planDone.Keys.ToList())));
-            (_planSeen, _planStep, _stepSince) = (true, index, _game.T);
+            (_planSeen, _planStep, _stepSince) = (true, index, _game.Now);
             _statsAtStep = _stats.ToDictionary(pair => pair.Key, pair => Copy(pair.Value));
             _say(step is not null ? $"Plan: {Fmt.Cut(step.Description, 70)}" : "Plan: every step is done");
         }
@@ -612,19 +614,35 @@ public sealed partial class Runtime
             Error($"plan step {step.Name} done()", e);
     }
 
-    List<Option> PlanOffer(List<Option> opts)
+    // The step is matched before options held back are taken out: a step whose own option is held back offers what is
+    // urgent, not every option, and its names are not a mismatch.
+    List<Option> PlanOffer(List<Option> listed)
     {
         var step = CurrentStep();
-        var (offered, mismatch) = StepOptions(step, opts);
+        var (offered, mismatch) = StepOptions(step, listed);
         if (mismatch is not null && _mismatched.Add(step!.Name))
             _trace.Log("plan_mismatch", F(("t", _game.T), ("step", step.Name), ("listed", mismatch),
-                ("legal", opts.Select(o => o.Name).ToList())));
-        return offered;
+                ("legal", listed.Select(o => o.Name).ToList())));
+        var now = _game.Played;
+        return offered.FindAll(option => Cooldown(option.Name) <= now);
+    }
+
+    object? Facts(Obs obs)
+    {
+        try
+        {
+            return _h.Facts(obs);
+        }
+        catch (Exception e)
+        {
+            Error("facts", e);
+            return Harness.PlainFacts(obs);
+        }
     }
 
     void Progressed(Obs? obs)
     {
-        _progressT = _game.T;
+        _progressT = _game.Now;
         _stallAt = PoseAt(obs);
         _stallTried = [];
     }
@@ -650,8 +668,8 @@ public sealed partial class Runtime
         return new Stall
         {
             Step = step?.Name,
-            SinceT = Fmt.Round(_progressT ?? 0, 2),
-            Seconds = Fmt.Round(_game.T - (_progressT ?? 0), 1),
+            SinceT = Fmt.Round(_progressT?.T ?? 0, 2),
+            Seconds = Fmt.Round(_game.Played - (_progressT?.Played ?? 0), 1),
             Tried = _stallTried.ToDictionary(pair => pair.Key, pair => new Dictionary<string, int>(pair.Value)),
             Player = player,
         };
@@ -715,14 +733,10 @@ public sealed partial class Runtime
         var obs = await _h.Observe(_game).ConfigureAwait(false);
         var status = _h.Status(obs) ?? new Status();
         var listed = _h.Options(obs) ?? [];
-        var options = new List<Option>(listed.Count);
-        foreach (var option in listed)
-            if (Cooldown(option.Name) <= _game.T)
-                options.Add(option);
         var took = Stopwatch.GetTimestamp();
         _observeLatency.Add(took - started);
         Volatile.Write(ref _lookedAt, took);
-        return new Looked(obs, status, options, begun);
+        return new Looked(obs, status, listed, begun);
     }
 
     async Task<EpisodeResult> RunEpisode(CancellationToken ct)
@@ -772,7 +786,7 @@ public sealed partial class Runtime
                     ["name"] = s.Name, ["what"] = s.Description, ["options"] = s.Options,
                 }).ToList())));
         }
-        var (tStart, wallStart) = (g.T, clock.Monotonic());
+        var (tStart, wallStart) = (g.Played, clock.Monotonic());
         (_tStart, _wallStart) = (tStart, wallStart);
         double? firstObs = null;
         var tick = 1.0 / Math.Max(1.0, h.TickHz);
@@ -842,16 +856,16 @@ public sealed partial class Runtime
                     SettleEndings(obs, looked.Begun);
                     _seen = null;
                     if (_progressT is null)
-                        (_progressT, _stallAt) = (g.T, PoseAt(obs));
+                        (_progressT, _stallAt) = (g.Now, PoseAt(obs));
                     PlanUpdate(obs);
                     opts = PlanOffer(opts);
                     names2 = NamesOf(opts, names2);
-                    if (g.T - _responseT >= ResponseEvery && _responseRead.IsCompleted)
+                    if (g.Played - _responseT.Played >= ResponseEvery && _responseRead.IsCompleted)
                         _responseRead = WatchResponse().AsTask();
-                    if (g.T - lastObsTrace >= ObsTraceEvery)
+                    if (g.Played - lastObsTrace >= ObsTraceEvery)
                     {
-                        lastObsTrace = g.T;
-                        _trace.Log("obs", F(("t", g.T), ("facts", h.Facts(obs)), ("status", status.State),
+                        lastObsTrace = g.Played;
+                        _trace.Log("obs", F(("t", g.T), ("facts", Facts(obs)), ("status", status.State),
                             ("note", status.Note), ("options", names2), ("running", _running?.Option.Name),
                             ("step", CurrentStep()?.Name)));
                     }
@@ -878,21 +892,22 @@ public sealed partial class Runtime
                 }
                 firstObs ??= clock.Monotonic();
                 _ageLatency.Add(beganTicks - Volatile.Read(ref _lookedAt));
-                if (g.T - tStart > _maxSeconds)
+                var played = g.Played;
+                if (played - tStart > _maxSeconds)
                 {
                     reason = TimeLimit;
                     break;
                 }
                 var stepLong = CurrentStep() is not null && h.StepSeconds > 0 && _stepSince is { } since
-                               && g.T - since >= h.StepSeconds;
-                if ((h.StallSeconds > 0 && g.T - _progressT >= h.StallSeconds) || stepLong)
+                               && played - since.Played >= h.StepSeconds;
+                if ((h.StallSeconds > 0 && played - _progressT?.Played >= h.StallSeconds) || stepLong)
                 {
                     _stalled = StallInfo(obs);
                     if (stepLong)
                     {
                         _stalled.Kind = "step";
-                        _stalled.Seconds = Fmt.Round(g.T - _stepSince!.Value, 1);
-                        _stalled.SinceT = Fmt.Round(_stepSince!.Value, 2);
+                        _stalled.Seconds = Fmt.Round(played - _stepSince!.Value.Played, 1);
+                        _stalled.SinceT = Fmt.Round(_stepSince!.Value.T, 2);
                         _stalled.Tried = TriedSinceStep();
                     }
                     _trace.Log("stalled", F(("t", g.T), ("cause", _stalled.Kind), ("step", _stalled.Step),
@@ -928,8 +943,9 @@ public sealed partial class Runtime
                     break;
                 }
                 var now = clock.Monotonic();
+                // A change of the legal options counts as seen only once a decision is made on it: one that comes while
+                // a question is in flight is asked about after its answer.
                 var changed = _lastNames is null || !_lastNames.SequenceEqual(names2);
-                _lastNames = names2;
                 var due = _running is null || changed || (h.Tempo > 0 && now - _lastAsk >= 1.0 / h.Tempo);
                 if (due && _pending.Count < MaxInFlight && now - _lastAsk >= MinAskGap)
                 {
@@ -937,7 +953,7 @@ public sealed partial class Runtime
                     if (opts.Count == 1 && _running is null)
                     {
                         Start(opts[0], obs, 1.0, "the only option", ct);
-                        _lastAsk = now;
+                        (_lastAsk, _lastNames) = (now, names2);
                     }
                     else if (offered.Count >= 2 && _client is not null && (_running is null || _pending.Count == 0))
                     {
@@ -947,6 +963,7 @@ public sealed partial class Runtime
                             break;
                         }
                         Ask(obs, offered, ct);
+                        _lastNames = names2;
                     }
                 }
                 if (_resume is { } resume)
@@ -975,6 +992,11 @@ public sealed partial class Runtime
                     {
                         _idle = null;
                         await idle.Stop().ConfigureAwait(false);
+                    }
+                    if (_idled)
+                    {
+                        _idled = false;
+                        g.ReleaseAll();
                     }
                     var sample = SampleOf(running.Option.Name);
                     var started = Stopwatch.GetTimestamp();
@@ -1064,6 +1086,7 @@ public sealed partial class Runtime
     async ValueTask IdleStep(Obs obs, CancellationToken ct)
     {
         var game = _game;
+        _idled = true;
         _idle ??= new Stepper(game, async _ =>
         {
             await _h.Idle(game, obs).ConfigureAwait(false);
@@ -1099,6 +1122,8 @@ public sealed partial class Runtime
         SettleEndings(obs);
         using var teardown = new CancellationTokenSource(TimeSpan.FromSeconds(DrainSeconds * 5));
         _game.RunToken = teardown.Token;
+        // The last option's or idle's stepper is cancelled and drives nothing: Teardown's ticks are its own.
+        _game.Current = null;
         try
         {
             await _h.Teardown(_game).ConfigureAwait(false);
@@ -1109,7 +1134,7 @@ public sealed partial class Runtime
         }
         _game.RunToken = default;
         var clock = _game.Clock;
-        object? lastFacts = obs is null ? null : _h.Facts(obs);
+        object? lastFacts = obs is null ? null : Facts(obs);
         var step = CurrentStep();
         JsonElement? facts = null;
         if (lastFacts is not null)
@@ -1121,7 +1146,7 @@ public sealed partial class Runtime
         {
             Done = _planDone.Keys.ToList(),
             Step = step?.Name,
-            T = _tStart is { } start ? Fmt.Round(_game.T - start, 1) : null,
+            T = _tStart is { } start ? Fmt.Round(_game.Played - start, 1) : null,
             Stalled = _stalled,
             LastFacts = facts,
         };

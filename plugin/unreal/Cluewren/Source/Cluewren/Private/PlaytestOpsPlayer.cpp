@@ -48,6 +48,10 @@ namespace
 
 	UClass* LookUp(const FString& Name)
 	{
+		if (!PlaytestJson::FitsName(Name + TEXT("_C")))
+		{
+			return nullptr;
+		}
 		if (Name.StartsWith(TEXT("/")))
 		{
 			if (UClass* Class = Cast<UClass>(PlaytestJson::ResolveObject(Name)))

@@ -44,6 +44,7 @@ namespace Cluewren
             runner = null;
             Ops.LaunchScene = "";
             Ops.ResetSession();
+            Player.Choose(null);
             Paths.Reset();
         }
 

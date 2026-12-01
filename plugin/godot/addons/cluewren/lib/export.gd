@@ -124,7 +124,7 @@ static func find_scene(name: String) -> String:
 		var id := ResourceUID.text_to_id(name)
 		res = ResourceUID.get_id_path(id) if ResourceUID.has_id(id) else ""
 	if name.begins_with("res://") or name.begins_with("uid://"):
-		return res if _plain_res(res) and not data_path(res) and ResourceLoader.exists(res) else ""
+		return res if plain_res(res) and not data_path(res) and ResourceLoader.exists(res) else ""
 	if "/" in name or "\\" in name or ":" in name:
 		return ""
 	var want := name.to_lower()
@@ -140,7 +140,7 @@ static func find_scene(name: String) -> String:
 	return binary
 
 
-static func _plain_res(path: String) -> bool:
+static func plain_res(path: String) -> bool:
 	if not path.begins_with("res://"):
 		return false
 	for part in path.substr(6).split("/"):

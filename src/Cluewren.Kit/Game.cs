@@ -47,6 +47,8 @@ public sealed class LookScale
 
 public sealed record Seen(double? Distance, double? ScreenX, double? ScreenY, bool? PartlyInView, bool CrosshairOn);
 
+internal readonly record struct Moment(double Played, double T);
+
 public sealed partial class Game
 {
     public const double KeyLease = 0.6;
@@ -66,6 +68,16 @@ public sealed partial class Game
     GameValue? _context;
     double _contextAt;
     double _calibratedAt = -1e9;
+    const int StillAfter = 3;
+    int _stillX, _stillY, _stillLevels;
+    readonly Lock _playedLock = new();
+    double _played;
+    double _playedAt = double.NaN;
+    int _levels;
+
+    // Answers that arrive out of order take the game's time back by a frame or two, and the clock keeps its mark through
+    // them; a new level takes it back by as long as the last one ran.
+    const double NewLevelBack = 1;
 
     public Game(IGameLink link, IClock? clock = null, Action<string, Dictionary<string, object?>>? log = null)
     {
@@ -108,6 +120,32 @@ public sealed partial class Game
     internal CancellationToken Ambient => Stepper.Counter.Value is { Token.CanBeCanceled: true } waits ? waits.Token : RunToken;
 
     public double T => Link.GameTime ?? 0;
+
+    // Godot starts the game's time over on a scene change and Unreal with each new world: how long something took is
+    // measured on this, which equals T until the game's time goes back and then goes on from where it was.
+    internal double Played => Sample(out _).Played;
+
+    // The trace gives a moment's own game time, by which its frames are found: once the time has gone back, Played no
+    // longer tells it.
+    internal Moment Now => Sample(out _);
+
+    Moment Sample(out int levels)
+    {
+        lock (_playedLock)
+        {
+            // Read under the lock: a time read before another reader's newer one but stored after it would be counted
+            // again by the next read.
+            var t = T;
+            if (double.IsNaN(_playedAt))
+                (_played, _playedAt) = (t, t);
+            else if (t > _playedAt)
+                (_played, _playedAt) = (_played + t - _playedAt, t);
+            else if (t < _playedAt - NewLevelBack)
+                (_playedAt, _levels) = (t, _levels + 1);
+            levels = _levels;
+            return new Moment(_played, t);
+        }
+    }
 
     public IReadOnlyCollection<string> Features => Link.Features;
 
@@ -392,27 +430,42 @@ public sealed partial class Game
     public async ValueTask<GameValue> Call(string obj, string function, object? parameters = null,
         CancellationToken ct = default)
     {
-        if (ChangesState().IsMatch(function))
+        var t = T;
+        try
         {
-            Writes.Add(new Dictionary<string, object?>
+            var answer = await Request("rc", new Dictionary<string, object?>
             {
-                ["t"] = T, ["object"] = obj, ["name"] = Engine.NameOf(obj), ["call"] = function,
-                ["parameters"] = parameters,
-            });
-            Log("write", new Dictionary<string, object?>
-            {
-                ["object"] = obj, ["call"] = function, ["parameters"] = parameters,
-            });
+                ["verb"] = "call",
+                ["body"] = new Dictionary<string, object?>
+                {
+                    ["objectPath"] = obj, ["functionName"] = function,
+                    ["parameters"] = parameters ?? new Dictionary<string, object?>(),
+                },
+            }, null, ct).ConfigureAwait(false);
+            Wrote(t, obj, function, parameters);
+            return answer;
         }
-        return await Request("rc", new Dictionary<string, object?>
+        // A call the game refused or could not find never ran; one that failed while it ran, or whose answer was lost,
+        // may have changed state.
+        catch (Exception e) when (e is not GameException { Status: < 500 })
         {
-            ["verb"] = "call",
-            ["body"] = new Dictionary<string, object?>
-            {
-                ["objectPath"] = obj, ["functionName"] = function,
-                ["parameters"] = parameters ?? new Dictionary<string, object?>(),
-            },
-        }, null, ct).ConfigureAwait(false);
+            Wrote(t, obj, function, parameters);
+            throw;
+        }
+    }
+
+    void Wrote(double t, string obj, string function, object? parameters)
+    {
+        if (!ChangesState().IsMatch(function))
+            return;
+        Writes.Add(new Dictionary<string, object?>
+        {
+            ["t"] = t, ["object"] = obj, ["name"] = Engine.NameOf(obj), ["call"] = function, ["parameters"] = parameters,
+        });
+        Log("write", new Dictionary<string, object?>
+        {
+            ["object"] = obj, ["call"] = function, ["parameters"] = parameters,
+        });
     }
 
     public async ValueTask<GameValue> Ret(string obj, string function, object? parameters = null,
@@ -613,9 +666,16 @@ public sealed partial class Game
 
     public async ValueTask<Dictionary<string, Seen>> Sees(IEnumerable<string> actors, CancellationToken ct = default)
     {
-        var byName = new Dictionary<string, string>();
+        var byName = new Dictionary<string, List<string>>();
+        var wanted = new HashSet<string>();
         foreach (var actor in actors)
-            byName[NameOf(actor)] = actor;
+        {
+            if (!wanted.Add(actor))
+                continue;
+            if (!byName.TryGetValue(NameOf(actor), out var named))
+                byName[NameOf(actor)] = named = [];
+            named.Add(actor);
+        }
         var found = new Dictionary<string, Seen>();
         if (byName.Count == 0)
             return found;
@@ -625,11 +685,15 @@ public sealed partial class Game
             foreach (var name in byName.Keys)
                 json.WriteStringValue(name);
             json.WriteEndArray();
-            json.WriteNumber("max_count", byName.Count);
+            json.WriteNumber("max_count", wanted.Count);
         }, null, ct).ConfigureAwait(false);
         foreach (var thing in view["visible"].Items)
         {
-            if (thing["name"].Text is { } name && byName.TryGetValue(name, out var actor))
+            // Things of the same name are told apart by their path; by name alone only one of that name is.
+            var actor = thing["path"].Text is { } path && wanted.Contains(path) ? path
+                : thing["name"].Text is { } name && byName.TryGetValue(name, out var named) && named.Count == 1 ? named[0]
+                : null;
+            if (actor is not null)
                 found[actor] = new Seen(thing["distance"].Number, thing["screen_x"].Number, thing["screen_y"].Number,
                     thing.Has("partly_in_view") && !thing["partly_in_view"].IsNull ? thing["partly_in_view"].Truthy : null,
                     thing["crosshair_on"].Truthy);
@@ -836,21 +900,34 @@ public sealed partial class Game
 
     public async ValueTask Turn(double rightDeg = 0, double upDeg = 0, CancellationToken ct = default)
     {
-        await CalibrateLook(ct: ct).ConfigureAwait(false);
+        await Calibrated(ct: ct).ConfigureAwait(false);
         var (rx, ry) = (Look.X, Look.Y);
         Mouse(rx is > 0 or < 0 ? rightDeg / rx.Value : 0, ry is > 0 or < 0 ? upDeg / ry.Value : 0);
     }
 
-    public async ValueTask<LookScale> CalibrateLook(double counts = 60, CancellationToken ct = default)
+    static bool Known(double? scale) => scale is > 0 or < 0;
+
+    public ValueTask<LookScale> CalibrateLook(double counts = 60, CancellationToken ct = default)
     {
-        if (Look.X is > 0 or < 0 && Look.Y is > 0 or < 0)
+        (_stillX, _stillY) = (0, 0);
+        return Calibrated(counts, ct);
+    }
+
+    // What Turn and the controllers call on every step: an axis found not to turn is measured again only after a restart
+    // or a new level, either of which may bring a camera that turns it, or when the harness itself calibrates.
+    internal async ValueTask<LookScale> Calibrated(double counts = 60, CancellationToken ct = default)
+    {
+        Sample(out var levels);
+        if (levels != _stillLevels)
+            (_stillX, _stillY, _stillLevels) = (0, 0, levels);
+        if ((Known(Look.X) || _stillX >= StillAfter) && (Known(Look.Y) || _stillY >= StillAfter))
             return Look;
         if (Clock.Monotonic() - _calibratedAt < 0.5)
             return Look;
         _calibratedAt = Clock.Monotonic();
         foreach (var horizontal in new[] { true, false })
         {
-            if (horizontal ? Look.X is > 0 or < 0 : Look.Y is > 0 or < 0)
+            if (horizontal ? Known(Look.X) || _stillX >= StillAfter : Known(Look.Y) || _stillY >= StillAfter)
                 continue;
             var (y0, p0) = await ViewRotation(ct).ConfigureAwait(false);
             Mouse(horizontal ? counts : 0, horizontal ? 0 : counts);
@@ -880,6 +957,11 @@ public sealed partial class Game
                 }
             }
         }
+        // An axis that stays put while the other turns the view is a fixed one (a fixed-pitch camera): measuring it again
+        // flicks the view inside every controller step. Both staying put means the mouse isn't live yet, so both are
+        // measured again; a few passes tell a fixed axis from a frame that came late.
+        if (Known(Look.X) != Known(Look.Y))
+            (_stillX, _stillY) = (Known(Look.X) ? _stillX : _stillX + 1, Known(Look.Y) ? _stillY : _stillY + 1);
         Log("calibrated", new Dictionary<string, object?>
         {
             ["look"] = new Dictionary<string, object?> { ["x"] = Look.X, ["y"] = Look.Y },
@@ -901,6 +983,8 @@ public sealed partial class Game
                 json.WriteString("map", map);
         }, SessionTimeout.TotalSeconds, ct).ConfigureAwait(false);
         _context = null;
+        lock (_playedLock)
+            _levels++;
         var deadline = Clock.Monotonic() + waitForPawn;
         while (Clock.Monotonic() < deadline)
         {

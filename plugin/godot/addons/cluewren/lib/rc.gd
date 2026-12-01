@@ -185,6 +185,8 @@ func refused_arguments(json, values) -> String:
 const TOO_DEEP := "A value nested more than %d deep is refused: rc can't check it" % Values.MAX_DEPTH
 const DATA := "%s is refused: nothing under res://.godot/ or res://.cluewren/ is loaded for rc"
 const OWN := "%s is refused: the Cluewren addon's own scripts are out of rc's reach"
+const OUTSIDE := "%s is refused: rc loads a file of the project by its res:// path as the engine spells it, with no \".\", \"..\" or empty part"
+const UNREAD := "%s on %s: %s can't be read as %s"
 
 
 ## Whether a path names a file of the addon, however it is spelled (Windows opens any case of it).
@@ -267,41 +269,72 @@ func _refused_values(v, depth: int) -> String:
 
 # --- targets -------------------------------------------------------------------------------------------
 
+static func _names_file(path: String) -> bool:
+	return path.begins_with("res://") or path.begins_with("uid://")
+
+
+## The file a res:// or uid:// path stands for: a uid:// path as its file's, "" when no file has that id.
+static func _file(path: String) -> String:
+	if not path.begins_with("uid://"):
+		return path
+	var id := ResourceUID.text_to_id(path)
+	return ResourceUID.get_id_path(id) if ResourceUID.has_id(id) else ""
+
+
+## Godot keeps a ".." at the start of a res:// path and reads the file it leads to, outside the project: rc loads a
+## path only as the engine itself spells a file of the project. After "::" comes the name of a resource built into
+## that file, which is no part of the path.
+static func _in_project(file: String) -> bool:
+	var at := file.find("::")
+	if at < 0:
+		return Export.plain_res(file)
+	var built_in := file.substr(at + 2)
+	return Export.plain_res(file.left(at)) and not ("/" in built_in or "\\" in built_in)
+
+
+## The node a path names, or null. Nothing is loaded for it: a res:// path names no node.
+func node(path: String) -> Node:
+	var tree := host.get_tree()
+	if path == "" or tree == null or _names_file(path) or Engine.has_singleton(path):
+		return null
+	var found := tree.root.get_node_or_null(NodePath(path))
+	if found == null and tree.current_scene and not path.begins_with("/"):
+		found = tree.current_scene.get_node_or_null(NodePath(path))
+	return found
+
+
 ## The object a path names, or null.
 func resolve(path: String) -> Object:
-	if path == "":
+	if path == "" or host.get_tree() == null:
 		return null
-	var tree := host.get_tree()
-	if tree == null:
-		return null
-	var root := tree.root
-	if path.begins_with("/"):
-		return root.get_node_or_null(NodePath(path))
-	if path.begins_with("res://") or path.begins_with("uid://"):
-		if _refused_text(path) == "" and ResourceLoader.exists(path):
-			return load(path)
+	if _names_file(path):
+		var file := _file(path)
+		# (the file, not the uid: verdicts are kept by text, and the file a uid names can change while the game runs)
+		if _refused_text(file) == "" and _in_project(file) and ResourceLoader.exists(file):
+			return load(file)
 		return null
 	if Engine.has_singleton(path):
 		return null if _editor_class(path) else Engine.get_singleton(path)
-	var node := root.get_node_or_null(NodePath(path))
-	if node:
-		return node
-	if tree.current_scene:
-		node = tree.current_scene.get_node_or_null(NodePath(path))
-		if node:
-			return node
+	var found := node(path)
+	if found:
+		return found
 	if _classes.is_empty():
 		for c in ProjectSettings.get_global_class_list():
 			_classes[str(c.get("class", ""))] = str(c.get("path", ""))
-	if not _classes.has(path) or _refused_text(_classes[path]) != "":
+	if not _classes.has(path) or _refused_text(_classes[path]) != "" or not _in_project(_classes[path]):
 		return null
 	return load(_classes[path])
 
 
 func _target(path: String, op: String) -> Array:
+	var file := _file(path) if _names_file(path) else ""
 	var named := _refused_text(path)
+	if named == "" and file != "":
+		named = _refused_text(file)
 	if named != "":
 		return [null, named, 403]
+	if file != "" and not _in_project(file):
+		return [null, OUTSIDE % path, 403]
 	if Engine.has_singleton(path) and _editor_class(path):
 		return [null, "%s is refused: the editor's classes are out of rc's reach" % path, 403]
 	var obj := resolve(path)
@@ -362,14 +395,19 @@ func _call(body: Dictionary) -> Array:
 	var params = body.get("parameters", {})
 	if params == null:
 		params = {}
+	if typeof(params) != TYPE_ARRAY and typeof(params) != TYPE_DICTIONARY:
+		return [false, "%s on %s: parameters must be a list, or an object by parameter name" % [fname, path]]
 	var args: Array = info.get("args", [])
 	var defaults: Array = info.get("default_args", [])
 	var first_default := args.size() - defaults.size()
 	var argv := []
+	Values.unread = false
 	if typeof(params) == TYPE_ARRAY:
 		for i in params.size():
 			var a: Dictionary = args[i] if i < args.size() else {}
 			argv.append(Values.from_json(params[i], a.get("type", TYPE_NIL), null, a, resolve))
+			if Values.unread:
+				return [false, UNREAD % [fname, path, "parameter %s" % a.get("name", i), Values.type_label(a)]]
 		# The defaults callv would fill in, here: what is checked is what is called with.
 		for i in range(params.size(), args.size()):
 			if i < first_default:
@@ -381,6 +419,8 @@ func _call(body: Dictionary) -> Array:
 			var a: Dictionary = args[i]
 			if params.has(a.name):
 				argv.append(Values.from_json(params[a.name], a.get("type", TYPE_NIL), null, a, resolve))
+				if Values.unread:
+					return [false, UNREAD % [fname, path, "parameter %s" % a.name, Values.type_label(a)]]
 				used[a.name] = true
 			elif i >= first_default:
 				argv.append(defaults[i - first_default])
@@ -390,6 +430,8 @@ func _call(body: Dictionary) -> Array:
 			for k in params:
 				if not used.has(k):
 					argv.append(Values.infer(params[k]))
+					if Values.unread:
+						return [false, UNREAD % [fname, path, "parameter %s" % k, "Variant"]]
 	why = refused_arguments(params, argv)
 	if why != "":
 		return [false, why, 403]
@@ -502,7 +544,10 @@ func _property(body: Dictionary) -> Array:
 			return [false, "No value given for %s" % name]
 		var current = obj.get_indexed(NodePath(name)) if ":" in name else obj.get(name)
 		var type: int = TYPE_NIL if ":" in name else info.get("type", TYPE_NIL)
+		Values.unread = false
 		var v = Values.from_json(value, type, current, {} if ":" in name else info, resolve)
+		if Values.unread:
+			return [false, UNREAD % [name, path, "the value", type_string(typeof(current) if type == TYPE_NIL else type)]]
 		why = refused_arguments(value, v)
 		if why != "":
 			return [false, why, 403]

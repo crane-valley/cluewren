@@ -22,6 +22,7 @@ const Export = preload("lib/export.gd")
 const Keys = preload("lib/keys.gd")
 const Media = preload("lib/media.gd")
 const Discovery = preload("lib/discovery.gd")
+const Arguments = preload("lib/arguments.gd")
 const SESSION_TIMEOUT := 60.0
 const RESUME_META := &"cluewren_resume"
 const BUSY_SLEEP_USEC := 1000
@@ -258,6 +259,11 @@ func _on_request(frame: Dictionary, text: String) -> void:
 			_respond(id, _levels())
 			return
 		"detectors":
+			# What the game would answer 400 for is not kept for the games to come, nor answered here as taken.
+			var mistyped := Arguments.mistyped(op, args)
+			if mistyped != "":
+				_respond_error(id, mistyped)
+				return
 			_detector_config = args
 		"record":
 			var action := str(args.get("action", ""))
