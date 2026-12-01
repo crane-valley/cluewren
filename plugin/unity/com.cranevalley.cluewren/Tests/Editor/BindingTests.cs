@@ -648,6 +648,40 @@ namespace Cluewren.Tests
                 client.Shutdown();
             }
         }
+
+        [Test]
+        public void ANewSessionIsToldOfAnErrorTheSessionBeforeWasToldOf()
+        {
+            var sent = new List<string>();
+            var client = new PlaytestClient(new Host()) { TestWire = sent.Add };
+            var error = new List<LogCapture.Line>
+            {
+                new LogCapture.Line { Verbosity = "Error", Category = "Exception", Message = "NullReferenceException in DoorController.Open" },
+            };
+            int Findings() => sent.Select(Json.ParseObject).Where(m => Json.Str(m, "type") == "events")
+                .SelectMany(m => (List<object>)m["events"]).Count(e => Json.Str((Dictionary<string, object>)e, "kind") == "finding");
+            try
+            {
+                client.Connect();
+                client.TestOpen(Range(0));
+                client.TestReceive(Welcome(sent.Single(), "first"));
+                client.Detectors.OnLogLines(error);
+                client.Tick();
+                Assert.AreEqual(1, Findings());
+
+                client.Closed(1000, "the run is over");
+                sent.Clear();
+                client.TestOpen(Range(0));
+                client.TestReceive(Welcome(sent.Single(), "second"));
+                client.Detectors.OnLogLines(error);
+                client.Tick();
+                Assert.AreEqual(1, Findings(), "the same error in the next session");
+            }
+            finally
+            {
+                client.Shutdown();
+            }
+        }
     }
 
     /// <summary>A fresh restart leaves play mode and enters it again once it is left: the second step is taken only

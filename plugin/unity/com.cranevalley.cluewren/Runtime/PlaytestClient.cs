@@ -833,6 +833,8 @@ namespace Cluewren
                 Hands.ReleaseAll();
                 Media.Stop();
                 Player.Choose(null);
+                // A count kept from the session before would hold back the finding for an error it already reported.
+                Detectors.Reset();
                 SessionEnded?.Invoke();
             }
             askedResume = null;
