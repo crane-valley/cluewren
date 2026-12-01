@@ -339,29 +339,38 @@ static func calls_that_cant_be_made(test) -> void:
 	game.free()
 
 
-const DRAGGED := """extends ColorRect
+# A slot as inventories make one: it gives up its item when a drag takes it, and gets it back when the drag fails.
+const SLOT := """extends ColorRect
+var item = "potion"
+var lent = null
 var begun := 0
-var ended := 0
+var ends := []
 var preview: Control
 func _get_drag_data(_at):
+	if item == null:
+		return null
 	preview = Label.new()
 	set_drag_preview(preview)
-	return "item"
+	lent = item
+	item = null
+	return lent
 func _notification(what):
 	if what == NOTIFICATION_DRAG_BEGIN:
 		begun += 1
 	elif what == NOTIFICATION_DRAG_END:
-		ended += 1
+		ends.append(is_drag_successful())
+		if not is_drag_successful():
+			item = lent
+		lent = null
 """
-const DROPPED := """extends ColorRect
+const TARGET := """extends ColorRect
+var accept := true
 var dropped := []
 func _can_drop_data(_at, data):
-	return data == "item"
+	return accept and data == "potion"
 func _drop_data(_at, data):
 	dropped.append(data)
 """
-
-
 const BESIDE := """extends ColorRect
 var dropped := []
 var clicked := 0
@@ -373,11 +382,17 @@ func _gui_input(event):
 	if event is InputEventMouseButton:
 		clicked += 1
 """
-const REFUSING := """extends ColorRect
-var asked := 0
-func _can_drop_data(_at, _data):
-	asked += 1
-	return false
+const BUTTON := """extends Button
+var presses := 0
+func _pressed():
+	presses += 1
+"""
+const EMPTY_BUTTON := """extends Button
+var presses := 0
+func _pressed():
+	presses += 1
+func _get_drag_data(_at):
+	return null
 """
 const WATCHER := """extends Node
 var seen := []
@@ -387,7 +402,7 @@ func _input(event):
 	elif event is InputEventMouseMotion:
 		seen.append("motion")
 """
-const ONE_PRESS := ["motion", "press", "motion", "release"]
+const DROPPED_THERE := ["motion", "press", "motion", "motion", "release"]
 
 
 static func _scripted(source: String) -> GDScript:
@@ -397,66 +412,73 @@ static func _scripted(source: String) -> GDScript:
 	return s
 
 
-## A drag made the way the engine's documentation shows, with a preview set in _get_drag_data: the engine allows that
-## only while it drags, and logs an error otherwise.
+static func _control(parent: Node, kind: Control, name: String, source: String, at: Vector2, size: Vector2):
+	kind.name = name
+	kind.set_script(_scripted(source))
+	kind.position = at
+	kind.size = size
+	parent.add_child(kind)
+	return kind
+
+
+## A drag as the mouse makes one: the engine drops on the target and tells the source whether the drop was taken, and
+## a control that can't start a drag is not pressed for one.
 static func drag(test) -> void:
 	var game := _game(test)
+	# (a window's size: the headless one is 64 px square, and the engine finds no control under a pointer outside it)
+	var window_size: Vector2i = test.root.size
+	test.root.size = Vector2i(800, 600)
 	var ui := Control.new()
 	ui.name = "DragUI"
-	ui.size = Vector2(400, 300)
+	ui.size = Vector2(800, 600)
 	test.root.add_child(ui)
 	var watcher = Node.new()
 	watcher.set_script(_scripted(WATCHER))
 	test.root.add_child(watcher)
-	var from = ColorRect.new()
-	from.name = "From"
-	from.set_script(_scripted(DRAGGED))
-	from.position = Vector2(20, 20)
-	from.size = Vector2(20, 20)
-	ui.add_child(from)
-	# (where the pointer is left past the drag threshold, and where a stray drop or click would land)
-	var beside = ColorRect.new()
-	beside.name = "Beside"
-	beside.set_script(_scripted(BESIDE))
-	beside.position = Vector2(40, 10)
-	beside.size = Vector2(40, 40)
-	ui.add_child(beside)
-	var to = ColorRect.new()
-	to.name = "To"
-	to.set_script(_scripted(DROPPED))
-	to.position = Vector2(200, 20)
-	to.size = Vector2(40, 40)
-	ui.add_child(to)
-	var refusing = ColorRect.new()
-	refusing.name = "Refusing"
-	refusing.set_script(_scripted(REFUSING))
-	refusing.position = Vector2(300, 20)
-	refusing.size = Vector2(40, 40)
-	ui.add_child(refusing)
+	var slot = _control(ui, ColorRect.new(), "Slot", SLOT, Vector2(20, 20), Vector2(20, 20))
+	var beside = _control(ui, ColorRect.new(), "Beside", BESIDE, Vector2(40, 10), Vector2(40, 40))
+	var to = _control(ui, ColorRect.new(), "To", TARGET, Vector2(200, 20), Vector2(40, 40))
+	var covered = _control(ui, ColorRect.new(), "Covered", TARGET, Vector2(300, 20), Vector2(40, 40))
+	var cover = _control(ui, ColorRect.new(), "Cover", BESIDE, Vector2(290, 10), Vector2(60, 60))
+	var button = _control(ui, Button.new(), "Buy", BUTTON, Vector2(20, 200), Vector2(80, 30))
+	var empty = _control(ui, Button.new(), "Empty", EMPTY_BUTTON, Vector2(20, 300), Vector2(80, 30))
 	var errors: int = test._errors.count()
-	var dragged := _ask(game, "ui_act", {"id": "/root/DragUI/From", "action": "drag", "to": "/root/DragUI/To"})
+	var dragged := _ask(game, "ui_act", {"id": "/root/DragUI/Slot", "action": "drag", "to": "/root/DragUI/To"})
 	test.expect("drag", "a drag that sets a preview is answered", _ok(dragged), game.sent)
-	test.expect("drag", "and dropped on the target", to.dropped == ["item"], to.dropped)
-	test.expect("drag", "and logs no error", test._errors.count() == errors)
-	test.expect("drag", "the drag begins and ends once", from.begun == 1 and from.ended == 1, [from.begun, from.ended])
-	test.expect("drag", "its preview goes with it", not is_instance_valid(from.preview))
+	test.expect("drag", "the engine drops on the target once", to.dropped == ["potion"], to.dropped)
+	test.expect("drag", "and tells the source the drop was taken", slot.ends == [true], slot.ends)
+	test.expect("drag", "so the item moved and was not copied", slot.item == null, slot.item)
+	test.expect("drag", "the drag begins once and its preview goes", slot.begun == 1 and not is_instance_valid(slot.preview))
+	test.expect("drag", "the game's _input sees the press, the moves and the release", watcher.seen == DROPPED_THERE, watcher.seen)
+	test.expect("drag", "nothing else is dropped on or clicked", beside.dropped.is_empty() and beside.clicked == 0, beside.dropped)
 	test.expect("drag", "nothing is left dragging", not test.root.gui_is_dragging())
-	test.expect("drag", "the game's _input sees one press and its release", watcher.seen == ONE_PRESS, watcher.seen)
-	test.expect("drag", "the release drops nothing again and clicks nothing", beside.dropped.is_empty() and beside.clicked == 0
-		and to.dropped == ["item"], [beside.dropped, beside.clicked, to.dropped])
+	slot.item = "potion"
+	to.accept = false
 	watcher.seen.clear()
-	var refused := _ask(game, "ui_act", {"id": "/root/DragUI/From", "action": "drag", "to": "/root/DragUI/Refusing"})
-	test.expect("drag", "a drop the target refuses is answered 400", _status(refused) == 400 and refusing.asked == 1, game.sent)
-	test.expect("drag", "and its press is let go once", watcher.seen == ONE_PRESS, watcher.seen)
-	test.expect("drag", "and nothing is dropped, clicked or left dragging", beside.dropped.is_empty() and beside.clicked == 0
-		and to.dropped == ["item"] and from.ended == 2 and not test.root.gui_is_dragging(), [beside.dropped, beside.clicked, from.ended])
+	var refused := _ask(game, "ui_act", {"id": "/root/DragUI/Slot", "action": "drag", "to": "/root/DragUI/To"})
+	test.expect("drag", "a drop the target refuses is answered 400", _status(refused) == 400, game.sent)
+	test.expect("drag", "and the source is told so, and keeps its item", slot.ends == [true, false] and slot.item == "potion"
+		and to.dropped == ["potion"], [slot.ends, slot.item, to.dropped])
+	test.expect("drag", "with the press let go once", watcher.seen == DROPPED_THERE and not test.root.gui_is_dragging(), watcher.seen)
 	watcher.seen.clear()
-	var nothing := _ask(game, "ui_act", {"id": "/root/DragUI/To", "action": "drag", "to": "/root/DragUI/From"})
-	test.expect("drag", "a control that gives nothing to drag is answered 400", _status(nothing) == 400
-		and test._errors.count() == errors and not test.root.gui_is_dragging(), game.sent)
-	test.expect("drag", "and its press is let go once", watcher.seen == ONE_PRESS, watcher.seen)
+	var hidden := _ask(game, "ui_act", {"id": "/root/DragUI/Slot", "action": "drag", "to": "/root/DragUI/Covered"})
+	test.expect("drag", "a target under another control is answered 400 with what covers it", _status(hidden) == 400
+		and str(hidden[0].get("error", "")).contains("/root/DragUI/Cover"), game.sent)
+	test.expect("drag", "and nothing is dropped, the item stays and the press is let go", covered.dropped.is_empty()
+		and cover.dropped.is_empty() and slot.ends == [true, false, false] and slot.item == "potion"
+		and watcher.seen == DROPPED_THERE and not test.root.gui_is_dragging(), [slot.ends, watcher.seen])
+	watcher.seen.clear()
+	var plain := _ask(game, "ui_act", {"id": "/root/DragUI/Buy", "action": "drag", "to": "/root/DragUI/To"})
+	test.expect("drag", "a button with nothing to drag is answered 400 and gets no input", _status(plain) == 400
+		and watcher.seen.is_empty() and button.presses == 0, [watcher.seen, button.presses])
+	var none := _ask(game, "ui_act", {"id": "/root/DragUI/Empty", "action": "drag", "to": "/root/DragUI/To"})
+	test.expect("drag", "a button whose _get_drag_data gives nothing is answered 400", _status(none) == 400, game.sent)
+	test.expect("drag", "and isn't pressed by the attempt, which is let go once", empty.presses == 0
+		and watcher.seen == ["motion", "press", "motion", "release"] and not test.root.gui_is_dragging(), [empty.presses, watcher.seen])
+	test.expect("drag", "the drags log no error", test._errors.count() == errors)
 	watcher.free()
 	ui.free()
+	test.root.size = window_size
 	game.free()
 
 
