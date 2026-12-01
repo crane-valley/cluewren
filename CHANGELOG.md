@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Godot invite check: the addon hands the invite's path to its PowerShell owner check as base64 data and writes no part of it into the script. Windows PowerShell 5.1 ends a single-quoted string at U+2018 to U+201B as it does at `'`, and only `'` was escaped: with one of them in `%LOCALAPPDATA%` (a profile folder named with a typographic apostrophe) the script did not parse and every invite was refused as "isn't owned by this user", and what followed that character in the path was read as script. Unity and Unreal check the owner without PowerShell and were not affected.
+- Godot remote calls (rc) and files outside the project: Godot keeps a ".." at the start of a `res://` path and reads the file it leads to, so an rc target or object argument such as `res://../../x.json` loaded a JSON, `.tres` or script file outside the project, and its existence could be asked. rc loads a file only by a `res://` path as the engine spells a file of the project (no ".", ".." or empty part, no backslash; "::" only before the name of a resource built into that file), a `uid://` path and a script class name through the same check; any other spelling is answered with status 403 and nothing is asked about the file. `transforms` and `watch` resolve nodes only and load nothing. The refusals are defense in depth, not a boundary; a junction or symbolic link inside the project is followed as before, and so is what the project itself remaps a path to (translation remaps, `.remap` files, import metadata).
 
 ### Fixed
 
@@ -25,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Harness kit: `Melee` returned success ("target gone") when the player could not be read, as after the player died. It fails with "can't read the player".
 - Harness kit: `Call` reported a call the game refused as state written directly, so `CallAny` reported every name it tried. A call is reported once the game ran it, or when it failed in a way that may have run it (an error in the game's function, a lost answer).
 - Harness kit: with a camera that does not pitch, the mouse's vertical sensitivity was measured again every half second inside controller steps, which slowed them and flicked the view. An axis that does not turn the view while the other does is measured three times at most and then left unmeasured; `Turn` and the controllers send it nothing.
+- Godot: `key` with mode `release_all` (what `stop` and an abandoned call send) ends a `move` still going; its movement keys were pressed again on the next frame for the rest of the move's seconds.
+- Godot: an argument of the wrong kind (an object where a number is read, a number where a list is) is answered with status 400 and the name of the argument, for the game's ops and for rc parameters and property values. It stopped the addon on a script error: the request got no answer and the error was reported as a finding of the game's. Numbers are JSON numbers and flags JSON booleans for the ops (rc still reads a number from text); a null argument counts as not given; a `view` with a negative `max_count` is empty.
+- Godot: findings are counted per session of the brain's, and errors logged while no session was on are not reported to the next one. An error an earlier run had reported came back only at its 10th, 100th or 1000th occurrence.
+- Godot: `MouseWheelAxis` releases the wheel button it presses; an action bound to the wheel stayed pressed.
+- Godot: an infinity in an answer leaves as null, as NaN does and as on Unity and Unreal; it was written as `1e99999`.
 
 ## [0.2.0] - 2026-11-16
 

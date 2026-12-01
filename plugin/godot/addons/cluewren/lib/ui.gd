@@ -277,7 +277,10 @@ func act(args: Dictionary) -> Array:
 			return [true, {"via": "mouse"}]
 		"set":
 			if c is Range:
-				c.value = float(args.get("value", c.value))
+				var value = args.get("value", c.value)
+				if typeof(value) != TYPE_INT and typeof(value) != TYPE_FLOAT:
+					return [false, "%s takes a number" % id]
+				c.value = float(value)
 				return [true, {}]
 			if c is LineEdit:
 				var text := str(args.get("text", args.get("value", "")))
@@ -290,7 +293,9 @@ func act(args: Dictionary) -> Array:
 				c.text_changed.emit()
 				return [true, {}]
 			if c is BaseButton and c.toggle_mode:
-				var on := bool(args.get("value", true))
+				var on = args.get("value", true)
+				if typeof(on) != TYPE_BOOL:
+					return [false, "%s takes true or false" % id]
 				if c.button_pressed != on:
 					c.button_pressed = on
 				return [true, {}]
