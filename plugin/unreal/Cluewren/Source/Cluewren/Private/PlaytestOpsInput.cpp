@@ -32,9 +32,9 @@ namespace
 		return Now - P.StartReal >= P.Seconds && GFrameCounter - StartFrame >= TapFrames;
 	}
 
-#if UE_VERSION_OLDER_THAN(5, 3, 0)
-	// Before 5.3 Enhanced Input has no continuous injection: an action held is injected again every frame (TickKeys)
-	// until released, the session ends or the brain goes
+	// The actions `input` holds, kept so that letting go of everything (`key` with release_all, a brain that is gone)
+	// lets go of them as well: the engine goes on injecting a held action by itself. Before 5.3 Enhanced Input has no
+	// continuous injection, and an action held is injected again every frame (TickKeys) instead
 	struct FHeldAction
 	{
 		TWeakObjectPtr<UEnhancedInputLocalPlayerSubsystem> Subsystem;
@@ -42,7 +42,25 @@ namespace
 		FInputActionValue Value;
 	};
 	TArray<FHeldAction> HeldActions;
+
+	void StopAction(const FHeldAction& Held)
+	{
+#if !UE_VERSION_OLDER_THAN(5, 3, 0)
+		UEnhancedInputLocalPlayerSubsystem* Subsystem = Held.Subsystem.Get();
+		const UInputAction* Action = Held.Action.Get();
+		if (Subsystem && Action)
+		{
+			Subsystem->StopContinuousInputInjectionForAction(Action);
+		}
 #endif
+	}
+
+	// The keys legacy action mappings hold down ("legacy:<Name>" with mode hold)
+	TArray<FKey> HeldLegacyKeys;
+	TWeakObjectPtr<APlayerController> LegacyController;
+
+	// Goes up when everything is let go: a `move` begun before then ends
+	uint32 MovesEnded = 0;
 
 	// A key event into the player controller, built as the FInputKeyParams overload of InputKey (deprecated in 5.6)
 	// built it: no viewport, input device or timestamp. Amount is how far the key is down (an axis: its value)
@@ -66,6 +84,25 @@ namespace
 	void SendKey(APlayerController* PC, const FKey& Key, EInputEvent Event)
 	{
 		SendInput(PC, Key, Event, Event == IE_Released ? 0.0f : 1.0f, 1.0f / 60.0f, 0);
+	}
+
+	// What `input` and `move` hold; the keys of `key` are ReleaseHeldKeys'
+	void ReleaseInputs()
+	{
+		for (const FHeldAction& Held : HeldActions)
+		{
+			StopAction(Held);
+		}
+		HeldActions.Reset();
+		if (APlayerController* PC = LegacyController.Get())
+		{
+			for (const FKey& Key : HeldLegacyKeys)
+			{
+				SendKey(PC, Key, IE_Released);
+			}
+		}
+		HeldLegacyKeys.Reset();
+		++MovesEnded;
 	}
 
 	// (IE_Pressed: the event the FInputKeyParams overload sent an axis value with)
@@ -100,12 +137,19 @@ namespace
 		if (Mode == TEXT("release"))
 		{
 			SendKey(PC, Key, IE_Released);
+			HeldLegacyKeys.Remove(Key);
 			Bridge.Respond(Id, Obj(MakeShared<FJsonObject>()));
 			return;
 		}
 		SendKey(PC, Key, IE_Pressed);
 		if (Mode == TEXT("hold"))
 		{
+			if (LegacyController.Get() != PC)
+			{
+				HeldLegacyKeys.Reset();
+				LegacyController = PC;
+			}
+			HeldLegacyKeys.AddUnique(Key);
 			Bridge.Respond(Id, Obj(MakeShared<FJsonObject>()));
 			return;
 		}
@@ -171,11 +215,12 @@ namespace
 		const FInputActionValue Value(Action->ValueType, V);
 		const TArray<UInputModifier*> Modifiers;
 		const TArray<UInputTrigger*> Triggers;
+		const auto Same = [Subsystem, Action](const FHeldAction& Held) { return Held.Subsystem.Get() == Subsystem && Held.Action.Get() == Action; };
 		if (Mode == TEXT("hold"))
 		{
-#if UE_VERSION_OLDER_THAN(5, 3, 0)
-			HeldActions.RemoveAll([Action](const FHeldAction& Held) { return Held.Action.Get() == Action; });
+			HeldActions.RemoveAll(Same);
 			HeldActions.Add({Subsystem, Action, Value});
+#if UE_VERSION_OLDER_THAN(5, 3, 0)
 			Subsystem->InjectInputForAction(Action, Value, Modifiers, Triggers);
 #else
 			Subsystem->StartContinuousInputInjectionForAction(Action, Value, Modifiers, Triggers);
@@ -183,9 +228,8 @@ namespace
 		}
 		else if (Mode == TEXT("release"))
 		{
-#if UE_VERSION_OLDER_THAN(5, 3, 0)
-			HeldActions.RemoveAll([Action](const FHeldAction& Held) { return Held.Action.Get() == Action; });
-#else
+			HeldActions.RemoveAll(Same);
+#if !UE_VERSION_OLDER_THAN(5, 3, 0)
 			Subsystem->StopContinuousInputInjectionForAction(Action);
 #endif
 		}
@@ -215,10 +259,10 @@ namespace
 		Pending.Op = TEXT("move");
 		Pending.StartReal = FPlatformTime::Seconds();
 		Pending.Seconds = NumberField(Args, TEXT("seconds"), 0.35);
-		Pending.Tick = [&Bridge, WeakPawn, Direction, Scale, Start](FPending& P, double Now)
+		Pending.Tick = [&Bridge, WeakPawn, Direction, Scale, Start, Begun = MovesEnded](FPending& P, double Now)
 		{
 			APawn* Current = WeakPawn.Get();
-			if (Current && Now - P.StartReal < P.Seconds)
+			if (Current && Begun == MovesEnded && Now - P.StartReal < P.Seconds)
 			{
 				Current->AddMovementInput(Direction, (float)Scale, true);
 				return false;
@@ -281,6 +325,7 @@ namespace
 		}
 		if (Mode == TEXT("release_all"))
 		{
+			ReleaseInputs();
 			ReleaseHeldKeys(PC == KeysController.Get() ? PC : nullptr);
 			Bridge.Respond(Id, Obj(MakeShared<FJsonObject>()));
 			return;
@@ -295,7 +340,8 @@ namespace
 			HeldKeys.Reset();  // a new session: nothing of the old one is held
 			KeysController = PC;
 		}
-		const FKey Key(*StringField(Args, TEXT("key")));
+		const FString KeyName = StringField(Args, TEXT("key"));
+		const FKey Key = PlaytestJson::FitsName(KeyName) ? FKey(*KeyName) : FKey();
 		if (!Key.IsValid())
 		{
 			Bridge.RespondError(Id, FString::Printf(TEXT("Unknown key %s"), *StringField(Args, TEXT("key"))));
@@ -376,19 +422,24 @@ namespace
 
 	void TickKeys(UPlaytestSubsystem& Bridge, float DeltaTime)
 	{
-#if UE_VERSION_OLDER_THAN(5, 3, 0)
+		if (!Bridge.IsConnected())
+		{
+			ReleaseInputs();  // the brain is gone
+		}
+		UEnhancedInputLocalPlayerSubsystem* Played = HeldActions.Num() > 0 ? InputSubsystem(Bridge.GetGameWorld()) : nullptr;
 		for (int32 I = HeldActions.Num() - 1; I >= 0; --I)
 		{
-			UEnhancedInputLocalPlayerSubsystem* Subsystem = HeldActions[I].Subsystem.Get();
 			const UInputAction* Action = HeldActions[I].Action.Get();
-			if (!Bridge.IsConnected() || !Subsystem || !Action || Subsystem != InputSubsystem(Bridge.GetGameWorld()))
+			if (!Action || HeldActions[I].Subsystem.Get() != Played)
 			{
+				StopAction(HeldActions[I]);  // the session is gone
 				HeldActions.RemoveAt(I);
 				continue;
 			}
-			Subsystem->InjectInputForAction(Action, HeldActions[I].Value, {}, {});
-		}
+#if UE_VERSION_OLDER_THAN(5, 3, 0)
+			Played->InjectInputForAction(Action, HeldActions[I].Value, {}, {});
 #endif
+		}
 		if (HeldKeys.Num() == 0)
 		{
 			return;

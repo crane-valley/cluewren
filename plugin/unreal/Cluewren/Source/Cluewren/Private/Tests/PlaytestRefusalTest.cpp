@@ -4,9 +4,11 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "HAL/FileManager.h"
+#include "PlaytestInternal.h"
 #include "PlaytestJson.h"
 #include "PlaytestLevels.h"
 #include "PlaytestRefusal.h"
+#include "PlaytestSubsystem.h"
 #include "Misc/EngineVersionComparison.h"
 #include "Misc/Paths.h"
 #include "UObject/Class.h"
@@ -159,6 +161,28 @@ bool FCluewrenRcRefusalTest::RunTest(const FString& Parameters)
 			AddError(TEXT("K2_SetTimerDelegate has no Delegate parameter"));
 		}
 	}
+	// Any object and the name of one of its properties, whichever library declares the function and whatever it is called.
+	static const TCHAR* const ByName[][2] = {
+		{TEXT("/Script/Engine.KismetArrayLibrary"), TEXT("SetArrayPropertyByName")},
+		{TEXT("/Script/Engine.BlueprintSetLibrary"), TEXT("SetSetPropertyByName")},
+		{TEXT("/Script/Engine.BlueprintMapLibrary"), TEXT("SetMapPropertyByName")},
+		{TEXT("/Script/Engine.KismetSystemLibrary"), TEXT("SetStructurePropertyByName")},
+		{TEXT("/Script/Engine.KismetSystemLibrary"), TEXT("SetCollisionProfileNameProperty")},
+		{TEXT("/Script/Engine.KismetSystemLibrary"), TEXT("SetEditorProperty")},
+		{TEXT("/Script/Engine.KismetSystemLibrary"), TEXT("ResetEditorProperty")},
+		{TEXT("/Script/Engine.KismetTextLibrary"), TEXT("EditTextPropertySourceString")},
+	};
+	for (const TCHAR* const* Each : ByName)
+	{
+		UClass* Library = Class(Each[0]);
+		if (Library && TestNotNull(FString::Printf(TEXT("%s.%s exists"), *Library->GetName(), Each[1]), Library->FindFunctionByName(Each[1])))
+		{
+			Refuses(FString::Printf(TEXT("C4 %s.%s"), *Library->GetName(), Each[1]), Library->GetDefaultObject(), Each[1], EOp::Call);
+		}
+	}
+	Allows(TEXT("KismetArrayLibrary.Array_Length"), Class(TEXT("/Script/Engine.KismetArrayLibrary")), TEXT("Array_Length"), EOp::Call);
+	Allows(TEXT("DataTableFunctionLibrary.GetDataTableColumnAsString"), Class(TEXT("/Script/Engine.DataTableFunctionLibrary")),
+		TEXT("GetDataTableColumnAsString"), EOp::Call);
 	if (UClass* Python = FindObject<UClass>(nullptr, TEXT("/Script/PythonScriptPlugin.PythonScriptLibrary")))
 	{
 		Refuses(TEXT("C4 PythonScriptLibrary"), Python->GetDefaultObject(), TEXT("ExecutePythonCommand"), EOp::Call);
@@ -191,6 +215,49 @@ bool FCluewrenRcRefusalTest::RunTest(const FString& Parameters)
 	Refuses(TEXT("C7 PlayerController.SendToConsole"), Controller->GetDefaultObject(), TEXT("SendToConsole"), EOp::Call);
 	Refuses(TEXT("C7 PlayerInput.SetBind"), Class(TEXT("/Script/Engine.PlayerInput")), TEXT("SetBind"), EOp::Call);
 	Refuses(TEXT("C7 CheatManager.CheatScript"), Cheats->GetDefaultObject(), TEXT("CheatScript"), EOp::Call);
+	Refuses(TEXT("C7 PlayerController.ServerExec"), Controller, TEXT("ServerExec"), EOp::Call);
+	Refuses(TEXT("C7 PlayerController.ServerExecRPC"), Controller, TEXT("ServerExecRPC"), EOp::Call);
+	Refuses(TEXT("C7 PlayerController.ConsoleKey"), Controller, TEXT("ConsoleKey"), EOp::Call);
+	Refuses(TEXT("C7 PlayerController.RestartLevel"), Controller, TEXT("RestartLevel"), EOp::Call);
+	Refuses(TEXT("C7 CheatManager.God, a console command Blueprints can call too"), Cheats, TEXT("God"), EOp::Call);
+	Refuses(TEXT("C2 CheatManager.BugIt"), Cheats, TEXT("BugIt"), EOp::Call);
+	Refuses(TEXT("C3 PlayerController.ClientSetHUD, an RPC Blueprints can call too"), Controller, TEXT("ClientSetHUD"), EOp::Call);
+
+	// The rule those follow, over every function loaded here (this project has no code of its own with functions): rc
+	// calls an engine function only when Blueprints can, and no console command and no RPC.
+	int32 Closed = 0;
+	TArray<FString> Open;
+	for (TObjectIterator<UFunction> It; It; ++It)
+	{
+		const UClass* Owner = It->GetOwnerClass();
+		if (!Owner || !Owner->HasAnyClassFlags(CLASS_Native) || It->HasAnyFunctionFlags(FUNC_Delegate)
+			|| (It->HasAnyFunctionFlags(FUNC_BlueprintCallable | FUNC_BlueprintPure) && !It->HasAnyFunctionFlags(FUNC_Exec | FUNC_Net)))
+		{
+			continue;
+		}
+		++Closed;
+		if (Refused(Owner, It->GetFName(), EOp::Call).IsEmpty())
+		{
+			Open.Add(Owner->GetName() + TEXT(".") + It->GetName());
+		}
+	}
+	// A Blueprint's function is judged as the Blueprint declares it, not as the engine declares what it overrides.
+	UClass* Sky = LoadObject<UClass>(nullptr, TEXT("/Engine/EngineSky/BP_Sky_Sphere.BP_Sky_Sphere_C"));
+	const UFunction* Script = Sky ? Sky->FindFunctionByName(TEXT("UserConstructionScript")) : nullptr;
+	if (TestTrue(TEXT("BP_Sky_Sphere has a construction script of its own"), Script && Script->GetOwnerClass() == Sky))
+	{
+		Allows(TEXT("a Blueprint's own UserConstructionScript"), Sky, TEXT("UserConstructionScript"), EOp::Call);
+		Refuses(TEXT("C4 Actor.UserConstructionScript"), Class(TEXT("/Script/Engine.Actor")), TEXT("UserConstructionScript"), EOp::Call);
+	}
+	Open.Sort();
+	AddInfo(FString::Printf(TEXT("%d engine functions are console commands, RPCs or out of Blueprints' reach"), Closed));
+	TestTrue(TEXT("C7 there are such functions"), Closed > 0);
+	if (Open.Num() > 0)
+	{
+		const int32 Shown = FMath::Min(Open.Num(), 20);
+		AddError(FString::Printf(TEXT("%d of them stay reachable, such as %s"), Open.Num(),
+			*FString::Join(TArrayView<const FString>(Open.GetData(), Shown), TEXT(", "))));
+	}
 
 	UObject* Play = PlaySettings->GetDefaultObject();
 	Refuses(TEXT("C8 LevelEditorPlaySettings read"), Play, TEXT("PlayNetMode"), EOp::Read);
@@ -212,6 +279,51 @@ bool FCluewrenRcRefusalTest::RunTest(const FString& Parameters)
 	{
 		Refuses(TEXT("C8 GeneralProjectSettings write"), General->GetDefaultObject(), TEXT("ProjectName"), EOp::Write);
 		Allows(TEXT("C8 GeneralProjectSettings read"), General->GetDefaultObject(), TEXT("ProjectName"), EOp::Read);
+	}
+
+	// A config class's default object is its settings, and a function called on it that is no getter changes them. A
+	// static function only has its class there.
+	if (UClass* Input = Class(TEXT("/Script/Engine.InputSettings")))
+	{
+		UObject* Defaults = Input->GetDefaultObject();
+		Refuses(TEXT("C8 InputSettings.SaveKeyMappings"), Defaults, TEXT("SaveKeyMappings"), EOp::Call);
+		Refuses(TEXT("C8 InputSettings.AddActionMapping"), Defaults, TEXT("AddActionMapping"), EOp::Call);
+		Refuses(TEXT("C8 InputSettings.RemoveActionMapping"), Defaults, TEXT("RemoveActionMapping"), EOp::Call);
+		Allows(TEXT("C8 InputSettings.GetInputSettings, static"), Defaults, TEXT("GetInputSettings"), EOp::Call);
+		Allows(TEXT("C8 InputSettings.GetActionNames, const"), Defaults, TEXT("GetActionNames"), EOp::Call);
+	}
+	Refuses(TEXT("C8 a member function on an actor class's defaults"), Controller->GetDefaultObject(), TEXT("SetControlRotation"), EOp::Call);
+	if (UClass* Navigation = FindObject<UClass>(nullptr, TEXT("/Script/NavigationSystem.NavigationSystemV1")))
+	{
+		TestTrue(TEXT("NavigationSystemV1 is a config class"), Navigation->HasAnyClassFlags(CLASS_Config));
+		Allows(TEXT("C8 a static function of a config class"), Navigation->GetDefaultObject(), TEXT("K2_GetRandomReachablePointInRadius"),
+			EOp::Call);
+	}
+	else
+	{
+		AddInfo(TEXT("NavigationSystemV1 isn't loaded here"));
+	}
+	// The settings objects that are no class defaults and save themselves.
+	for (const TCHAR* Path : {TEXT("/Script/Engine.GameUserSettings"), TEXT("/Script/EnhancedInput.EnhancedInputUserSettings")})
+	{
+		UClass* Settings = FindObject<UClass>(nullptr, Path);
+		if (!Settings)
+		{
+			AddInfo(FString::Printf(TEXT("%s isn't loaded here"), Path));
+			continue;
+		}
+		UObject* Instance = NewObject<UObject>(GetTransientPackage(), Settings);
+		Refuses(FString::Printf(TEXT("C8 %s.ApplySettings"), *Settings->GetName()), Instance, TEXT("ApplySettings"), EOp::Call);
+		Refuses(FString::Printf(TEXT("C8 %s.SaveSettings"), *Settings->GetName()), Instance, TEXT("SaveSettings"), EOp::Call);
+	}
+	if (UClass* UserSettings = Class(TEXT("/Script/Engine.GameUserSettings")))
+	{
+		UObject* Instance = NewObject<UObject>(GetTransientPackage(), UserSettings);
+		Refuses(TEXT("C8 GameUserSettings write"), Instance, TEXT("ResolutionSizeX"), EOp::Write);
+		Allows(TEXT("C8 GameUserSettings read"), Instance, TEXT("ResolutionSizeX"), EOp::Read);
+		Allows(TEXT("C8 GameUserSettings.GetScreenResolution"), Instance, TEXT("GetScreenResolution"), EOp::Call);
+		Allows(TEXT("C8 GameUserSettings.GetGameUserSettings, static"), UserSettings->GetDefaultObject(), TEXT("GetGameUserSettings"),
+			EOp::Call);
 	}
 
 	const FString Data = FPaths::ProjectDir() / TEXT(".cluewren/runs/x/evil.umap");
@@ -267,6 +379,8 @@ bool FCluewrenRcRefusalTest::RunTest(const FString& Parameters)
 	Allows(TEXT("GameplayStatics.GetPlayerCharacter"), StaticsDefaults, TEXT("GetPlayerCharacter"), EOp::Call);
 	Allows(TEXT("KismetSystemLibrary.PrintString"), SystemDefaults, TEXT("PrintString"), EOp::Call);
 	Allows(TEXT("PlayerController.SetPause"), Controller->GetDefaultObject(), TEXT("SetPause"), EOp::Call);
+	Allows(TEXT("Actor.K2_TeleportTo"), Class(TEXT("/Script/Engine.Actor")), TEXT("K2_TeleportTo"), EOp::Call);
+	Allows(TEXT("Controller.SetControlRotation"), Controller, TEXT("SetControlRotation"), EOp::Call);
 	Allows(TEXT("the Actor class as an argument"), Class(TEXT("/Script/Engine.Actor")), nullptr, EOp::Argument);
 	Allows(TEXT("an instance's property write"), NewObject<UObject>(GetTransientPackage(), Class(TEXT("/Script/Engine.StaticMesh"))),
 		TEXT("LightMapResolution"), EOp::Write);
@@ -438,6 +552,47 @@ bool FCluewrenRcCensusTest::RunTest(const FString& Parameters)
 			Unreviewed.Add(Key + TEXT(" (") + Owner->GetPackage()->GetName() + TEXT(")"));
 		}
 	}
+	// A function that takes any object and names a property or a function of it reaches that member by name.
+	static const TMap<FString, FString> ReviewedByName = {
+		{TEXT("KismetSystemLibrary.K2_ClearTimer"), TEXT("names a timer that was set, calls nothing")},
+		{TEXT("KismetSystemLibrary.K2_PauseTimer"), TEXT("names a timer that was set, calls nothing")},
+		{TEXT("KismetSystemLibrary.K2_UnPauseTimer"), TEXT("names a timer that was set, calls nothing")},
+		{TEXT("KismetSystemLibrary.K2_IsTimerActive"), TEXT("answers about a timer that was set")},
+		{TEXT("KismetSystemLibrary.K2_IsTimerPaused"), TEXT("answers about a timer that was set")},
+		{TEXT("KismetSystemLibrary.K2_TimerExists"), TEXT("answers about a timer that was set")},
+		{TEXT("KismetSystemLibrary.K2_GetTimerElapsedTime"), TEXT("answers about a timer that was set")},
+		{TEXT("KismetSystemLibrary.K2_GetTimerRemainingTime"), TEXT("answers about a timer that was set")},
+	};
+	int32 ByName = 0;
+	for (TObjectIterator<UFunction> It; It; ++It)
+	{
+		UFunction* Function = *It;
+		UClass* Owner = Function->GetOuterUClass();
+		if (!Owner || Function->HasAnyFunctionFlags(FUNC_Delegate) || !Function->HasAnyFunctionFlags(FUNC_Native)
+			|| !Refused(Owner, NAME_None, EOp::Argument).IsEmpty())
+		{
+			continue;
+		}
+		bool bObject = false;
+		bool bMember = false;
+		for (TFieldIterator<FProperty> P(Function); P && P->HasAnyPropertyFlags(CPF_Parm); ++P)
+		{
+			const FObjectPropertyBase* Object = CastField<FObjectPropertyBase>(*P);
+			bObject |= Object && Object->PropertyClass == UObject::StaticClass() && !P->HasAnyPropertyFlags(CPF_ReturnParm);
+			bMember |= StringLike(*P) && (P->GetName().Contains(TEXT("PropertyName")) || P->GetName().Contains(TEXT("FunctionName")));
+		}
+		if (!bObject || !bMember)
+		{
+			continue;
+		}
+		++ByName;
+		const FString Key = Owner->GetName() + TEXT(".") + Function->GetName();
+		if (Refused(Owner, Function->GetFName(), EOp::Call).IsEmpty() && !ReviewedByName.Contains(Key))
+		{
+			Unreviewed.Add(TEXT("by name: ") + Key + TEXT(" (") + Owner->GetPackage()->GetName() + TEXT(")"));
+		}
+	}
+	AddInfo(FString::Printf(TEXT("%d native functions take any object and the name of a member of it"), ByName));
 	// Writable string properties too: rc writes any property, and one can hold what a refused function would take.
 	static const TMap<FString, FString> ReviewedProperties = {
 		{TEXT("Actor.FolderPath"), TEXT("the outliner's folder")},
@@ -496,6 +651,78 @@ bool FCluewrenRcCensusTest::RunTest(const FString& Parameters)
 	{
 		AddError(TEXT("neither refused nor reviewed: ") + Key);
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCluewrenRcLongNamesTest, "Cluewren.Rc.LongNames",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// The engine stops with a check on a name of 1024 characters or more: none is made from what harness code sends.
+bool FCluewrenRcLongNamesTest::RunTest(const FString& Parameters)
+{
+	const FString Long = FString::ChrN(1100, TEXT('a'));
+	const FString Half = FString::ChrN(600, TEXT('a'));
+	TestNull(TEXT("an object's name"), PlaytestJson::ResolveObject(Long));
+	TestNull(TEXT("a package's name"), PlaytestJson::ResolveObject(TEXT("/Game/") + Long));
+	TestNull(TEXT("a package's name of short parts"), PlaytestJson::ResolveObject(TEXT("/Game/") + Half + TEXT("/") + Half));
+	TestNull(TEXT("an object's name in a package"), PlaytestJson::ResolveObject(TEXT("/Script/Engine.") + Long));
+	TestNull(TEXT("a subobject's name"), PlaytestJson::ResolveObject(TEXT("/Script/Engine.Default__KismetSystemLibrary:") + Long));
+	TestNotNull(TEXT("an object"), PlaytestJson::ResolveObject(TEXT("/Script/Engine.Default__KismetSystemLibrary")));
+
+	UClass* System = FindObject<UClass>(nullptr, TEXT("/Script/Engine.KismetSystemLibrary"));
+	if (!TestNotNull(TEXT("KismetSystemLibrary"), System))
+	{
+		return false;
+	}
+	TestNull(TEXT("a property's name"), PlaytestJson::FindProperty(System, Long));
+
+	const auto Converts = [this, System](const TCHAR* Function, const TCHAR* Param, const FString& Text)
+	{
+		UFunction* Found = System->FindFunctionByName(Function);
+		FProperty* Property = Found ? Found->FindPropertyByName(Param) : nullptr;
+		if (!Property)
+		{
+			AddError(FString::Printf(TEXT("no %s.%s"), Function, Param));
+			return false;
+		}
+		FStructOnScope Scope(Found);
+		FString Error;
+		return PlaytestJson::JsonToProperty(Property, Property->ContainerPtrToValuePtr<void>(Scope.GetStructMemory()),
+			MakeShared<FJsonValueString>(Text), Error);
+	};
+	TestTrue(TEXT("a name"), Converts(TEXT("PrintString"), TEXT("Key"), TEXT("Line")));
+	TestFalse(TEXT("a name too long"), Converts(TEXT("PrintString"), TEXT("Key"), Long));
+	TestTrue(TEXT("a string that long stays"), Converts(TEXT("PrintString"), TEXT("InString"), Long));
+	TestTrue(TEXT("a soft reference"), Converts(TEXT("Conv_SoftObjectReferenceToString"), TEXT("SoftObjectReference"),
+		TEXT("/Game/Maps/Level.Level")));
+	TestFalse(TEXT("a soft reference too long"), Converts(TEXT("Conv_SoftObjectReferenceToString"), TEXT("SoftObjectReference"),
+		TEXT("/Game/") + Long + TEXT(".") + Long));
+	TestTrue(TEXT("a struct as text"), Converts(TEXT("SetCollisionProfileNameProperty"), TEXT("Value"), TEXT("(Name=\"Pawn\")")));
+	TestFalse(TEXT("a struct as text with a name too long"), Converts(TEXT("SetCollisionProfileNameProperty"), TEXT("Value"),
+		TEXT("(Name=\"") + Long + TEXT("\")")));
+	TestTrue(TEXT("an enum's value"), Converts(TEXT("SetEditorProperty"), TEXT("ChangeNotifyMode"), TEXT("Default")));
+	TestFalse(TEXT("an enum's value too long"), Converts(TEXT("SetEditorProperty"), TEXT("ChangeNotifyMode"), Long));
+
+	UPlaytestSubsystem* Bridge = UPlaytestSubsystem::Get();
+	if (!TestNotNull(TEXT("the bridge"), Bridge))
+	{
+		return false;
+	}
+	const auto Rc = [Bridge](const TCHAR* Verb, const FString& Path, const TCHAR* Field, const FString& Member)
+	{
+		TSharedRef<FJsonObject> Body = MakeShared<FJsonObject>();
+		Body->SetStringField(TEXT("objectPath"), Path);
+		Body->SetStringField(Field, Member);
+		TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("verb"), Verb);
+		Args->SetObjectField(TEXT("body"), Body);
+		PlaytestOps::Handle(*Bridge, 0, TEXT("rc"), Args);
+	};
+	const FString Library = TEXT("/Script/Engine.Default__KismetSystemLibrary");
+	Rc(TEXT("call"), Library, TEXT("functionName"), Long);
+	Rc(TEXT("call"), Long, TEXT("functionName"), TEXT("PrintString"));
+	Rc(TEXT("property"), Library, TEXT("propertyName"), Long);
+	Rc(TEXT("describe"), TEXT("/Game/") + Long, TEXT("functionName"), FString());
 	return true;
 }
 

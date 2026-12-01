@@ -1,9 +1,12 @@
 #include "PlaytestRefusal.h"
 
 #include "Dom/JsonObject.h"
+#include "Interfaces/IPluginManager.h"
+#include "Interfaces/IProjectManager.h"
 #include "Misc/EngineVersionComparison.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "ProjectDescriptor.h"
 #include "UObject/Class.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/Package.h"
@@ -25,7 +28,7 @@ namespace PlaytestRefusal
 namespace
 {
 	const FName PlaySettings(TEXT("LevelEditorPlaySettings"));
-	const FName SystemLibrary(TEXT("KismetSystemLibrary"));
+	const FName PropertyName(TEXT("PropertyName"));
 	constexpr int32 MaxDepth = 16;
 
 	bool EditorPackage(const UPackage* Package)
@@ -33,11 +36,72 @@ namespace
 		return Package && Package->HasAnyPackageFlags(PKG_EditorOnly | PKG_Developer | PKG_UncookedOnly);
 	}
 
-	// The family KismetSystemLibrary writes properties by name with: rc's own property op applies these rules instead.
-	bool WritesByName(FName Member)
+	// What the engine's by-name property functions have in common, whichever library declares them and whatever they are
+	// called: any object, and PropertyName. Some copy their value as the named property's type, not as the type it was
+	// given in, which reads past a value of another type.
+	bool ReachesPropertyByName(const UFunction* Function)
 	{
-		const FString Name = Member.ToString();
-		return (Name.StartsWith(TEXT("Set")) && Name.EndsWith(TEXT("PropertyByName"))) || Name == TEXT("SetCollisionProfileNameProperty");
+		const FString Name = Function->GetName();
+		if (Name.StartsWith(TEXT("Set")) && Name.EndsWith(TEXT("PropertyByName")))
+		{
+			return true;
+		}
+		bool bObject = false;
+		bool bName = false;
+		for (TFieldIterator<FProperty> It(Function); It && It->HasAnyPropertyFlags(CPF_Parm); ++It)
+		{
+			if (It->HasAnyPropertyFlags(CPF_ReturnParm))
+			{
+				continue;
+			}
+			const FObjectPropertyBase* Object = CastField<FObjectPropertyBase>(*It);
+			bObject |= Object && Object->PropertyClass == UObject::StaticClass();
+			bName |= It->GetFName() == PropertyName && CastField<FNameProperty>(*It);
+		}
+		return bObject && bName;
+	}
+
+	// The game's own code stays in rc's reach, as its Blueprints do: a native class of one of the project's modules, or
+	// of a plugin in the project's folder. An engine plugin's is the engine's.
+	bool GamesOwn(const UClass* Owner)
+	{
+		if (!Owner->HasAnyClassFlags(CLASS_Native))
+		{
+			return true;
+		}
+		FString Module = Owner->GetPackage()->GetName();
+		if (!Module.RemoveFromStart(TEXT("/Script/")))
+		{
+			return false;
+		}
+		const auto Named = [Name = FName(*Module)](const FModuleDescriptor& Each) { return Each.Name == Name; };
+		const FProjectDescriptor* Project = IProjectManager::Get().GetCurrentProject();
+		if (Project && Project->Modules.ContainsByPredicate(Named))
+		{
+			return true;
+		}
+		for (const TSharedRef<IPlugin>& Plugin : IPluginManager::Get().GetEnabledPlugins())
+		{
+			if (Plugin->GetLoadedFrom() == EPluginLoadedFrom::Project && Plugin->GetDescriptor().Modules.ContainsByPredicate(Named))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// The settings objects that are no class's defaults and save themselves to the user's files.
+	bool KeepsSettings(const UClass* Class)
+	{
+		static const TSet<FName> Names = {TEXT("GameUserSettings"), TEXT("EnhancedInputUserSettings")};
+		for (const UClass* C = Class; C; C = C->GetSuperClass())
+		{
+			if (Names.Contains(C->GetFName()))
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	FString RefusedText(const FString& Text)
@@ -307,13 +371,53 @@ namespace
 		for (const UClass* C = Class; C; C = C->GetSuperClass())
 		{
 			const TSet<FName>* Functions = RefusedFunctions().Find(C->GetFName());
-			if ((Functions && Functions->Contains(Member)) || (C->GetFName() == SystemLibrary && WritesByName(Member)))
+			if (Functions && Functions->Contains(Member))
 			{
 				return FString::Printf(TEXT("%s.%s is refused: rc doesn't reach processes, URLs, files, the network, the host, "
 					"console commands or calls by name through it"), *C->GetName(), *Member.ToString());
 			}
 		}
-		return FString();
+		// By what the function is, so that no list has to name it. The names above stay for the functions that pass this.
+		const UFunction* Function = Class->FindFunctionByName(Member);
+		const UClass* Owner = Function ? Function->GetOwnerClass() : nullptr;
+		if (!Owner)
+		{
+			return FString();
+		}
+		const TCHAR* Why = nullptr;
+		if (ReachesPropertyByName(Function))
+		{
+			Why = TEXT("it reaches a property of any object by its name: read or write the property with rc itself");
+		}
+		else if (Function->HasAnyFunctionFlags(FUNC_Exec))
+		{
+			Why = TEXT("it is a console command of the engine's, and rc runs none");
+		}
+		else if (Function->HasAnyFunctionFlags(FUNC_Net))
+		{
+			Why = TEXT("it is a remote procedure call of the engine's, and rc doesn't reach the network");
+		}
+		else if (!Function->HasAnyFunctionFlags(FUNC_BlueprintCallable | FUNC_BlueprintPure))
+		{
+			Why = TEXT("the engine doesn't let Blueprints call it, and rc calls what they can and the game's own functions");
+		}
+		if (!Why || GamesOwn(Owner))
+		{
+			return FString();
+		}
+		return FString::Printf(TEXT("%s.%s is refused: %s"), *Owner->GetName(), *Member.ToString(), Why);
+	}
+
+	// A function called on a settings object that is neither static nor a getter changes the settings, or saves them.
+	FString DecideSettingsCall(const UClass* Class, FName Member)
+	{
+		const UFunction* Function = Class->FindFunctionByName(Member);
+		if (!Function || Function->HasAnyFunctionFlags(FUNC_Static | FUNC_Const | FUNC_BlueprintPure))
+		{
+			return FString();
+		}
+		return FString::Printf(TEXT("Calling %s on %s is refused: rc doesn't change the project's or the user's settings, and "
+			"a class's defaults are its settings"), *Member.ToString(), *Class->GetName());
 	}
 
 	FString DecideWrite(const UClass* Class, FName Member)
@@ -337,11 +441,8 @@ FString Refused(const UObject* Object, FName Member, EOp Op)
 	{
 		return FString();
 	}
-	const UClass* Class = Cast<UClass>(Object);
-	if (!Class)
-	{
-		Class = Object->GetClass();
-	}
+	const UClass* AsClass = Cast<UClass>(Object);
+	const UClass* Class = AsClass ? AsClass : Object->GetClass();
 	if (EditorPackage(Cast<UPackage>(Object)))
 	{
 		return FString::Printf(TEXT("%s is refused: the editor's own modules are out of rc's reach"), *Object->GetName());
@@ -389,10 +490,25 @@ FString Refused(const UObject* Object, FName Member, EOp Op)
 	}
 	// The project's and the editor's settings live on their classes' defaults: Godot's ProjectSettings and Unity's
 	// PlayerSettings are as far out of reach.
-	if (Op == EOp::Write && Object->HasAnyFlags(RF_ClassDefaultObject) && Class->HasAnyClassFlags(CLASS_Config))
+	if (AsClass || !((Object->HasAnyFlags(RF_ClassDefaultObject) && Class->HasAnyClassFlags(CLASS_Config)) || KeepsSettings(Class)))
+	{
+		return FString();
+	}
+	if (Op == EOp::Write)
 	{
 		return FString::Printf(TEXT("Writing %s on %s is refused: rc doesn't change the project's settings"), *Member.ToString(),
 			*Class->GetName());
+	}
+	if (Op == EOp::Call && !Member.IsNone())
+	{
+		static TMap<TPair<FObjectKey, FName>, FString> SettingsCalls;
+		const TPair<FObjectKey, FName> CallKey(Key, Member);
+		const FString* CallWhy = SettingsCalls.Find(CallKey);
+		if (!CallWhy)
+		{
+			CallWhy = &SettingsCalls.Add(CallKey, DecideSettingsCall(Class, Member));
+		}
+		return *CallWhy;
 	}
 	return FString();
 }
