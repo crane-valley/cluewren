@@ -1,0 +1,210 @@
+// What a stop, or the end of a session, leaves behind: nothing held, a game that is paused, no player chosen for the
+// next session. InputTestFixture stands in for the Input System, so this editor's own devices are never touched.
+#if CLUEWREN_INPUT_SYSTEM
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.TestTools;
+using Object = UnityEngine.Object;
+
+namespace Cluewren.Tests
+{
+    sealed class StopHost : IPlaytestHost
+    {
+        public string HostName => "test";
+        public string ProjectDir => "";
+        public string ProjectId => "";
+        public bool SessionRunning => false;
+        public bool Session(PlaytestClient client, long id, string action, Dictionary<string, object> args) => false;
+        public void Exit(int code) { }
+    }
+
+    public class AfterAStopTests : InputTestFixture
+    {
+        List<string> sent;
+        PlaytestClient client;
+
+        public override void Setup()
+        {
+            base.Setup();
+#if !ENABLE_INPUT_SYSTEM
+            Assert.Ignore("this project's Active Input Handling leaves the Input System out (ENABLE_INPUT_SYSTEM)");
+#endif
+            sent = new List<string>();
+            client = new PlaytestClient(new StopHost()) { TestWire = sent.Add };
+            client.TestConnected(true);
+        }
+
+        public override void TearDown()
+        {
+            client?.Shutdown();
+            Player.Choose("");
+            Hands.RemoveDevices();
+            base.TearDown();
+        }
+
+        internal static Dictionary<string, object> Args(params (string, object)[] entries) => entries.ToDictionary(e => e.Item1, e => e.Item2);
+
+        static Keyboard Bridge() =>
+            InputSystem.devices.OfType<Keyboard>().Single(d => d.name.StartsWith("CluewrenKeyboard", StringComparison.Ordinal));
+
+        void NextFrame()
+        {
+            client.Tick();
+            InputSystem.Update();
+        }
+
+        Dictionary<string, object> Answer(long id) =>
+            sent.Select(Json.ParseObject).LastOrDefault(m => Json.Str(m, "type") == "response" && (long)Json.Num(m, "id", -1) == id);
+
+        [Test]
+        public void ReleaseAllLetsGoOfAnActionHeldThroughTheInputOp()
+        {
+            var fire = new InputAction("Fire", InputActionType.Button, "<Keyboard>/f");
+            fire.Enable();
+            try
+            {
+                Ops.Handle(client, 1, "input", Args(("action", "Fire"), ("mode", "hold")));
+                NextFrame();
+                Assert.IsTrue(Bridge().fKey.isPressed, "held");
+                Ops.Handle(client, 2, "key", Args(("mode", "release_all")));
+                NextFrame();
+                Assert.IsFalse(Bridge().fKey.isPressed, "the action's key is still down after release_all");
+            }
+            finally
+            {
+                fire.Disable();
+                fire.Dispose();
+            }
+        }
+
+        [Test]
+        public void ReleaseAllEndsAMoveStillWalking()
+        {
+            var move = new InputAction("Move", InputActionType.Value, expectedControlType: "Vector2");
+            move.AddCompositeBinding("2DVector").With("Up", "<Keyboard>/w").With("Down", "<Keyboard>/s")
+                .With("Left", "<Keyboard>/a").With("Right", "<Keyboard>/d");
+            move.Enable();
+            var player = new GameObject("AfterAStopPlayer");
+            try
+            {
+                Player.Choose(Paths.Of(player));
+                Ops.Handle(client, 1, "move", Args(("direction", Args(("X", 1.0), ("Y", 0.0), ("Z", 0.0))), ("seconds", 60.0), ("via", "keys")));
+                NextFrame();
+                Assert.IsTrue(Bridge().wKey.isPressed, "walking");
+                Assert.IsNull(Answer(1), "the move goes on");
+                Ops.Handle(client, 2, "key", Args(("mode", "release_all")));
+                NextFrame();
+                Assert.IsFalse(Bridge().wKey.isPressed, "the move still presses its key after release_all");
+                var answer = Answer(1);
+                Assert.IsNotNull(answer, "the move is answered when it is ended");
+                Assert.AreEqual(true, answer["ok"]);
+            }
+            finally
+            {
+                Object.DestroyImmediate(player);
+                move.Disable();
+                move.Dispose();
+            }
+        }
+
+        [TestCase("W, A")]
+        [TestCase("w,a")]
+        [TestCase("Mouse0, Mouse1")]
+        [TestCase("OEM5, C")]
+        public void AListOfKeyNamesIsNoKey(string name)
+        {
+            Ops.Handle(client, 1, "key", Args(("key", name), ("mode", "hold")));
+            var answer = Answer(1);
+            Assert.AreEqual(false, answer["ok"], name);
+            Assert.AreEqual("Unknown key " + name, answer["error"]);
+        }
+
+        [TestCase("W")]
+        [TestCase("space")]
+        [TestCase("leftShift")]
+        [TestCase("Alpha1")]
+        [TestCase("LeftMouseButton")]
+        [TestCase("Mouse1")]
+        public void AKeyByItsNameIsStillAKey(string name)
+        {
+            Ops.Handle(client, 1, "key", Args(("key", name), ("mode", "hold")));
+            Assert.AreEqual(true, Answer(1)["ok"], name);
+        }
+
+        [Test]
+        public void AChosenPlayerIsForgottenWithItsSession()
+        {
+            var boss = new GameObject("AfterAStopBoss");
+            try
+            {
+                Ops.Handle(client, 1, "context", Args(("player", Paths.Of(boss))));
+                Assert.AreSame(boss, Player.Find());
+                Assert.AreEqual("chosen", Player.FoundBy);
+
+                client.TestConnected(false);
+                sent.Clear();
+                client.Connect();
+                client.TestOpen(BindingInputTests.Range(0));
+                client.TestReceive(BindingInputTests.Welcome(sent.Single(), "next"));
+                Assert.IsTrue(client.Connected);
+                Assert.AreNotSame(boss, Player.Find(), "the player chosen in the session before");
+            }
+            finally
+            {
+                Object.DestroyImmediate(boss);
+            }
+        }
+    }
+
+    public class PauseTests
+    {
+        sealed class Playing : IPlaytestHost
+        {
+            public string HostName => "test";
+            public string ProjectDir => "";
+            public string ProjectId => "";
+            public bool SessionRunning => true;
+            public bool Session(PlaytestClient client, long id, string action, Dictionary<string, object> args) => false;
+            public void Exit(int code) { }
+        }
+
+        [UnityTest]
+        public IEnumerator PauseHoldsAfterTheGameSetItsTimeScaleBack()
+        {
+            yield return new EnterPlayMode();
+            var sent = new List<string>();
+            var client = new PlaytestClient(new Playing()) { TestWire = sent.Add };
+            var problems = new List<string>();
+            try
+            {
+                client.TestConnected(true);
+                Ops.Handle(client, 1, "pause", AfterAStopTests.Args(("paused", true)));
+                if (Time.timeScale != 0f) problems.Add("pause left the time scale at " + Time.timeScale);
+                // (the game's own code: a Resume button clicked, a hit stop ending)
+                Time.timeScale = 1f;
+                if (Ops.IsPaused) problems.Add("said to be paused while the game's time runs");
+                Ops.Handle(client, 2, "pause", AfterAStopTests.Args(("paused", true)));
+                if (Time.timeScale != 0f) problems.Add("a second pause left the time scale at " + Time.timeScale);
+                var result = Json.Obj(Json.ParseObject(sent.Last()), "result");
+                if (!Json.Bool(result, "paused", false)) problems.Add("the second pause answered " + sent.Last());
+                Ops.Handle(client, 3, "pause", AfterAStopTests.Args(("paused", false)));
+                if (Time.timeScale != 1f) problems.Add("resuming left the time scale at " + Time.timeScale);
+                if (AudioListener.pause) problems.Add("resuming left the audio paused");
+            }
+            finally
+            {
+                Time.timeScale = 1f;
+                AudioListener.pause = false;
+                client.Shutdown();
+            }
+            yield return new ExitPlayMode();
+            Assert.IsEmpty(problems, string.Join("; ", problems));
+        }
+    }
+}
+#endif

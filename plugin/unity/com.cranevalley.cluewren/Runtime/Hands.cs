@@ -852,12 +852,20 @@ namespace Cluewren
 
         // -- the key op ------------------------------------------------------------------------------------
 
+        // Enum.TryParse takes "W, A" for both values or-ed together and a number for any value: another key than was
+        // asked for, or none the enum names, which KeyboardState.Set writes as a bit without checking it has one.
+        static bool Named<T>(string name, out T value) where T : struct
+        {
+            return Enum.TryParse(name, true, out value) && name.IndexOf(',') < 0 && !int.TryParse(name, out _)
+                   && Enum.IsDefined(typeof(T), value);
+        }
+
         static bool TryControl(string name, out Control c)
         {
             if (fkeys.TryGetValue(name, out c)) return true;
 #if CLUEWREN_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM
             // An Input System key name (w, space, leftShift) or a path on the bridge's devices (<Keyboard>/w)
-            if (Enum.TryParse(name, true, out Key key) && key != Key.None && !int.TryParse(name, out _))
+            if (Named(name, out Key key) && key != Key.None)
             {
                 c = KeyControl(key);
                 return true;
@@ -871,8 +879,7 @@ namespace Cluewren
             }
 #endif
             // A KeyCode's name (Alpha1, Mouse0, JoystickButton0) or an Input Manager key name (left shift, mouse 0)
-            if (!string.IsNullOrEmpty(name) && (Enum.TryParse(name, true, out KeyCode code) && !int.TryParse(name, out _) || LegacyInput.Code(name, out code))
-                && code != KeyCode.None)
+            if (!string.IsNullOrEmpty(name) && (Named(name, out KeyCode code) || LegacyInput.Code(name, out code)) && code != KeyCode.None)
             {
                 if (code >= KeyCode.Mouse0 && code <= KeyCode.Mouse6)
                 {
@@ -900,8 +907,10 @@ namespace Cluewren
             if (lease > 0) leaseSeconds = Math.Max(0.2, Math.Min(10, lease));
             if (mode == "release_all")
             {
-                foreach (var hid in held.Where(p => p.Value.Owner == "key").Select(p => p.Key).ToList())
-                    Release(hid);
+                // It is all the brain sends when it stops a harness: what the input op holds and a move still
+                // walking are let go with the keys.
+                ReleaseAll();
+                client.EndNow("move");
                 client.Respond(id, new Dictionary<string, object>());
                 return;
             }

@@ -1,7 +1,7 @@
 // Modified by Crane Valley: the editor advertises itself to the brain and connects by itself once a brain invites it
 // (unless it was disconnected in the window; in batch mode only when the command line asks); the agent service,
 // sign-in, uninstall and preferences paths are removed, and a command line asks for a connection, never a run; rc is
-// told which assemblies the editor alone compiles.
+// told which files the player is built from.
 // The bridge in the editor: one client for the editor's life, in edit mode and play mode alike (play mode is the
 // session: the brain's `session start` enters it, as Unreal's Play In Editor). Ticked by the editor's update while
 // the game isn't playing (or is paused), by the player loop while it plays.
@@ -69,16 +69,53 @@ namespace Cluewren.Editor
             Bootstrap.InstallTick();
             Ops.EditorLevels = Levels;
             Ops.EditorLoad = LoadInPlayMode;
-            var editorOnly = new HashSet<string>(CompilationPipeline.GetAssemblies(AssembliesType.Editor)
-                .Where(a => (a.flags & AssemblyFlags.EditorAssembly) != 0).Select(a => a.name));
-            var player = new HashSet<string>(CompilationPipeline.GetAssemblies(AssembliesType.PlayerWithoutTestAssemblies).Select(a => a.name));
-            Reflect.EditorOnly = a =>
+            Reflect.InPlayer = InPlayer;
+        }
+
+        // -- what rc reaches ---------------------------------------------------------------------------------
+
+        static HashSet<string> playerFiles;
+
+        // By the file an assembly was loaded from, not its name: the editor loads its own tooling and editor-only plugins
+        // (a package's Lib/Editor DLLs) under names no rule tells from a game's. What has no file, or another, is refused.
+        static bool InPlayer(System.Reflection.Assembly assembly)
+        {
+            if (assembly.IsDynamic) return false;
+            var file = assembly.Location;
+            if (string.IsNullOrEmpty(file)) return false;
+            playerFiles ??= PlayerFiles();
+            return playerFiles.Contains(Path.GetFullPath(file));
+        }
+
+        /// <summary>The managed files the player for the active build target is built from: its script assemblies,
+        /// the engine's runtime modules and the precompiled plugins it takes.</summary>
+        static HashSet<string> PlayerFiles()
+        {
+            var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var scripts = CompilationPipeline.GetAssemblies(AssembliesType.PlayerWithoutTestAssemblies);
+            string[] defines = null;
+            foreach (var script in scripts)
             {
-                var name = a.GetName().Name;
-                // A Unity.* assembly that no player is built with is the editor's own tooling (Gradle, build service, compiler).
-                return editorOnly.Contains(name) || name.StartsWith("UnityEditor", StringComparison.Ordinal)
-                       || name.StartsWith("Unity.", StringComparison.Ordinal) && !player.Contains(name);
-            };
+                files.Add(Path.GetFullPath(script.outputPath));
+                defines = defines == null ? script.defines : defines.Intersect(script.defines).ToArray();
+            }
+            // (Unity lists its editor modules among these too)
+            foreach (var module in CompilationPipeline.GetPrecompiledAssemblyPaths(CompilationPipeline.PrecompiledAssemblySources.UnityEngine))
+            {
+                var name = Path.GetFileNameWithoutExtension(module);
+                if (name == "UnityEngine" || name.StartsWith("UnityEngine.", StringComparison.Ordinal)) files.Add(Path.GetFullPath(module));
+            }
+            foreach (var plugin in PluginImporter.GetImporters(EditorUserBuildSettings.activeBuildTarget))
+            {
+                if (plugin.isNativePlugin) continue;
+                // (a plugin constrained to a define the player lacks, UNITY_EDITOR for one, is no player's)
+                var constraints = plugin.DefineConstraints;
+                if (constraints != null && constraints.Length > 0
+                    && (defines == null || !CompilationPipeline.IsDefineConstraintsCompatible(defines, constraints)))
+                    continue;
+                files.Add(Path.GetFullPath(FileUtil.GetPhysicalPath(plugin.assetPath)));
+            }
+            return files;
         }
 
         // -- the client --------------------------------------------------------------------------------------
