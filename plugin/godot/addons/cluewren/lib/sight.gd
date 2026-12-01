@@ -22,7 +22,9 @@ var _ray := PhysicsRayQueryParameters3D.new()
 var _stack: Array[Node] = []
 var _rids_of: Node = null
 var _rids := []
-var _mesh_names := {}  # Mesh -> the name a look gives it
+# By instance id: a Mesh as a key would be held by the cache, and with it every mesh a look ever saw.
+var _mesh_names := {}  # mesh instance id -> the name a look gives it
+var _prune_at := 256
 
 
 func _init(owner_node: Node, world_module) -> void:
@@ -266,9 +268,14 @@ func look_of(t: Node) -> Dictionary:
 			_stack.append(n.get_child(i))
 		if n is MeshInstance3D and n.is_visible_in_tree() and n.mesh:
 			var m: Mesh = n.mesh
-			if not _mesh_names.has(m):
-				_mesh_names[m] = m.resource_path.get_file().get_basename() if m.resource_path != "" and not ("::" in m.resource_path) else (m.resource_name if m.resource_name != "" else m.get_class())
-			parts[_mesh_names[m]] = true
+			var id := m.get_instance_id()
+			var mesh_name = _mesh_names.get(id)
+			if mesh_name == null:
+				mesh_name = m.resource_path.get_file().get_basename() if m.resource_path != "" and not ("::" in m.resource_path) else (m.resource_name if m.resource_name != "" else m.get_class())
+				if _mesh_names.size() >= _prune_at:
+					_forget_freed_meshes()
+				_mesh_names[id] = mesh_name
+			parts[mesh_name] = true
 		elif n is Light3D and n.is_visible_in_tree() and n.light_energy > 0.0:
 			lights += 1
 			brightest = maxf(brightest, n.light_energy)
@@ -288,6 +295,14 @@ func look_of(t: Node) -> Dictionary:
 	if texts.size() > 0:
 		look.texts = texts
 	return look
+
+
+# A game that rebuilds its meshes makes new ones all the time: the names of freed ones go when the cache doubles.
+func _forget_freed_meshes() -> void:
+	for id in _mesh_names.keys():
+		if not is_instance_id_valid(id):
+			_mesh_names.erase(id)
+	_prune_at = maxi(256, _mesh_names.size() * 2)
 
 
 func sonar(p: CharacterBody3D, args: Dictionary, view_yaw: float, space: PhysicsDirectSpaceState3D, exclude: Array) -> Dictionary:

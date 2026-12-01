@@ -339,6 +339,10 @@ pose       (harness)  {} -> the player's position, eye, rotation, velocity, on-g
 movement   (harness)  {} -> the character's movement numbers (walk speed, jump height, gravity, capsule, ...)
 ```
 
+A Godot `ui_act` drag is started through the viewport as the mouse starts one (the drag's begin and end are sent), and
+the drop is made on the target's own `_can_drop_data` and `_drop_data` at its middle; the viewport's own drop is
+cancelled, so the source's `is_drag_successful()` reads false.
+
 A successful session start with an explicit map means that map is playing. A host that is already playing a
 different map may refuse the start; the caller can stop and start again with the requested map.
 
