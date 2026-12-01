@@ -428,36 +428,105 @@ public sealed partial class PlaytestRun : IAsyncDisposable
     }
 
     public static IEnumerable<string> SearchedFiles(string project, string engine, bool includeExport = true) =>
-        engine == Godot.Id ? GodotFiles(project) : engine == Unreal.Id ? UnrealFiles(project, includeExport) : UnityFiles(project, includeExport);
+        SearchedFiles(project, engine, includeExport, () => { });
 
-    static IEnumerable<string> UnrealFiles(string project, bool includeExport)
+    static IEnumerable<string> SearchedFiles(string project, string engine, bool includeExport, Action leftOut) =>
+        engine == Godot.Id ? GodotFiles(project, leftOut)
+        : engine == Unreal.Id ? UnrealFiles(project, includeExport, leftOut)
+        : UnityFiles(project, includeExport, leftOut);
+
+    static IEnumerable<string> UnrealFiles(string project, bool includeExport, Action leftOut)
     {
         var folders = new[] { Path.Combine(project, "Source") };
-        foreach (var folder in (includeExport ? folders.Append(ExportFolder(project)) : folders).Where(Directory.Exists))
-            foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+        foreach (var folder in Unlinked(project, includeExport ? folders.Append(ExportFolder(project)) : folders, leftOut))
+            foreach (var file in FilesUnder(folder, leftOut))
                 if (UnrealText.Contains(Path.GetExtension(file)))
                     yield return file;
     }
 
-    static IEnumerable<string> GodotFiles(string folder)
+    static IEnumerable<string> GodotFiles(string project, Action leftOut)
     {
-        foreach (var file in Directory.EnumerateFiles(folder))
+        var own = Path.Combine("addons", "cluewren");
+        foreach (var file in FilesUnder(project, leftOut, inner =>
+                     !Path.GetFileName(inner).StartsWith('.') && !inner.EndsWith(own, StringComparison.OrdinalIgnoreCase)))
             if (GodotText.Contains(Path.GetExtension(file)))
                 yield return file;
-        foreach (var inner in Directory.EnumerateDirectories(folder))
-            if (!Path.GetFileName(inner).StartsWith('.') && !inner.EndsWith(Path.Combine("addons", "cluewren"), StringComparison.OrdinalIgnoreCase))
-                foreach (var file in GodotFiles(inner))
-                    yield return file;
     }
 
-    static IEnumerable<string> UnityFiles(string project, bool includeExport)
+    static IEnumerable<string> UnityFiles(string project, bool includeExport, Action leftOut)
     {
         var folders = new[] { Path.Combine(project, "Assets") };
         var export = SearchedExport.Select(name => Path.Combine(ExportFolder(project), name));
-        foreach (var folder in (includeExport ? folders.Concat(export) : folders).Where(Directory.Exists))
-            foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+        foreach (var folder in Unlinked(project, includeExport ? folders.Concat(export) : folders, leftOut))
+            foreach (var file in FilesUnder(folder, leftOut))
                 if (file.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
                     yield return file;
+    }
+
+    // Looked at from the project down, so nothing behind a link is touched, and never the project itself: one opened
+    // through a junction is searched like any other. A folder that isn't there is not one left out.
+    static IEnumerable<string> Unlinked(string project, IEnumerable<string> folders, Action leftOut)
+    {
+        foreach (var folder in folders)
+        {
+            var (at, plain) = (project, true);
+            foreach (var name in Path.GetRelativePath(project, folder).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+            {
+                at = Path.Combine(at, name);
+                try
+                {
+                    var attributes = File.GetAttributes(at);
+                    plain = attributes.HasFlag(FileAttributes.Directory) && !attributes.HasFlag(FileAttributes.ReparsePoint);
+                    if (attributes.HasFlag(FileAttributes.ReparsePoint))
+                        leftOut();
+                }
+                catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    plain = false;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    plain = false;
+                    leftOut();
+                }
+                if (!plain)
+                    break;
+            }
+            if (plain)
+                yield return folder;
+        }
+    }
+
+    // The search only briefs the agent, so a folder that can't be listed is left out and the run goes on. A link, to
+    // a folder or to a file, is left out as well: it can lead out of the project or back into the tree it is in.
+    static IEnumerable<string> FilesUnder(string root, Action leftOut, Func<string, bool>? searched = null)
+    {
+        var folders = new Stack<string>([root]);
+        while (folders.TryPop(out var folder))
+        {
+            FileSystemInfo[] entries;
+            try
+            {
+                entries = new DirectoryInfo(folder).GetFileSystemInfos();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                leftOut();
+                continue;
+            }
+            foreach (var entry in entries)
+            {
+                var path = Path.Combine(folder, entry.Name);
+                if (entry is DirectoryInfo && searched is not null && !searched(path))
+                    continue;
+                if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    leftOut();
+                else if (entry is DirectoryInfo)
+                    folders.Push(path);
+                else
+                    yield return path;
+            }
+        }
     }
 
     public static List<string>? WordHits(string project, string engine, string prompt, bool includeExport = true)
@@ -474,18 +543,23 @@ public sealed partial class PlaytestRun : IAsyncDisposable
         if (words.Count == 0)
             return null;
         var files = new List<(string Rel, Dictionary<string, int> Hits, string Name)>();
-        foreach (var file in SearchedFiles(project, engine, includeExport))
+        var incomplete = false;
+        foreach (var file in SearchedFiles(project, engine, includeExport, () => incomplete = true))
         {
             try
             {
                 if (new FileInfo(file).Length > MaxSearched)
+                {
+                    incomplete = true;
                     continue;
+                }
                 var text = File.ReadAllText(file).ToLowerInvariant();
                 var rel = Path.GetRelativePath(project, file).Replace('\\', '/');
                 files.Add((rel, words.ToDictionary(word => word, word => Count(text, word)), Path.GetFileName(rel).ToLowerInvariant()));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
+                incomplete = true;
             }
         }
         if (files.Count == 0)
@@ -506,7 +580,10 @@ public sealed partial class PlaytestRun : IAsyncDisposable
             lines.Add($"({scored.Count - BriefHits} more files have some of them: grep for the rest)");
         var missing = rare.Where(w => files.All(f => f.Hits[w] == 0)).ToList();
         if (missing.Count > 0)
-            lines.Add($"(not in the project: {string.Join(", ", missing)})");
+            lines.Add(incomplete
+                ? $"(not in the files searched: {string.Join(", ", missing)}; links, what couldn't be read and files over "
+                  + $"{MaxSearched / 1_000_000} MB were left out)"
+                : $"(not in the project: {string.Join(", ", missing)})");
         return lines;
     }
 

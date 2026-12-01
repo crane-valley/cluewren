@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- Godot invite check: the addon hands the invite's path to its PowerShell owner check as base64 data and writes no part of it into the script. Windows PowerShell 5.1 ends a single-quoted string at U+2018 to U+201B as it does at `'`, and only `'` was escaped: with one of them in `%LOCALAPPDATA%` (a profile folder named with a typographic apostrophe) the script did not parse and every invite was refused as "isn't owned by this user", and what followed that character in the path was read as script. Unity and Unreal check the owner without PowerShell and were not affected.
+
+### Fixed
+
+- `start_run` failed with "The run didn't start: Access to the path ... is denied" when a folder of the project could not be listed: a Godot project at a drive root, a junction whose target is gone, a folder this user may not list. The search for the request's words in the project is best effort: such a folder is left out and the rest is searched, and a junction or symbolic link inside the project, to a folder or to a file, is not followed. When anything was left out, a file that could not be read or is over 2 MB included, the briefing says "not in the files searched" where it says "not in the project" after a complete search.
+
 ## [0.2.0] - 2026-11-16
 
 Cluewren 0.2.0 is a protocol 2 redesign with per-editor adverts and invites, a unified `.cluewren` project folder, tightened harness rights, the `stop` tool and call cancellation, cross-process frame access, and updated decision model kit names.
