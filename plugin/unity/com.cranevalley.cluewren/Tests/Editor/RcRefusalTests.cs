@@ -81,6 +81,8 @@ namespace Cluewren.Tests
         [TestCase(typeof(Action))]
         [TestCase(typeof(ScreenCapture))]
         [TestCase(typeof(AssetBundle))]
+        [TestCase(typeof(Unity.Collections.NativeArray<int>))]
+        [TestCase(typeof(Unity.Collections.Allocator))]
         public void TypesLeftAlone(Type type)
         {
             Assert.IsFalse(Reflect.RefusedType(type), type.FullName);
@@ -324,14 +326,115 @@ namespace Cluewren.Tests
         public void C5EditorScripting()
         {
             Refuses(() => Reflect.Describe(Body(("objectPath", "type:UnityEditor.EditorApplication"))));
-            Assert.IsTrue(Reflect.EditorOnly(typeof(RcRefusalTests).Assembly), "the editor-only test assembly");
-            Assert.IsFalse(Reflect.EditorOnly(typeof(Reflect).Assembly), "the runtime assembly");
-            Assert.IsFalse(Reflect.EditorOnly(typeof(GameObject).Assembly));
+            Assert.IsFalse(Reflect.InPlayer(typeof(RcRefusalTests).Assembly), "the editor-only test assembly");
+            Assert.IsTrue(Reflect.InPlayer(typeof(GameObject).Assembly));
             var editorPackage = AppDomain.CurrentDomain.GetAssemblies()
-                .Where(a => a.GetName().Name.StartsWith("Unity.", StringComparison.Ordinal) && Reflect.EditorOnly(a))
+                .Where(a => a.GetName().Name.StartsWith("Unity.", StringComparison.Ordinal) && !a.IsDynamic && !Reflect.InPlayer(a))
                 .SelectMany(a => a.GetExportedTypes().Where(t => t.IsClass && !t.IsGenericType)).FirstOrDefault();
             Assert.IsNotNull(editorPackage, "an editor-only Unity package assembly in this project");
             Refuses(() => Reflect.Describe(Body(("objectPath", "type:" + editorPackage.FullName))));
+        }
+
+        static IEnumerable<Type> PublicClasses(Assembly assembly)
+        {
+            Type[] types;
+            try
+            {
+                types = assembly.GetTypes();
+            }
+            catch (ReflectionTypeLoadException e)
+            {
+                types = e.Types.Where(t => t != null).ToArray();
+            }
+            // (a name two assemblies share is found in the first of them only)
+            return types.Where(t => t.IsPublic && t.IsClass && !t.IsGenericTypeDefinition && Reflect.FindType(t.FullName) == t).Take(5);
+        }
+
+        static bool InReach(Type type)
+        {
+            try
+            {
+                Reflect.Describe(Body(("objectPath", "type:" + type.FullName)));
+                return true;
+            }
+            catch (RcError e) when (e.Status == 403)
+            {
+                return false;
+            }
+        }
+
+        static SortedSet<string> InReachAmong(Func<string, bool> files, out int looked)
+        {
+            var found = new SortedSet<string>();
+            looked = 0;
+            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                if (assembly.IsDynamic || string.IsNullOrEmpty(assembly.Location) || !files(Path.GetFullPath(assembly.Location))) continue;
+                foreach (var type in PublicClasses(assembly))
+                {
+                    ++looked;
+                    if (InReach(type)) found.Add(type.FullName + " (" + assembly.GetName().Name + ")");
+                }
+            }
+            return found;
+        }
+
+        [Test]
+        public void C5TheEditorsOwnFilesAreOutOfReachButTheEnginesRuntimeModules()
+        {
+            var install = Path.GetFullPath(UnityEditor.EditorApplication.applicationContentsPath) + Path.DirectorySeparatorChar;
+            var inReach = InReachAmong(file => file.StartsWith(install, StringComparison.OrdinalIgnoreCase)
+                                               && !Path.GetFileName(file).StartsWith("UnityEngine", StringComparison.Ordinal), out var looked);
+            Assert.Greater(looked, 0);
+            Assert.IsEmpty(inReach, string.Join("\n", inReach));
+        }
+
+        [Test]
+        public void C5APrecompiledPluginThePlayerIsNotBuiltWithIsOutOfReach()
+        {
+            var players = new HashSet<string>(UnityEditor.PluginImporter.GetImporters(UnityEditor.EditorUserBuildSettings.activeBuildTarget)
+                .Select(i => i.assetPath));
+            var editors = new HashSet<string>(UnityEditor.PluginImporter.GetAllImporters()
+                .Where(i => !i.isNativePlugin && !players.Contains(i.assetPath))
+                .Select(i => Path.GetFullPath(UnityEditor.FileUtil.GetPhysicalPath(i.assetPath))), StringComparer.OrdinalIgnoreCase);
+            var inReach = InReachAmong(editors.Contains, out var looked);
+            if (looked == 0) Assert.Ignore("this project loads no precompiled plugin that is the editor's alone");
+            Assert.IsEmpty(inReach, string.Join("\n", inReach));
+        }
+
+        [Test]
+        public void C5ATestAssemblyIsNoPlayers()
+        {
+            Refuses(() => Reflect.Describe(Body(("objectPath", "type:UnityEngine.TestTools.LogAssert"))));
+        }
+
+#if CLUEWREN_INPUT_SYSTEM
+        [Test]
+        public void APackageThePlayerIsBuiltWithStaysInReach()
+        {
+            Assert.IsTrue(InReach(typeof(UnityEngine.InputSystem.InputSystem)));
+        }
+#endif
+
+        [Test]
+        public void C4RawMemoryIsOutOfReach()
+        {
+            var pointer = typeof(byte).MakePointerType();
+            Assert.IsTrue(Reflect.RefusedType(pointer));
+            Assert.IsTrue(Reflect.RefusedType(pointer.MakeByRefType()));
+            Assert.IsTrue(Reflect.RefusedType(typeof(IntPtr)));
+            Assert.IsTrue(Reflect.RefusedType(typeof(UIntPtr)));
+            Assert.IsTrue(Reflect.RefusedType(typeof(List<IntPtr>)));
+            Assert.IsTrue(Reflect.Refused(Method(typeof(Texture), nameof(Texture.GetNativeTexturePtr))));
+            var unsafeUtility = typeof(Unity.Collections.LowLevel.Unsafe.UnsafeUtility);
+            foreach (var name in new[] { "Malloc", "Free", "MemCpy", "MemSet", "ReleaseGCObject", "CheckForLeaks" })
+            {
+                var named = unsafeUtility.GetMethods().Where(m => m.Name == name).ToList();
+                Assert.IsNotEmpty(named, name);
+                foreach (var m in named) Assert.IsTrue(Reflect.Refused(m), name);
+            }
+            Refuses(() => Reflect.Describe(Body(("objectPath", "type:Unity.Collections.LowLevel.Unsafe.UnsafeUtility"))));
+            Refuses(() => Reflect.Describe(Body(("objectPath", "type:Unity.Jobs.LowLevel.Unsafe.JobsUtility"))));
         }
 
         [Test]

@@ -533,6 +533,14 @@ namespace Cluewren
             pending.Add(p);
         }
 
+        /// <summary>The time of what waits under that op is up: each answers at its next tick.</summary>
+        public void EndNow(string op)
+        {
+            foreach (var p in pending)
+                if (p.Op == op)
+                    p.Seconds = 0;
+        }
+
         public void Status(string text)
         {
             LastStatus = text;
@@ -824,6 +832,7 @@ namespace Cluewren
                 RunActive = false;
                 Hands.ReleaseAll();
                 Media.Stop();
+                Player.Choose(null);
                 SessionEnded?.Invoke();
             }
             askedResume = null;

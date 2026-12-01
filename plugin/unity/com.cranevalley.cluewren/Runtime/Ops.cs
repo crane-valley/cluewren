@@ -24,7 +24,8 @@ namespace Cluewren
         /// build's. False when it can't load `map` (SceneManager then tries).</summary>
         public static Func<string, bool> EditorLoad;
 
-        public static bool IsPaused => Application.isPlaying && (paused || Time.timeScale == 0f);
+        // By the time scale alone: the game's own code can set it back after the bridge paused.
+        public static bool IsPaused => Application.isPlaying && Time.timeScale == 0f;
 
         public static void Handle(PlaytestClient client, long id, string op, Dictionary<string, object> args)
         {
@@ -300,9 +301,12 @@ namespace Cluewren
 
         static void SetPaused(bool value)
         {
-            if (value && !paused)
+            if (value)
             {
-                timeScaleBefore = Time.timeScale > 0 ? Time.timeScale : 1f;
+                // Again when paused already: the game's own code may have set the scale back since (a Resume button, a
+                // hit stop ending), and the scale it set is the one a resume returns to.
+                if (Time.timeScale > 0) timeScaleBefore = Time.timeScale;
+                else if (!paused) timeScaleBefore = 1f;
                 Time.timeScale = 0f;
                 AudioListener.pause = true;
             }
