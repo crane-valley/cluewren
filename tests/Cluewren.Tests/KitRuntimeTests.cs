@@ -1051,6 +1051,84 @@ public class KitRuntimeTests : TempTests
         Assert.True(res.Progress.Stalled!.Seconds >= 2.5, $"{res.Progress.Stalled.Seconds}");
     }
 
+    // Regression: a moment from before a level change was given the new level's time, near 0 or below it, where the
+    // frames it names were recorded at the old level's.
+    [Fact]
+    public async Task A_stall_that_began_before_a_level_change_reports_the_game_time_it_began_at()
+    {
+        var link = new RewindLink();
+        var rewound = 0;
+        var wander = new Option("wander", "Wander", async (game, _) =>
+        {
+            if (Interlocked.Exchange(ref rewound, 1) == 0)
+                link.Rewind();
+            while (true)
+                await game.Tick();
+        });
+        var res = await new Runtime(new Game(link), new Solo(wander) { StallSeconds = 1 }, Tmp("t.jsonl"), maxSeconds: 6,
+            deadlineSeconds: 12).Run();
+        Assert.Equal("stalled", res.Reason);
+        Assert.InRange(res.Progress.Stalled!.SinceT, 100, 101);
+    }
+
+    // The game's time runs with the kit's clock; the read numbered by HoldRead waits there until Go is set.
+    sealed class HeldReadLink(VirtualClock clock) : IGameLink
+    {
+        double _ahead;
+        int _reads, _holdAt;
+
+        public TaskCompletionSource Taken { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public ManualResetEventSlim Go { get; } = new();
+
+        public double? GameTime
+        {
+            get
+            {
+                var t = 10 + clock.T + Volatile.Read(ref _ahead);
+                if (Interlocked.Increment(ref _reads) == Volatile.Read(ref _holdAt))
+                {
+                    Taken.TrySetResult();
+                    Go.Wait(TimeSpan.FromSeconds(10));
+                }
+                return t;
+            }
+        }
+
+        public void HoldRead(int later) => Volatile.Write(ref _holdAt, Volatile.Read(ref _reads) + later);
+
+        public void RunAhead(double seconds) => Volatile.Write(ref _ahead, seconds);
+
+        public ValueTask<GameAnswer> RequestAsync(string op, Action<Utf8JsonWriter>? args = null, TimeSpan? timeout = null,
+            CancellationToken ct = default) => ValueTask.FromException<GameAnswer>(new GameException(404, $"{op}: no game"));
+
+        public void Post(string op, Action<Utf8JsonWriter>? args = null)
+        {
+        }
+    }
+
+    // Regression: a reader that took the game's time before another but stored it after the other's newer time made the
+    // next read count the seconds between them again, so waits, option limits and cooldowns ran out early.
+    [Fact]
+    public async Task A_wait_lasts_its_game_time_when_another_reader_takes_the_time_at_once()
+    {
+        var clock = new VirtualClock();
+        var link = new HeldReadLink(clock);
+        var game = new Game(link, clock);
+        await Control.Wait(game, 0);
+        link.HoldRead(3);
+        var wait = Task.Run(() => Control.Wait(game, 1.0));
+        await link.Taken.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        link.RunAhead(0.5);
+        var other = Task.Run(() => Control.Wait(game, 0));
+        // A reader that holds the clock keeps the other out until it is let go.
+        await Task.WhenAny(other, Task.Delay(300));
+        link.Go.Set();
+        await Task.WhenAll(wait, other);
+        var played = link.GameTime!.Value - 10;
+        Assert.True(played >= 1.0 - 1e-9, $"the wait ended after {played} s of game time");
+    }
+
     // Regression: the second controller's tick threw where the thread pool rethrows it, which ended the process.
     [Fact]
     public async Task Two_controllers_ticked_at_once_fail_the_option_and_the_episode_goes_on()
@@ -1309,8 +1387,16 @@ public class KitRuntimeTests : TempTests
 
     sealed class FixedPitchLink : FakeLink
     {
+        public bool Pitches { get; set; }
+
+        public void Rewind()
+        {
+            lock (Gate)
+                GameTime = 0;
+        }
+
         protected override object? Read(string op, JsonElement args) =>
-            op == "key" && Str(args, "key") == "MouseY" ? Pressed(args) : base.Read(op, args);
+            op == "key" && Str(args, "key") == "MouseY" && !Pitches ? Pressed(args) : base.Read(op, args);
 
         object? Pressed(JsonElement args)
         {
@@ -1332,6 +1418,48 @@ public class KitRuntimeTests : TempTests
         Assert.Null(game.Look.Y);
         var flicks = link.Inputs.Count(i => i.Key == "MouseY");
         Assert.True(flicks <= 6, $"{flicks} vertical flicks");
+    }
+
+    // Regression: an axis found not to turn was never measured again, so a camera that pitches after a restart or on
+    // another level got no vertical turn.
+    [Theory]
+    [InlineData("restart")]
+    [InlineData("calibration")]
+    [InlineData("level change")]
+    public async Task A_view_axis_found_not_to_turn_is_measured_again_after_a_restart_a_calibration_or_a_level_change(
+        string change)
+    {
+        var link = new FixedPitchLink { Clock = new VirtualClock() };
+        var game = new Game(link, link.Clock);
+
+        async Task Change()
+        {
+            await link.Clock.Delay(1);
+            if (change == "restart")
+                Assert.True(await game.Restart());
+            else if (change == "calibration")
+                await game.CalibrateLook();
+            else
+                link.Rewind();
+        }
+
+        Task<Result> Walk(Vec to) =>
+            Drive(game, ct => Control.WalkTo(game, to, within: 100, timeout: 15, ct: ct), 20);
+
+        Assert.True((await Walk(new Vec(2000, 0, 100))).Ok);
+        Assert.Null(game.Look.Y);
+        var flicks = link.Inputs.Count(i => i.Key == "MouseY");
+        await Change();
+        var r = await Walk(new Vec(0, 2000, 100));
+        Assert.True(r.Ok, r.ToString());
+        Assert.Null(game.Look.Y);
+        var again = link.Inputs.Count(i => i.Key == "MouseY") - flicks;
+        Assert.True(again is > 0 and <= 6, $"{again} vertical flicks after the {change}");
+        link.Pitches = true;
+        await Change();
+        await game.Turn(0, 10);
+        Assert.Equal(0.1, game.Look.Y ?? 0, 3);
+        Assert.Equal(10, link.Pitch, 3);
     }
 
     sealed class GoneLink : FakeLink

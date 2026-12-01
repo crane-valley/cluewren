@@ -102,7 +102,7 @@ public static partial class Control
     static async ValueTask<(double Right, double Up)> FlickToward(Game game, double rightDeg, double upDeg,
         CancellationToken ct)
     {
-        var look = await game.CalibrateLook(ct: ct);
+        var look = await game.Calibrated(ct: ct);
         var (rx, ry) = (look.X ?? 0, look.Y ?? 0);
         var r = Math.Max(-MaxTurnPerTick, Math.Min(MaxTurnPerTick, rightDeg * TurnGain));
         var u = Math.Max(-MaxTurnPerTick, Math.Min(MaxTurnPerTick, upDeg * TurnGain));

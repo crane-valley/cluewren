@@ -47,6 +47,8 @@ public sealed class LookScale
 
 public sealed record Seen(double? Distance, double? ScreenX, double? ScreenY, bool? PartlyInView, bool CrosshairOn);
 
+internal readonly record struct Moment(double Played, double T);
+
 public sealed partial class Game
 {
     public const double KeyLease = 0.6;
@@ -67,10 +69,15 @@ public sealed partial class Game
     double _contextAt;
     double _calibratedAt = -1e9;
     const int StillAfter = 3;
-    int _stillX, _stillY;
+    int _stillX, _stillY, _stillLevels;
     readonly Lock _playedLock = new();
     double _played;
     double _playedAt = double.NaN;
+    int _levels;
+
+    // Answers that arrive out of order take the game's time back by a frame or two; a new level takes it back by as
+    // long as the last one ran.
+    const double NewLevelBack = 1;
 
     public Game(IGameLink link, IClock? clock = null, Action<string, Dictionary<string, object?>>? log = null)
     {
@@ -116,25 +123,30 @@ public sealed partial class Game
 
     // Godot starts the game's time over on a scene change and Unreal with each new world: how long something took is
     // measured on this, which equals T until the game's time goes back and then goes on from where it was.
-    internal double Played
+    internal double Played => Sample(out _).Played;
+
+    // The trace gives a moment's own game time, by which its frames are found: once the time has gone back, Played no
+    // longer tells it.
+    internal Moment Now => Sample(out _);
+
+    Moment Sample(out int levels)
     {
-        get
+        lock (_playedLock)
         {
+            // Read under the lock: a time read before another reader's newer one but stored after it would be counted
+            // again by the next read.
             var t = T;
-            lock (_playedLock)
-            {
-                if (double.IsNaN(_playedAt))
-                    _played = t;
-                else if (t > _playedAt)
-                    _played += t - _playedAt;
-                _playedAt = t;
-                return _played;
-            }
+            if (double.IsNaN(_playedAt))
+                _played = t;
+            else if (t > _playedAt)
+                _played += t - _playedAt;
+            else if (t < _playedAt - NewLevelBack)
+                _levels++;
+            _playedAt = t;
+            levels = _levels;
+            return new Moment(_played, t);
         }
     }
-
-    // The game's time of a moment on the Played clock, for the trace: frames are found by the game's own time.
-    internal double TimeAt(double played) => T - (Played - played);
 
     public IReadOnlyCollection<string> Features => Link.Features;
 
@@ -889,15 +901,26 @@ public sealed partial class Game
 
     public async ValueTask Turn(double rightDeg = 0, double upDeg = 0, CancellationToken ct = default)
     {
-        await CalibrateLook(ct: ct).ConfigureAwait(false);
+        await Calibrated(ct: ct).ConfigureAwait(false);
         var (rx, ry) = (Look.X, Look.Y);
         Mouse(rx is > 0 or < 0 ? rightDeg / rx.Value : 0, ry is > 0 or < 0 ? upDeg / ry.Value : 0);
     }
 
     static bool Known(double? scale) => scale is > 0 or < 0;
 
-    public async ValueTask<LookScale> CalibrateLook(double counts = 60, CancellationToken ct = default)
+    public ValueTask<LookScale> CalibrateLook(double counts = 60, CancellationToken ct = default)
     {
+        (_stillX, _stillY) = (0, 0);
+        return Calibrated(counts, ct);
+    }
+
+    // What Turn and the controllers call on every step: an axis found not to turn is measured again only after a restart
+    // or a new level, either of which may bring a camera that turns it, or when the harness itself calibrates.
+    internal async ValueTask<LookScale> Calibrated(double counts = 60, CancellationToken ct = default)
+    {
+        Sample(out var levels);
+        if (levels != _stillLevels)
+            (_stillX, _stillY, _stillLevels) = (0, 0, levels);
         if ((Known(Look.X) || _stillX >= StillAfter) && (Known(Look.Y) || _stillY >= StillAfter))
             return Look;
         if (Clock.Monotonic() - _calibratedAt < 0.5)
@@ -961,6 +984,8 @@ public sealed partial class Game
                 json.WriteString("map", map);
         }, SessionTimeout.TotalSeconds, ct).ConfigureAwait(false);
         _context = null;
+        lock (_playedLock)
+            _levels++;
         var deadline = Clock.Monotonic() + waitForPawn;
         while (Clock.Monotonic() < deadline)
         {

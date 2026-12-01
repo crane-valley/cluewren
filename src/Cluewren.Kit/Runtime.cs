@@ -130,11 +130,11 @@ public sealed partial class Runtime
     List<Step> _plan = [];
     readonly Dictionary<string, double?> _planDone = [];
     int? _planStep;
-    double? _stepSince;
+    Moment? _stepSince;
     bool _planSeen;
     readonly HashSet<string> _doneFailed = [];
     readonly HashSet<string> _mismatched = [];
-    double? _progressT;
+    Moment? _progressT;
     Vec? _stallAt;
     Dictionary<string, Counter> _stallTried = [];
     Stall? _stalled;
@@ -157,10 +157,10 @@ public sealed partial class Runtime
     int _ticks;
     double? _wallStart;
 
-    double _responseT = -1e9;
+    Moment _responseT = new(-1e9, 0);
     double? _responseYaw;
     double _responseAsked;
-    double? _frozenSince;
+    Moment? _frozenSince;
     bool _flagged;
     Task _responseRead = Task.CompletedTask;
     Task<Looked>? _seen;
@@ -320,17 +320,17 @@ public sealed partial class Runtime
         {
             return;
         }
-        var (asked, now) = (_game.TurnAsked - _responseAsked, _game.Played);
+        var (asked, now) = (_game.TurnAsked - _responseAsked, _game.Now);
         if (_responseYaw is { } was && asked >= ResponseMinTurn)
         {
             var turned = Math.Abs(Geom.Wrap(yaw - was));
             if (turned < Math.Min(1.0, 0.1 * asked))
             {
                 _frozenSince ??= _responseT;
-                if (!_flagged && now - _frozenSince >= UnresponsiveAfter)
+                if (!_flagged && now.Played - _frozenSince.Value.Played >= UnresponsiveAfter)
                 {
                     _flagged = true;
-                    _trace.Log("unresponsive", F(("t", _game.TimeAt(_frozenSince.Value)), ("asked_degrees", Fmt.Round(asked)),
+                    _trace.Log("unresponsive", F(("t", _frozenSince.Value.T), ("asked_degrees", Fmt.Round(asked)),
                         ("turned_degrees", Fmt.Round(turned, 1))));
                 }
             }
@@ -568,7 +568,8 @@ public sealed partial class Runtime
             var played = _game.Played;
             now = new Dictionary<string, object?>
             {
-                ["step"] = step.Name, ["what"] = step.Description, ["for_seconds"] = Fmt.Round(played - (_stepSince ?? played), 1),
+                ["step"] = step.Name, ["what"] = step.Description,
+                ["for_seconds"] = Fmt.Round(played - (_stepSince?.Played ?? played), 1),
             };
         }
         var i = _planStep ?? _plan.Count;
@@ -591,7 +592,7 @@ public sealed partial class Runtime
             var was = CurrentStep();
             _trace.Log("step", F(("t", _game.T), ("from", was?.Name), ("to", step?.Name),
                 ("done", _planDone.Keys.ToList())));
-            (_planSeen, _planStep, _stepSince) = (true, index, _game.Played);
+            (_planSeen, _planStep, _stepSince) = (true, index, _game.Now);
             _statsAtStep = _stats.ToDictionary(pair => pair.Key, pair => Copy(pair.Value));
             _say(step is not null ? $"Plan: {Fmt.Cut(step.Description, 70)}" : "Plan: every step is done");
         }
@@ -641,7 +642,7 @@ public sealed partial class Runtime
 
     void Progressed(Obs? obs)
     {
-        _progressT = _game.Played;
+        _progressT = _game.Now;
         _stallAt = PoseAt(obs);
         _stallTried = [];
     }
@@ -667,8 +668,8 @@ public sealed partial class Runtime
         return new Stall
         {
             Step = step?.Name,
-            SinceT = Fmt.Round(_progressT is { } since ? _game.TimeAt(since) : 0, 2),
-            Seconds = Fmt.Round(_game.Played - (_progressT ?? 0), 1),
+            SinceT = Fmt.Round(_progressT?.T ?? 0, 2),
+            Seconds = Fmt.Round(_game.Played - (_progressT?.Played ?? 0), 1),
             Tried = _stallTried.ToDictionary(pair => pair.Key, pair => new Dictionary<string, int>(pair.Value)),
             Player = player,
         };
@@ -855,11 +856,11 @@ public sealed partial class Runtime
                     SettleEndings(obs, looked.Begun);
                     _seen = null;
                     if (_progressT is null)
-                        (_progressT, _stallAt) = (g.Played, PoseAt(obs));
+                        (_progressT, _stallAt) = (g.Now, PoseAt(obs));
                     PlanUpdate(obs);
                     opts = PlanOffer(opts);
                     names2 = NamesOf(opts, names2);
-                    if (g.Played - _responseT >= ResponseEvery && _responseRead.IsCompleted)
+                    if (g.Played - _responseT.Played >= ResponseEvery && _responseRead.IsCompleted)
                         _responseRead = WatchResponse().AsTask();
                     if (g.Played - lastObsTrace >= ObsTraceEvery)
                     {
@@ -898,15 +899,15 @@ public sealed partial class Runtime
                     break;
                 }
                 var stepLong = CurrentStep() is not null && h.StepSeconds > 0 && _stepSince is { } since
-                               && played - since >= h.StepSeconds;
-                if ((h.StallSeconds > 0 && played - _progressT >= h.StallSeconds) || stepLong)
+                               && played - since.Played >= h.StepSeconds;
+                if ((h.StallSeconds > 0 && played - _progressT?.Played >= h.StallSeconds) || stepLong)
                 {
                     _stalled = StallInfo(obs);
                     if (stepLong)
                     {
                         _stalled.Kind = "step";
-                        _stalled.Seconds = Fmt.Round(played - _stepSince!.Value, 1);
-                        _stalled.SinceT = Fmt.Round(g.TimeAt(_stepSince!.Value), 2);
+                        _stalled.Seconds = Fmt.Round(played - _stepSince!.Value.Played, 1);
+                        _stalled.SinceT = Fmt.Round(_stepSince!.Value.T, 2);
                         _stalled.Tried = TriedSinceStep();
                     }
                     _trace.Log("stalled", F(("t", g.T), ("cause", _stalled.Kind), ("step", _stalled.Step),
