@@ -24,6 +24,7 @@ public sealed class Stepper : IValueTaskSource
     Task<Result>? _task;
     Action<object?>? _parked;
     object? _parkedState;
+    volatile bool _twoAtOnce;
 
     public Stepper(Game game, Func<CancellationToken, Task<Result>> run, CancellationToken outer = default)
     {
@@ -52,6 +53,8 @@ public sealed class Stepper : IValueTaskSource
         _boundary.Arm();
         if (_task is null)
             Start();
+        else if (_task.IsCompleted)
+            _boundary.Signal();
         else
             Resume();
         return new ValueTask(_boundary, _boundary.Version);
@@ -98,20 +101,36 @@ public sealed class Stepper : IValueTaskSource
         return finished == _task;
     }
 
-    ValueTaskSourceStatus IValueTaskSource.GetStatus(short token) =>
-        _cts.IsCancellationRequested ? ValueTaskSourceStatus.Canceled : ValueTaskSourceStatus.Pending;
+    ValueTaskSourceStatus IValueTaskSource.GetStatus(short token)
+    {
+        if (_cts.IsCancellationRequested)
+            return ValueTaskSourceStatus.Canceled;
+        if (_parked is not null)
+            _twoAtOnce = true;
+        return _twoAtOnce ? ValueTaskSourceStatus.Faulted : ValueTaskSourceStatus.Pending;
+    }
 
     void IValueTaskSource.OnCompleted(Action<object?> continuation, object? state, short token,
         ValueTaskSourceOnCompletedFlags flags)
     {
-        if (_parked is not null)
-            throw new InvalidOperationException("two controllers ticked at once: await one, then the other");
+        // Throwing here is rethrown on the thread pool and ends the process: the second waiter is failed by GetResult.
+        if (_parked is not null || _twoAtOnce)
+        {
+            _twoAtOnce = true;
+            ThreadPool.UnsafeQueueUserWorkItem(continuation, state, preferLocal: false);
+            return;
+        }
         _parked = continuation;
         _parkedState = state;
         _boundary.Signal();
     }
 
-    void IValueTaskSource.GetResult(short token) => _cts.Token.ThrowIfCancellationRequested();
+    void IValueTaskSource.GetResult(short token)
+    {
+        _cts.Token.ThrowIfCancellationRequested();
+        if (_twoAtOnce)
+            throw new InvalidOperationException("two controllers ticked at once: await one, then the other");
+    }
 
     sealed class Boundary : IValueTaskSource
     {

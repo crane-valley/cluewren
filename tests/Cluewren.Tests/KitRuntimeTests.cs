@@ -532,20 +532,15 @@ public class KitRuntimeTests : TempTests
         Assert.Equal("wait", rt.RunningOption);
     }
 
+    // Regression: a call the game refused was reported as state written directly.
     [Fact]
-    public async Task Direct_changes_are_kept_with_the_objects_name()
+    public async Task Direct_changes_are_kept_with_the_objects_name_and_a_refused_call_is_none()
     {
         const string crate = "Main:/Map/Crate_C_0";
         await _game.Set(crate, "bOpened", true, "start open");
-        try
-        {
-            await _game.Call(crate, "K2_DestroyActor");
-        }
-        catch (GameException)
-        {
-        }
+        await Assert.ThrowsAsync<GameException>(async () => await _game.Call(crate, "K2_DestroyActor"));
         Assert.Equal(
-            [("Crate_C_0", "bOpened"), ("Crate_C_0", "K2_DestroyActor")],
+            [("Crate_C_0", "bOpened")],
             _game.Writes.Select(w => ((string)w["name"]!, (string)(w.GetValueOrDefault("property") ?? w["call"])!)));
     }
 
@@ -976,5 +971,381 @@ public class KitRuntimeTests : TempTests
         watch.Restart();
         await Drive(game, ct => Control.Wait(game, 1.0, ct), 10);
         Assert.True(game.T - g0 >= 0.95 && watch.Elapsed.TotalSeconds < 5, $"{game.T - g0}, {watch.Elapsed.TotalSeconds}");
+    }
+
+    // Godot starts the game's time over on a scene change and Unreal with each new world.
+    sealed class RewindLink : FakeLink
+    {
+        public RewindLink() => GameTime = 100;
+
+        public void Rewind()
+        {
+            lock (Gate)
+                GameTime = 0;
+        }
+    }
+
+    sealed class Solo(Option option) : Harness
+    {
+        public override async Task<Obs> Observe(Game game) => new() { ["_pose"] = await game.Pose() };
+
+        public override List<Option> Options(Obs obs) => [option];
+    }
+
+    // The level changes once the option that failed at once is held back.
+    sealed class PokeThenLevelChange(RewindLink link) : Harness
+    {
+        long _ended;
+        int _rewound;
+
+        public override async Task<Obs> Observe(Game game)
+        {
+            var ended = Interlocked.Read(ref _ended);
+            if (ended != 0 && Stopwatch.GetElapsedTime(ended).TotalSeconds > 0.15 && Interlocked.Exchange(ref _rewound, 1) == 0)
+                link.Rewind();
+            return new Obs { ["_pose"] = await game.Pose() };
+        }
+
+        public override List<Option> Options(Obs obs) =>
+        [
+            new("poke", "Poke", (_, _) =>
+            {
+                Interlocked.CompareExchange(ref _ended, Stopwatch.GetTimestamp(), 0);
+                return Task.FromResult(new Result(false, "nothing happened"));
+            }),
+        ];
+    }
+
+    // Regression: after a level change set the game's time back, an option held back stayed held back and the
+    // episode's time limit never came.
+    [Fact]
+    public async Task Holds_and_the_time_limit_run_on_after_a_level_change_sets_the_game_time_back()
+    {
+        var link = new RewindLink();
+        var watch = Stopwatch.StartNew();
+        var res = await new Runtime(new Game(link), new PokeThenLevelChange(link) { StallSeconds = 0 }, Tmp("t.jsonl"),
+            maxSeconds: 2, deadlineSeconds: 10).Run();
+        Assert.True(res.Options["poke"].Get("started") >= 2, string.Join(", ", res.Options["poke"]));
+        Assert.Equal(Runtime.TimeLimit, res.Reason);
+        Assert.True(watch.Elapsed.TotalSeconds < 8, $"{watch.Elapsed.TotalSeconds}");
+    }
+
+    // Regression: after a level change set the game's time back, an option ran past its MaxSeconds and a stall went
+    // unseen.
+    [Fact]
+    public async Task Option_limits_and_stalls_are_timed_through_a_level_change_that_sets_the_game_time_back()
+    {
+        var link = new RewindLink();
+        var rewound = 0;
+        var wander = new Option("wander", "Wander", async (game, _) =>
+        {
+            if (Interlocked.Exchange(ref rewound, 1) == 0)
+                link.Rewind();
+            while (true)
+                await game.Tick();
+        }) { MaxSeconds = 1 };
+        var res = await new Runtime(new Game(link), new Solo(wander) { StallSeconds = 2.5 }, Tmp("t.jsonl"), maxSeconds: 6,
+            deadlineSeconds: 12).Run();
+        Assert.True(res.Options["wander"].Get("timed_out") >= 1, string.Join(", ", res.Options["wander"]));
+        Assert.Equal("stalled", res.Reason);
+        Assert.True(res.Progress.Stalled!.Seconds >= 2.5, $"{res.Progress.Stalled.Seconds}");
+    }
+
+    // Regression: the second controller's tick threw where the thread pool rethrows it, which ended the process.
+    [Fact]
+    public async Task Two_controllers_ticked_at_once_fail_the_option_and_the_episode_goes_on()
+    {
+        var both = new Option("both", "Wait twice at once", async (game, _) =>
+        {
+            await Task.WhenAll(Control.Wait(game, 0.3), Control.Wait(game, 0.3));
+            return new Result(true, "waited");
+        });
+        var res = await new Runtime(new Game(new FakeLink()), new Solo(both) { StallSeconds = 0 }, Tmp("t.jsonl"), maxSeconds: 1).Run();
+        Assert.True(res.Options["both"].Get("failed") >= 1, string.Join(", ", res.Options["both"]));
+        Assert.Contains(res.Errors.Keys, key => key.StartsWith("option both: InvalidOperationException: two controllers ticked at once"));
+        Assert.Equal(Runtime.TimeLimit, res.Reason);
+    }
+
+    sealed class InventoryLink : FakeLink
+    {
+        protected override object? Read(string op, JsonElement args)
+        {
+            if (op != "rc" || Str(args, "verb") != "call")
+                return base.Read(op, args);
+            return Str(args.GetProperty("body"), "functionName") switch
+            {
+                "AddToInventory" => D(("ReturnValue", true)),
+                "AddItem" => throw new GameException(500, "the function failed"),
+                var name => throw new GameException(404, $"no function {name}"),
+            };
+        }
+    }
+
+    // Regression: every name CallAny tried was reported as state written directly, the ones the game refused included.
+    [Fact]
+    public async Task Calls_that_ran_or_may_have_run_are_kept_as_direct_changes_and_refused_ones_are_not()
+    {
+        const string inventory = "Main:/Level/Inventory_C_0";
+        var game = new Game(new InventoryLink());
+        Assert.Equal("AddToInventory", (await Research.CallAny(game, inventory, ["GiveItem", "AddToInventory"])).Called);
+        var failed = await Assert.ThrowsAsync<GameException>(async () => await game.Call(inventory, "AddItem"));
+        Assert.Equal(500, failed.Status);
+        Assert.Equal(["AddToInventory", "AddItem"], game.Writes.Select(w => (string)w["call"]!));
+    }
+
+    sealed class FitPart : Harness
+    {
+        public FitPart()
+        {
+            (Tempo, TickHz, StallSeconds) = (0.0, 30.0, 0.0);
+            Plan =
+            [
+                new Step("shed", "Walk to the shed", _ => true, ["walk_to_shed"]),
+                new Step("fit", "Fit the part", _ => false, ["fit_part"]),
+            ];
+        }
+
+        public override async Task<Obs> Observe(Game game) => new() { ["_pose"] = await game.Pose() };
+
+        public override List<Option> Options(Obs obs) =>
+        [
+            new("walk_to_shed", "Walk to the shed", Ticks(3)),
+            new("fit_part", "Fit the part", (_, _) => Task.FromResult(new Result(false, "it doesn't fit"))),
+        ];
+    }
+
+    // Regression: while the current step's only option was held back, the step offered every option, so another step's
+    // option started without a decision, and a plan mismatch was logged for a plan that names its options right.
+    [Fact]
+    public async Task A_step_whose_option_is_held_back_waits_for_it()
+    {
+        var path = Tmp("t.jsonl");
+        var res = await new Runtime(new Game(new FakeLink()), new FitPart(), path, maxSeconds: 2.5).Run();
+        Assert.False(res.Options.ContainsKey("walk_to_shed"), string.Join(", ", res.Options.Keys));
+        Assert.Empty(OfKind(path, "plan_mismatch"));
+        Assert.True(res.Options["fit_part"].Get("started") >= 2, string.Join(", ", res.Options["fit_part"]));
+    }
+
+    sealed class Appearing : Harness
+    {
+        int _phase;
+
+        public Appearing() => (Tempo, TickHz, StallSeconds) = (0.0, 30.0, 0.0);
+
+        public void Next(int from) => Interlocked.CompareExchange(ref _phase, from + 1, from);
+
+        public override async Task<Obs> Observe(Game game) => new() { ["_pose"] = await game.Pose() };
+
+        // The foe comes well after the start, so the first question is not put off by the gap between questions.
+        async Task<Result> Explore(Game game, Obs obs)
+        {
+            for (var i = 0; i < 10; i++)
+                await game.Tick();
+            Next(0);
+            while (true)
+                await game.Tick();
+        }
+
+        public override List<Option> Options(Obs obs)
+        {
+            List<Option> opts = [new("explore", "Explore", Explore)];
+            var phase = Volatile.Read(ref _phase);
+            if (phase >= 1)
+                opts.Add(new Option("fight", "Fight the foe", Ticks(3)));
+            if (phase >= 2)
+                opts.Add(new Option("grab", "Grab the pickup", Ticks(3)));
+            return opts;
+        }
+    }
+
+    sealed class SlowJev(Action first) : IDecider
+    {
+        readonly List<List<string>> _offered = [];
+
+        public List<List<string>> Offered
+        {
+            get
+            {
+                lock (_offered)
+                    return [.. _offered];
+            }
+        }
+
+        public async Task<Decision> DecideAsync(DecisionRequest request, CancellationToken ct)
+        {
+            int n;
+            lock (_offered)
+            {
+                _offered.Add(request.Options.Select(o => o.Name).ToList());
+                n = _offered.Count;
+            }
+            if (n == 1)
+            {
+                first();
+                await Task.Delay(300, ct);
+            }
+            return PickingJev.Answer(request, "explore");
+        }
+    }
+
+    // Regression: a change of the legal options that came while a question was in flight was taken as asked about.
+    [Fact]
+    public async Task Options_that_change_while_a_question_is_in_flight_are_asked_about_after_its_answer()
+    {
+        var h = new Appearing();
+        var jev = new SlowJev(() => h.Next(1));
+        await new Runtime(new Game(new FakeLink()), h, Tmp("t.jsonl"), jev, maxSeconds: 2).Run();
+        var offered = jev.Offered;
+        Assert.Equal(["explore", "fight"], offered[0]);
+        Assert.Contains(offered, names => names.Contains("grab"));
+    }
+
+    sealed class Guarding : Harness
+    {
+        volatile bool _guarded;
+
+        public Guarding() => (Tempo, TickHz, StallSeconds) = (0.0, 30.0, 0.0);
+
+        public List<string>? HeldAtFirstStep { get; private set; }
+
+        public override async Task<Obs> Observe(Game game) => new() { ["_pose"] = await game.Pose() };
+
+        public override async Task Idle(Game game, Obs obs)
+        {
+            game.Hold("RightMouseButton");
+            await game.Tick();
+            _guarded = true;
+            while (true)
+                await game.Tick();
+        }
+
+        async Task<Result> Attack(Game game, Obs obs)
+        {
+            HeldAtFirstStep ??= [.. game.Held().Keys];
+            await game.Tick();
+            return new Result(true, "hit");
+        }
+
+        public override List<Option> Options(Obs obs) => _guarded ? [new("attack", "Attack", Attack)] : [];
+    }
+
+    // Regression: a key the idle held stayed held, renewed every tick, through the option that came next.
+    [Fact]
+    public async Task What_the_idle_held_is_let_go_before_an_option_runs()
+    {
+        var h = new Guarding();
+        await new Runtime(new Game(new FakeLink()), h, Tmp("t.jsonl"), maxSeconds: 2).Run();
+        Assert.NotNull(h.HeldAtFirstStep);
+        Assert.Empty(h.HeldAtFirstStep);
+    }
+
+    sealed class BadFacts : CrateHarness
+    {
+        public override object? Facts(Obs obs) => throw new IndexOutOfRangeException("no item 3");
+    }
+
+    // Regression: an exception from the harness's facts ended the run with no summary and the option left running.
+    [Fact]
+    public async Task Facts_that_throw_are_an_error_and_the_episode_ends_as_usual()
+    {
+        var res = await new Runtime(_game, new BadFacts(), Tmp("t.jsonl"), new PickingJev("open_crate"), 20).Run();
+        Assert.Equal("done", res.Status!.State);
+        Assert.Contains(res.Errors.Keys, key => key.StartsWith("facts: IndexOutOfRangeException"));
+        Assert.Equal(true, ((Dictionary<string, object?>)res.LastFacts!)["opened"]);
+    }
+
+    sealed class TidyUp(Option option) : Harness
+    {
+        public Result? TornDown { get; private set; }
+
+        public override async Task<Obs> Observe(Game game) => new() { ["_pose"] = await game.Pose() };
+
+        public override List<Option> Options(Obs obs) => [option];
+
+        public override async Task Teardown(Game game) => TornDown = await Control.Wait(game, 0.2);
+    }
+
+    // Regression: Teardown's first tick went to the last option's cancelled stepper and threw.
+    [Fact]
+    public async Task Teardown_can_wait_after_an_option_ran()
+    {
+        var h = new TidyUp(new Option("tap", "Tap", Ticks(3))) { StallSeconds = 0 };
+        var res = await new Runtime(new Game(new FakeLink()), h, Tmp("t.jsonl"), maxSeconds: 1).Run();
+        Assert.True(res.Options["tap"].Get("started") >= 1);
+        Assert.DoesNotContain(res.Errors.Keys, key => key.StartsWith("teardown"));
+        Assert.True(h.TornDown?.Ok, $"{h.TornDown}");
+    }
+
+    const string Wave1 = "Main:/Wave1/Zombie";
+    const string Wave2 = "Main:/Wave2/Zombie";
+
+    sealed class TwinsLink : FakeLink
+    {
+        public List<double> MaxCounts { get; } = [];
+
+        protected override object? Read(string op, JsonElement args)
+        {
+            if (op != "view")
+                return base.Read(op, args);
+            MaxCounts.Add(Num(args, "max_count"));
+            return D(("visible", new List<object>
+            {
+                D(("name", "Zombie"), ("path", Wave2), ("distance", 700), ("screen_x", 0.2), ("screen_y", 0.0)),
+                D(("name", "Zombie"), ("path", Wave1), ("distance", 300), ("screen_x", -0.1), ("screen_y", 0.0), ("crosshair_on", true)),
+            }));
+        }
+    }
+
+    // Regression: actors of the same name were one: the answer for one was bound to the other, and one never seen.
+    [Fact]
+    public async Task Sees_tells_actors_of_the_same_name_apart()
+    {
+        var link = new TwinsLink();
+        var seen = await new Game(link).Sees([Wave1, Wave2]);
+        Assert.Equal(new Seen(300, -0.1, 0.0, null, true), seen.GetValueOrDefault(Wave1));
+        Assert.Equal(new Seen(700, 0.2, 0.0, null, false), seen.GetValueOrDefault(Wave2));
+        Assert.Equal([2.0], link.MaxCounts);
+    }
+
+    sealed class FixedPitchLink : FakeLink
+    {
+        protected override object? Read(string op, JsonElement args) =>
+            op == "key" && Str(args, "key") == "MouseY" ? Pressed(args) : base.Read(op, args);
+
+        object? Pressed(JsonElement args)
+        {
+            Inputs.Add(new Input("MouseY", Str(args, "mode"), null));
+            return D();
+        }
+    }
+
+    // Regression: with a camera that doesn't pitch, every controller step measured the pitch again, twice a second.
+    [Fact]
+    public async Task A_view_axis_that_doesnt_turn_is_not_measured_over_and_over()
+    {
+        var link = new FixedPitchLink { Clock = new VirtualClock() };
+        var game = new Game(link, link.Clock);
+        var r = await Drive(game, ct => Control.WalkTo(game, new Vec(2000, 0, 100), within: 100, timeout: 10, ct: ct), 15);
+        Assert.True(r.Ok, r.ToString());
+        Assert.True(link.Clock.T > 4, $"{link.Clock.T}");
+        Assert.Equal(0.1, game.Look.X!.Value, 3);
+        Assert.Null(game.Look.Y);
+        var flicks = link.Inputs.Count(i => i.Key == "MouseY");
+        Assert.True(flicks <= 6, $"{flicks} vertical flicks");
+    }
+
+    sealed class GoneLink : FakeLink
+    {
+        protected override object? Read(string op, JsonElement args) => op == "pose" ? D() : base.Read(op, args);
+    }
+
+    // Regression: a player that could not be read (dead or despawned) passed for the target being gone, a success.
+    [Fact]
+    public async Task Melee_fails_when_it_cant_read_the_player()
+    {
+        var game = Looking(new GoneLink());
+        var r = await Drive(game, ct => Control.Melee(game, new Vec(300, 0, 100), "E", ct: ct));
+        Assert.False(r.Ok, r.ToString());
+        Assert.StartsWith("can't read the player", r.Why);
     }
 }

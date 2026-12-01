@@ -258,7 +258,7 @@ public static partial class Research
 
     static async Task<Result> PauseFor(Game game, double seconds, CancellationToken ct)
     {
-        var t0 = game.T;
+        var t0 = game.Played;
         var end = game.Clock.Monotonic() + 3 * seconds + 1;
         while (game.Clock.Monotonic() < end)
         {
@@ -270,7 +270,7 @@ public static partial class Research
             catch (GameException)
             {
             }
-            if (game.T - t0 >= seconds)
+            if (game.Played - t0 >= seconds)
                 break;
         }
         return new Result(true, "waited");
@@ -348,7 +348,7 @@ public static partial class Research
                 walkedWhy = walked.Why;
                 aim = await Control.LookAt(game, target, timeout: 1.5, ct: c);
                 stance = await Stance(game, pawn, target, c);
-                var begun = game.T;
+                var begun = game.Played;
                 var end = clock.Monotonic() + seconds;
                 var stepped = false;
                 while (clock.Monotonic() < end)
@@ -356,7 +356,7 @@ public static partial class Research
                     var over = await Swing(c);
                     if (over is not null)
                     {
-                        over.Data["seconds"] = game.T - begun;
+                        over.Data["seconds"] = game.Played - begun;
                         return over;
                     }
                     if (!stepped && hits == 0 && swings >= CloserAfter && end - clock.Monotonic() >= 3 * every)
@@ -369,7 +369,7 @@ public static partial class Research
                         end += clock.Monotonic() - paused;
                     }
                 }
-                return new Result(false, "time up", new Dictionary<string, object?> { ["seconds"] = game.T - begun });
+                return new Result(false, "time up", new Dictionary<string, object?> { ["seconds"] = game.Played - begun });
             }
 
             started = clock.Monotonic();

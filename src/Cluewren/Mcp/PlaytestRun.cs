@@ -476,8 +476,9 @@ public sealed partial class PlaytestRun : IAsyncDisposable
                 try
                 {
                     var attributes = File.GetAttributes(at);
-                    plain = attributes.HasFlag(FileAttributes.Directory) && !attributes.HasFlag(FileAttributes.ReparsePoint);
-                    if (attributes.HasFlag(FileAttributes.ReparsePoint))
+                    var elsewhere = Elsewhere(new DirectoryInfo(at), attributes);
+                    plain = attributes.HasFlag(FileAttributes.Directory) && !elsewhere;
+                    if (elsewhere)
                         leftOut();
                 }
                 catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
@@ -519,13 +520,36 @@ public sealed partial class PlaytestRun : IAsyncDisposable
                 var path = Path.Combine(folder, entry.Name);
                 if (entry is DirectoryInfo && searched is not null && !searched(path))
                     continue;
-                if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                if (Elsewhere(entry))
                     leftOut();
                 else if (entry is DirectoryInfo)
                     folders.Push(path);
                 else
                     yield return path;
             }
+        }
+    }
+
+    const FileAttributes RecallOnOpen = (FileAttributes)0x40000;
+    const FileAttributes RecallOnDataAccess = (FileAttributes)0x400000;
+
+    // OneDrive's Files On-Demand makes every synced file and folder a reparse point: only a symbolic link or junction
+    // leads elsewhere. What is kept only online is left out too: reading it would download it, wait on the network and
+    // fill the user's disk for a briefing.
+    static bool Elsewhere(FileSystemInfo entry, FileAttributes? known = null)
+    {
+        var attributes = known ?? entry.Attributes;
+        if ((attributes & (FileAttributes.Offline | RecallOnOpen | RecallOnDataAccess)) != 0)
+            return true;
+        if (!attributes.HasFlag(FileAttributes.ReparsePoint))
+            return false;
+        try
+        {
+            return entry.LinkTarget is not null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return true;
         }
     }
 
@@ -581,7 +605,7 @@ public sealed partial class PlaytestRun : IAsyncDisposable
         var missing = rare.Where(w => files.All(f => f.Hits[w] == 0)).ToList();
         if (missing.Count > 0)
             lines.Add(incomplete
-                ? $"(not in the files searched: {string.Join(", ", missing)}; links, what couldn't be read and files over "
+                ? $"(not in the files searched: {string.Join(", ", missing)}; links, files kept only online, what couldn't be read and files over "
                   + $"{MaxSearched / 1_000_000} MB were left out)"
                 : $"(not in the project: {string.Join(", ", missing)})");
         return lines;

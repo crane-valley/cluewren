@@ -116,7 +116,7 @@ public sealed partial class Runtime
                 continue;
             }
             var f0 = FactsOf(harness, obs);
-            var (t0, w0) = (game.T, game.Clock.Monotonic());
+            var (t0, w0) = (game.Played, game.Clock.Monotonic());
             Result? result = null;
             string? error = null;
             var before = obs;
@@ -127,7 +127,7 @@ public sealed partial class Runtime
                 var limit = Math.Min(seconds, option.MaxSeconds);
                 while (true)
                 {
-                    if (game.Clock.Monotonic() - w0 > limit * 3 + 5 || game.T - t0 > limit)
+                    if (game.Clock.Monotonic() - w0 > limit * 3 + 5 || game.Played - t0 > limit)
                     {
                         await stepper.Stop().ConfigureAwait(false);
                         result = new Result(false, $"still running after {Fmt.F(limit, 0)} s (check's limit)");
@@ -184,7 +184,7 @@ public sealed partial class Runtime
             }
             var how = error is not null ? "error" : result is null || result.Ok ? "ok" : "failed";
             var why = result is null ? "" : result.Why.Length > 0 ? result.Why : Fmt.Cut(result.ToString(), 160);
-            text.Add($"\n{name}: {how} in {Fmt.F(game.T - t0)} s game time{(why.Length > 0 ? $": {why}" : "")}; effect={effect}");
+            text.Add($"\n{name}: {how} in {Fmt.F(game.Played - t0)} s game time{(why.Length > 0 ? $": {why}" : "")}; effect={effect}");
             if (error is not null)
             {
                 var tail = error.Trim().Replace("\n", "\n  ");

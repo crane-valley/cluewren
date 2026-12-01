@@ -113,7 +113,7 @@ public static partial class Control
     public static async Task<Result> Wait(Game game, double seconds, CancellationToken ct = default)
     {
         var clock = game.Clock;
-        var lastT = game.T;
+        var lastT = game.Played;
         var changed = clock.Monotonic();
         var (credited, check) = (changed, changed);
         var waited = 0.0;
@@ -121,7 +121,7 @@ public static partial class Control
         while (waited < seconds && clock.Monotonic() < end)
         {
             await game.Tick();
-            var (now, t) = (clock.Monotonic(), game.T);
+            var (now, t) = (clock.Monotonic(), game.Played);
             if (t <= lastT && now - changed > 0.4 && now - check > 0.4)
             {
                 try
@@ -132,7 +132,7 @@ public static partial class Control
                 {
                 }
                 check = now;
-                t = game.T;
+                t = game.Played;
             }
             if (t > lastT)
             {
@@ -861,6 +861,13 @@ public static partial class Control
                 try
                 {
                     p = await game.Pose(ct);
+                }
+                catch (GameException e)
+                {
+                    return new Result(false, $"can't read the player: {e.Message}", D(("hits", hits)));
+                }
+                try
+                {
                     at = await PointOf(game, target, ct);
                 }
                 catch (GameException)
@@ -874,10 +881,10 @@ public static partial class Control
                     game.Hold(fwd);
                 else
                     game.Release(fwd);
-                if (d <= reach && Math.Abs(right) <= tolerance && game.T - lastHit >= cooldown)
+                if (d <= reach && Math.Abs(right) <= tolerance && game.Played - lastHit >= cooldown)
                 {
                     game.Press(key);
-                    lastHit = game.T;
+                    lastHit = game.Played;
                     hits++;
                 }
                 await game.Tick();
@@ -924,10 +931,10 @@ public static partial class Control
                     await LookAt(game, target, timeout: 0.3, ct: ct);
                     if ((await game.Sees(only, ct)).TryGetValue(target, out var seen) && seen.CrosshairOn)
                     {
-                        if (game.T >= nextShot)
+                        if (game.Played >= nextShot)
                         {
                             game.Press(key);
-                            nextShot = game.T + every;
+                            nextShot = game.Played + every;
                             shots++;
                         }
                     }

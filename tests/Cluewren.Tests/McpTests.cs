@@ -408,6 +408,31 @@ public class WordHitsTests
         }
     }
 
+    // Links are told by their target, not by the reparse point every OneDrive file has: a file kept only online is left
+    // out by its own attributes, as reading it would download it.
+    [Fact]
+    public void A_file_kept_only_online_is_left_out_and_not_read()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        var project = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var assets = Directory.CreateDirectory(Path.Combine(project, "Assets")).FullName;
+            File.WriteAllText(Path.Combine(assets, "Jetpack.cs"), "jetpack");
+            var online = Path.Combine(assets, "Zeppelin.cs");
+            File.WriteAllText(online, "zeppelin");
+            File.SetAttributes(online, File.GetAttributes(online) | FileAttributes.Offline);
+            Assert.Equal(["Assets/Jetpack.cs"], Searched(project, "unity"));
+            Assert.Contains(PlaytestRun.WordHits(project, "unity", "The jetpack and the zeppelin")!,
+                line => line.Contains("not in the files searched") && line.Contains("zeppelin"));
+        }
+        finally
+        {
+            Directory.Delete(project, true);
+        }
+    }
+
     // Regression: a searched folder that couldn't be looked at passed for one that isn't there, and its words for words
     // the project doesn't have.
     [Fact]
