@@ -31,6 +31,17 @@ public class Cluewren : ModuleRules
 			"ImageWrapper",
 		});
 
+		// The rendered drag test makes Widget Blueprints and plays in the editor.
+		if (Target.bBuildEditor)
+		{
+			PrivateDependencyModuleNames.AddRange(new string[]
+			{
+				"BlueprintGraph",
+				"UMGEditor",
+				"UnrealEd",
+			});
+		}
+
 		PublicSystemLibraries.AddRange(new string[]
 		{
 			"winhttp.lib",

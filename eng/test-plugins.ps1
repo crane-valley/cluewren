@@ -7,7 +7,10 @@ param(
     [ValidateSet('Godot', 'Unity', 'Unreal')] [string[]] $Engine = @('Godot', 'Unity', 'Unreal'),
     [string] $WorkDirectory = (Join-Path $env:TEMP 'cluewren-plugin-tests'),
     [ValidateRange(1, 1440)] [int] $TimeoutMinutes = 60,
-    [switch] $AllowSkip
+    [switch] $AllowSkip,
+    # Unreal only: its tests that need a game Slate paints (Cluewren.Rendered), in an editor that renders, instead of the
+    # others under -nullrhi. Its windows open on this desktop.
+    [switch] $Rendered
 )
 
 $ErrorActionPreference = 'Stop'
@@ -204,7 +207,7 @@ public class CluewrenTests : ModuleRules
 {
 	public CluewrenTests(ReadOnlyTargetRules Target) : base(Target)
 	{
-		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine" });
+		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "InputCore", "Slate", "SlateCore", "UMG" });
 	}
 }
 '@
@@ -213,6 +216,12 @@ public class CluewrenTests : ModuleRules
 
 IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl, CluewrenTests, "CluewrenTests");
 '@
+    # Only there: Cluewren.Rc.Refusals counts on a project without functions of its own.
+    if ($Rendered) {
+        foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root 'eng/unreal') -File) {
+            Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $project 'Source/CluewrenTests')
+        }
+    }
     $buildLog = Join-Path $folder 'build.log'
     $code = Invoke-Tool $build "CluewrenTestsEditor Win64 Development -Project=`"$uproject`" -WaitMutex -Log=`"$buildLog`""
     if ($code -ne 0) {
@@ -226,9 +235,10 @@ IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl, CluewrenTests, "CluewrenTe
     $report = Join-Path $folder 'report'
     $log = Join-Path $folder 'editor.log'
     # Unreal's -Key="value" form, which is why Invoke-Tool takes the command line as one string.
-    $code = Invoke-Tool $editor ("`"$uproject`" -ExecCmds=`"Automation RunTests Cluewren;Quit`" " +
+    $tests, $rhi = if ($Rendered) { 'Cluewren.Rendered', '' } else { 'Cluewren', ' -nullrhi' }
+    $code = Invoke-Tool $editor ("`"$uproject`" -ExecCmds=`"Automation RunTests $tests;Quit`" " +
         "-TestExit=`"Automation Test Queue Empty`" -ReportExportPath=`"$report`" -abslog=`"$log`" " +
-        '-unattended -nullrhi -nosplash -nosound -nop4') -Quiet
+        "-unattended$rhi -nosplash -nosound -nop4") -Quiet
     $problems = [System.Collections.Generic.List[string]]::new()
     if ($code -ne 0) {
         $problems.Add("exit code $code")
