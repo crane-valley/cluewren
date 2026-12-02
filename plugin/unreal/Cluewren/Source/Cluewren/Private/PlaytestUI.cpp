@@ -14,15 +14,23 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Framework/Application/SlateUser.h"
+#include "GenericPlatform/ICursor.h"
 #include "Input/DragAndDrop.h"
 #include "Input/Events.h"
 #include "Input/Reply.h"
 #include "InputCoreTypes.h"
+#include "Layout/WidgetPath.h"
+#include "Misc/App.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Misc/ScopeExit.h"
 #include "Slate/SObjectWidget.h"
 #include "UObject/UObjectHash.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/SViewport.h"
 #include "Widgets/SWidget.h"
+#include "Widgets/SWindow.h"
 #include "Widgets/Text/STextBlock.h"
 
 namespace PlaytestUI
@@ -271,6 +279,195 @@ namespace
 		}
 		Target->OnMouseButtonUp(Geometry, Pointer(Geometry, Button, false));
 	}
+
+	bool Renders()
+	{
+		static const bool bRenders = FApp::CanEverRender() && !FParse::Param(FCommandLine::Get(), TEXT("nullrhi"));
+		return bRenders;
+	}
+
+	FVector2D MiddleOf(const SWidget& Widget)
+	{
+		return FVector2D(Widget.GetCachedGeometry().GetAbsolutePositionAtCoordinates(FVector2f(0.5f, 0.5f)));
+	}
+
+	bool Holds(const FWidgetPath& Path, const SWidget* Widget)
+	{
+		return Widget && Path.ContainsWidget(Widget);
+	}
+
+	/** What a press there lands on, named by its user widget when it is in one. */
+	FString InFront(const FWidgetPath& Path)
+	{
+		if (!Path.IsValid())
+		{
+			return TEXT("nothing");
+		}
+		static const FName ObjectWidgetType(TEXT("SObjectWidget"));
+		for (int32 i = Path.Widgets.Num() - 1; i >= 0; --i)
+		{
+			const TSharedRef<SWidget>& Widget = Path.Widgets[i].Widget;
+			if (Widget->GetType() == ObjectWidgetType)
+			{
+				if (const UUserWidget* User = StaticCastSharedRef<SObjectWidget>(Widget)->GetWidgetObject())
+				{
+					return ShortName(User);
+				}
+			}
+		}
+		return Path.GetLastWidget()->GetTypeAsString();
+	}
+
+	/**
+	 * A drag as the mouse makes one, routed by Slate itself in the game's window: over the source's middle, a press, a
+	 * move past the drag distance toward the target, a move to the target's middle and a release there. Slate hit-tests
+	 * each point, routes the press, detects the drag, sends enter, leave, over and the drop up the widget path and tells
+	 * the operation; IsDragDropping is true in between. The events are the user's mouse pointer's, but the user's cursor
+	 * is not moved. All of it happens within one frame, as a fast mouse's events can: Slate's synthesized moves from the
+	 * user's real cursor, made every frame, can't come between the press and the release.
+	 */
+	FString DragRouted(UWorld* World, const FElement& From, const FElement& To)
+	{
+		FSlateApplication& Slate = FSlateApplication::Get();
+		UGameViewportClient* Client = World ? World->GetGameViewport() : nullptr;
+		const TSharedPtr<SViewport> Viewport = Client ? Client->GetGameViewportWidget() : nullptr;
+		const TSharedPtr<SWindow> Window = Viewport.IsValid() ? Slate.FindWidgetWindow(Viewport.ToSharedRef()) : nullptr;
+		const TSharedPtr<FSlateUser> User = Slate.GetCursorUser();
+		if (!Window.IsValid() || !User.IsValid())
+		{
+			return TEXT("drag: the game has no window to drag in");
+		}
+		const int32 UserIndex = User->GetUserIndex();
+		const uint32 Index = FSlateApplication::CursorPointerIndex;
+		if (User->IsDragDropping())
+		{
+			return TEXT("drag: another drag is in progress");
+		}
+		// ProcessMouseButtonDownEvent gives a press to the captor; RoutePointerDownEvent doesn't, so it would reach a
+		// widget the mouse can't.
+		if (User->HasCapture(Index))
+		{
+			return FString::Printf(TEXT("the mouse is captured by %s: a press goes there, not to %s"), *InFront(User->GetCaptorPath(Index)), *From.Id);
+		}
+		// In the game's own window: Slate's own lookup asks first for the window under the user's real cursor. This is
+		// LocateWidgetInWindow's, which is protected; its fullscreen remap is for the OS cursor's coordinates, and these
+		// come from Slate's geometry.
+		auto Under = [&Slate, &Window, UserIndex](const FVector2D& At)
+		{
+			if (!Window->IsVisible() || !Window->AcceptsInput() || !Window->IsScreenspaceMouseWithin(At))
+			{
+				return FWidgetPath();
+			}
+			TArray<FWidgetAndPointer> Hit = Window->GetHittestGrid().GetBubblePath(At, Slate.GetCursorRadius(), false, UserIndex);
+			return FWidgetPath(Hit);
+		};
+		FVector2D Start, End;
+		FSlateRect Bounds;
+		{
+			// Not held past the checks: a widget the game removes during the drag must drop out of Slate's paths.
+			const TSharedPtr<SWidget> Source = From.Slate.Pin();
+			const TSharedPtr<SWidget> Target = To.Slate.Pin();
+			if (!Source.IsValid() || !Target.IsValid())
+			{
+				return FString::Printf(TEXT("no element %s on screen"), *(Source.IsValid() ? To.Id : From.Id));
+			}
+			Start = MiddleOf(*Source);
+			End = MiddleOf(*Target);
+			Bounds = Source->GetCachedGeometry().GetLayoutBoundingRect();
+			const FWidgetPath AtStart = Under(Start);
+			if (!Holds(AtStart, Source.Get()))
+			{
+				return FString::Printf(TEXT("%s is not under its own middle: %s is"), *From.Id, *InFront(AtStart));
+			}
+			const FWidgetPath AtEnd = Under(End);
+			if (!Holds(AtEnd, Target.Get()))
+			{
+				return FString::Printf(TEXT("%s is not under its own middle: %s is"), *To.Id, *InFront(AtEnd));
+			}
+		}
+
+		// Before 5.8 an event keeps a pointer to the pressed buttons it is given.
+		const TSet<FKey>& Held = FTouchKeySet::StandardSet;
+		const TSet<FKey>& Free = FTouchKeySet::EmptySet;
+		auto Event = [UserIndex, Index](const FVector2D& At, const FVector2D& Was, const TSet<FKey>& Pressed, const FKey& Button)
+		{
+			return FPointerEvent(UserIndex, Index, At, Was, Pressed, Button, 0.f, FModifierKeysState());
+		};
+		const TSharedPtr<ICursor> Cursor = Slate.GetPlatformCursor();
+		const FVector2D CursorWas = Cursor.IsValid() ? Cursor->GetPosition() : FVector2D::ZeroVector;
+		// A widget's reply may move the cursor (SetMousePos): the user's is put back.
+		ON_SCOPE_EXIT
+		{
+			if (Cursor.IsValid() && Cursor->GetPosition() != CursorWas)
+			{
+				Cursor->SetPosition(FMath::RoundToInt(CursorWas.X), FMath::RoundToInt(CursorWas.Y));
+			}
+		};
+
+		FVector2D Toward = End - Start;
+		Toward = Toward.IsNearlyZero() ? FVector2D(1.0, 0.0) : Toward.GetSafeNormal();
+		// A press nothing dragged is let go off the source, as a player cancels one: a captor (a button) has lost the
+		// hover by then and doesn't click.
+		auto LetGo = [&](const FVector2D& Was)
+		{
+			double Exit = TNumericLimits<double>::Max();
+			for (int32 Axis = 0; Axis < 2; ++Axis)
+			{
+				const double D = Toward[Axis];
+				if (!FMath::IsNearlyZero(D))
+				{
+					const double Edge = Axis == 0 ? (D > 0.0 ? Bounds.Right : Bounds.Left) : (D > 0.0 ? Bounds.Bottom : Bounds.Top);
+					Exit = FMath::Min(Exit, (Edge - Start[Axis]) / D);
+				}
+			}
+			const FSlateRect Inside = Window->GetClientRectInScreen().InsetBy(FMargin(2.f));
+			FVector2D Off = Start + Toward * (Exit + 2.0);
+			Off = FVector2D(FMath::Clamp(Off.X, (double)Inside.Left, (double)Inside.Right), FMath::Clamp(Off.Y, (double)Inside.Top, (double)Inside.Bottom));
+			Slate.RoutePointerMoveEvent(Under(Off), Event(Off, Was, Held, EKeys::Invalid), false);
+			Slate.RoutePointerUpEvent(Under(Off), Event(Off, Off, Free, EKeys::LeftMouseButton));
+			return FString::Printf(TEXT("%s can't be dragged"), *From.Id);
+		};
+
+		Slate.RoutePointerMoveEvent(Under(Start), Event(Start, Start, Free, EKeys::Invalid), false);
+		bool bDetecting = false;
+		{
+			// ProcessMouseButtonDownEvent switches to the widgets' world (PIE) around the press; RoutePointerDownEvent doesn't.
+			const FWidgetPath AtStart = Under(Start);
+			FScopedSwitchWorldHack SwitchWorld(AtStart);
+			bDetecting = Slate.RoutePointerDownEvent(AtStart, Event(Start, Start, Held, EKeys::LeftMouseButton)).GetDetectDragRequest().IsValid();
+		}
+		if (!bDetecting)
+		{
+			return LetGo(Start);
+		}
+		const FVector2D Past = Start + Toward * (Slate.GetDragTriggerDistance() + 1.0);
+		Slate.RoutePointerMoveEvent(Under(Past), Event(Past, Start, Held, EKeys::Invalid), false);
+		if (!User->IsDragDropping())
+		{
+			return LetGo(Past);
+		}
+		Slate.RoutePointerMoveEvent(Under(End), Event(End, Past, Held, EKeys::Invalid), false);
+		const FWidgetPath AtEnd = Under(End);
+		if (!User->IsDragDropping())
+		{
+			Slate.RoutePointerUpEvent(AtEnd, Event(End, End, Free, EKeys::LeftMouseButton));
+			return FString::Printf(TEXT("the drag from %s was canceled before it reached %s"), *From.Id, *To.Id);
+		}
+		if (!Holds(AtEnd, To.Slate.Pin().Get()))
+		{
+			User->CancelDragDrop();
+			Slate.RoutePointerUpEvent(AtEnd, Event(End, End, Free, EKeys::LeftMouseButton));
+			return FString::Printf(TEXT("%s left the screen during the drag, or another widget came over it"), *To.Id);
+		}
+		// To a captor the release goes instead, and the drop is never routed.
+		const bool bCaptured = User->HasCapture(Index);
+		const bool bTaken = Slate.RoutePointerUpEvent(AtEnd, Event(End, End, Free, EKeys::LeftMouseButton)).IsEventHandled() && !bCaptured;
+		if (User->IsDragDropping())
+		{
+			User->CancelDragDrop();
+		}
+		return bTaken ? FString() : FString::Printf(TEXT("%s didn't take the drop"), *To.Id);
+	}
 }
 
 TArray<TSharedPtr<FJsonValue>> List(UWorld* World)
@@ -449,6 +646,11 @@ FString Act(UWorld* World, const TSharedPtr<FJsonObject>& Args)
 			return FString::Printf(TEXT("no element %s on screen to drop on"), *ToId);
 		}
 		const FElement To = *ToFound;
+		if (Renders())
+		{
+			return DragRouted(World, E, To);
+		}
+		// Headless, nothing is painted for Slate to hit-test: the handlers are called directly.
 		TSharedPtr<SObjectWidget> Source = E.Handler.Pin();
 		TSharedPtr<SObjectWidget> Target = To.Handler.Pin();
 		if (!Source.IsValid() || !Target.IsValid())

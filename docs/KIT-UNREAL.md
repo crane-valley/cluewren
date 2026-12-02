@@ -37,8 +37,9 @@ Sessions. In the editor the session is Play In Editor. `game.Restart()` starts t
 its gameplay level from the briefing, or click through the menu in Setup with `game.Ui()` and `game.UiAct`.
 
 UI. `game.Screen()` keys texts `<UserWidget>.<TextBlock>` (UMG). `game.Ui()` lists its buttons, sliders and the like.
-A `game.UiAct` drag drops only on the target's own user widget, not on the widgets that hold it: give as `to` the
-widget that implements OnDrop (the inventory panel, not a slot inside it); the drop is then at that widget's middle.
-"didn't take the drop" on a slot whose panel takes the drops is no evidence against the game. The source is asked for a
-drag whatever its press answered, and the engine is not told a drag is in progress (IsDragDropping is false, no drag
-visual): a widget that checks either can act otherwise than under the mouse.
+A `game.UiAct` drag reaches the UI as a mouse drag from the source's middle to the target's middle does, and the user's
+cursor stays where it is: give as `to` the slot to drop on, and its panel takes the drop if the slot doesn't. "can't be
+dragged" means a mouse can't drag from there either; an answer that names a widget in front of the source or target
+means that widget is what the mouse would reach. Without rendering (-nullrhi) the drag goes straight to user widgets
+instead: it drops only on the target's own user widget (give the panel that implements OnDrop, not a slot inside it),
+the source is asked for a drag whatever its press answered, and IsDragDropping is false.

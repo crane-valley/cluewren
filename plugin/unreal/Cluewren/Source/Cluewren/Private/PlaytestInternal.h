@@ -73,7 +73,8 @@ namespace PlaytestUI
 	/**
 	 * Act on an element by id: {"id", "action": "click" | "right_click" | "double_click" | "set" | "drag",
 	 * "to" (drag: the element to drop on), "option" (combo box), "value" (slider), "text" (text input)}.
-	 * Events go straight to the widgets, so this works headless too. Returns "" or what went wrong.
+	 * A drag in a game that renders is routed by Slate as the mouse's; everything else, and a drag headless, goes
+	 * straight to the widgets. Returns "" or what went wrong.
 	 */
 	FString Act(UWorld* World, const TSharedPtr<FJsonObject>& Args);
 }

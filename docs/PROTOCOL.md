@@ -378,13 +378,33 @@ Answered 400 before any press: no EventSystem, no IDragHandler on the source or 
 target or its parents, the two middles within the EventSystem's drag threshold. After the release: the drag never
 began, or nothing took the drop.
 
-An Unreal `ui_act` drag sends the events straight to two user widgets, without moving the user's cursor, and is not
-routed as the engine routes a mouse drag. The source's nearest user widget that handles input is pressed at its middle
-and asked for a drag (OnDragDetected) whatever its press answered. Enter, over and drop go only to the target's nearest
-user widget that handles input, never to the widgets that hold it: a panel that takes drops for its slots answers
-"didn't take the drop" when a slot inside it is the target. Widgets inside the source or the target get neither the
-press nor the drop. The drag operation's Dragged event does not fire, and the engine is not told a drag is in progress:
-IsDragDropping is false, GetDragDroppingContent is null and no drag visual is drawn. Answered 400:
+An Unreal `ui_act` drag in a game that renders is made as the mouse makes one and routed by Slate in the game's window,
+all within one frame and without moving the user's cursor: over the source's middle, a press, a move past the drag
+distance toward the target, a move to the target's middle and a release there. Slate picks the widget under each point,
+gives the press to it and the widgets that hold it, starts a drag only when one of them asked to detect one, sends
+enter, leave and over, and offers the drop to the widget under the target's middle and then to the widgets that hold
+it until one takes it: a panel that takes drops for its slots takes a drop on a slot. The drag operation gets Dragged
+and then Drop or DragCancelled. IsDragDropping is true from the drag's start until the release (Slate ends the drag
+before it offers the drop, as for the mouse). A window of the editor over the game's doesn't take the events.
+Answered 400:
+
+```text
+before any input   the mouse is captured (by the game's viewport or a widget): a press would go there
+before any input   the source or the target is not under its own middle (the widget in front is named)
+after the press    nothing under the source's middle asked to detect a drag, or it gave no drag operation ("can't
+                   be dragged"); the press is let go off the source toward the target (a button that acts on the
+                   press has acted; one that acts on the release doesn't)
+after the press    the target left the screen or another widget came over it during the drag; the drag is canceled
+after the release  nothing under the target's middle took the drop
+```
+
+In a game that doesn't render (-nullrhi), Slate has nothing painted to find widgets by position, and the events go
+straight to two user widgets instead. The source's nearest user widget that handles input is pressed at its middle and
+asked for a drag (OnDragDetected) whatever its press answered. Enter, over and drop go only to the target's nearest user
+widget that handles input, never to the widgets that hold it: a panel that takes drops for its slots answers "didn't
+take the drop" when a slot inside it is the target. Widgets inside the source or the target get neither the press nor
+the drop. The drag operation's Dragged event does not fire, and the engine is not told a drag is in progress:
+IsDragDropping is false and GetDragDroppingContent is null. Answered 400:
 
 ```text
 before any input   the source or the target is not a user widget that handles the mouse in its Blueprint, or inside one
