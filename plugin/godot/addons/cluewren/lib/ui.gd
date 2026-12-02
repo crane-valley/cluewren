@@ -29,9 +29,15 @@ func track() -> void:
 	_stack.append(tree.root)
 	while _stack.size() > 0:
 		var n: Node = _stack.pop_back()
-		for i in n.get_child_count():
-			_stack.append(n.get_child(i))
+		_stack.append_array(_children(n))
 		_on_node_added(n)
+
+
+## The children a player's screen shows of a node. A script sees no internal children, and a stock dialog (AcceptDialog,
+## ConfirmationDialog) keeps its text and buttons in them; other controls keep only their own chrome there (scroll bars,
+## a SpinBox's field, a TabContainer's tab bar), which stays out of the listing.
+static func _children(n: Node) -> Array[Node]:
+	return n.get_children(n is AcceptDialog)
 
 
 func _on_node_added(n: Node) -> void:
@@ -44,7 +50,27 @@ func _on_node_removed(n: Node) -> void:
 
 
 func key_of(c: Control) -> String:
-	return _owner_name(c) + "." + str(c.name)
+	return _owner_name(c) + "." + _name_of(c)
+
+
+## A control's name in its id. The engine names a dialog's own parts "@Button@123" and the like, which change from run to
+## run: they are named OK, Cancel, Text, or by their text.
+static func _name_of(n: Node) -> String:
+	var name := str(n.name)
+	if not name.begins_with("@"):
+		return name
+	var d := n.get_parent()
+	while d and not d is AcceptDialog:
+		d = d.get_parent()
+	if d == null:
+		return name
+	if n == d.get_ok_button():
+		return "OK"
+	if d is ConfirmationDialog and n == d.get_cancel_button():
+		return "Cancel"
+	if n == d.get_label():
+		return "Text"
+	return n.text if n is Button and n.text != "" else name
 
 
 ## The UI a control belongs to: its nearest CanvasLayer, scene instance root or owner (the root of the scene it was
@@ -52,7 +78,8 @@ func key_of(c: Control) -> String:
 func _owner_name(n: Node) -> String:
 	var x := n.get_parent()
 	while x and x != host.get_tree().root:
-		if x is CanvasLayer or x.scene_file_path != "" or x == n.owner:
+		# (a dialog's own parts have no owner: they belong to the dialog)
+		if x is CanvasLayer or x.scene_file_path != "" or x == n.owner or (x is AcceptDialog and n.owner == null):
 			return str(x.name)
 		x = x.get_parent()
 	return "Screen"
@@ -75,9 +102,11 @@ static func _drawn(c: CanvasItem) -> bool:
 	if not c.is_visible_in_tree():
 		return false
 	var vp := c.get_viewport()
-	if vp is SubViewport and vp.get_parent() is SubViewportContainer:
-		return _drawn(vp.get_parent())
-	return true
+	# A hidden Window draws nothing, though a CanvasLayer in it reports its controls visible.
+	if vp is Window:
+		return vp.visible
+	# A SubViewport no container shows is drawn as a texture, where the screen's pointer doesn't reach it.
+	return vp is SubViewport and vp.get_parent() is SubViewportContainer and _drawn(vp.get_parent())
 
 
 ## Modulate along the chain the engine draws a CanvasItem in: its CanvasItem parents, up to a top_level item, a
@@ -108,8 +137,9 @@ func _controls() -> Array:
 		var n: Node = _stack.pop_back()
 		if n == host:
 			continue
-		for i in range(n.get_child_count() - 1, -1, -1):
-			_stack.append(n.get_child(i))
+		var children := _children(n)
+		children.reverse()
+		_stack.append_array(children)
 		if n is Control and _shown(n):
 			out.append(n)
 	return out
@@ -133,7 +163,7 @@ func _keyed(nodes: Array) -> Array:
 	var counts := {}
 	var out := []
 	for n in nodes:
-		var base := _owner_name(n) + "." + str(n.name)
+		var base := _owner_name(n) + "." + _name_of(n)
 		counts[base] = counts.get(base, 0) + 1
 		var key := base if counts[base] == 1 else "%s#%d" % [base, counts[base]]
 		out.append([key, n])
@@ -196,7 +226,7 @@ func list() -> Array:
 		elif c is Range:
 			enabled = c.editable if "editable" in c else true
 		var center := c.get_global_transform_with_canvas() * (c.size / 2.0)
-		var item := {"id": kn[0], "kind": kind, "name": str(c.name), "owner": _owner_name(c), "label": label,
+		var item := {"id": kn[0], "kind": kind, "name": _name_of(c), "owner": _owner_name(c), "label": label,
 			"enabled": enabled, "path": str(c.get_path()), "class": c.get_class(), "screen": {"x": roundf(center.x), "y": roundf(center.y)}}
 		if kind == "checkbox":
 			item.checked = c.button_pressed
