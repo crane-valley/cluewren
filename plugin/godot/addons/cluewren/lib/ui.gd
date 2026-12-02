@@ -244,7 +244,7 @@ static func _drags(c: Control) -> bool:
 	var x: CanvasItem = c
 	while x:
 		if x is Control:
-			if x.has_method("_get_drag_data"):
+			if x.has_method("_get_drag_data") or _native_drag(x):
 				return true
 			if x.mouse_filter == Control.MOUSE_FILTER_STOP:
 				return false
@@ -254,12 +254,28 @@ static func _drags(c: Control) -> bool:
 	return false
 
 
+## The engine's own drag sources, which has_method doesn't see: in Godot 4.3 and 4.7 only these override get_drag_data
+## with data of their own (selected text, and a TabBar's tabs when it rearranges them). Each is asked whether it has
+## something to drag now, so one that hasn't is not pressed for nothing.
+static func _native_drag(x: Control) -> bool:
+	if x is LineEdit or x is TextEdit:
+		return x.drag_and_drop_selection_enabled and x.has_selection()
+	if x is RichTextLabel:
+		return x.selection_enabled and x.get_selected_text() != ""
+	if x is TabBar:
+		return x.drag_to_rearrange_enabled
+	return false
+
+
 ## A drag as the mouse makes one, every step through the viewport: _get_drag_data runs inside a drag (where
 ## set_drag_preview is allowed), and the engine finds the target under the pointer, drops on it and tells the source
 ## whether the drop was taken. What gets in the way is answered instead, with the press let go and no drag left behind.
 func _drag(c: Control, to: Control, id: String, to_id: String) -> Array:
 	if not _drags(c):
 		return [false, "%s can't be dragged" % id]
+	# Without embedded subwindows the engine finds the drop target under the system pointer, not the pushed one.
+	if not c.get_tree().root.gui_embed_subwindows:
+		return [false, "%s can't be dragged: drag needs the game's window to embed subwindows (the project setting display/window/subwindows/embed_subwindows)" % id]
 	var vp := c.get_viewport()
 	var at := c.get_global_transform_with_canvas() * (c.size / 2.0)
 	var box := c.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, c.size)
@@ -281,7 +297,7 @@ func _drag(c: Control, to: Control, id: String, to_id: String) -> Array:
 		pointer = onto
 		var over := vp.gui_get_hovered_control()
 		if over == null:
-			why = "%s is out of the engine's reach: it doesn't see the pointer there" % to_id
+			why = "no control takes the pointer at the middle of %s (off the window, or it ignores the mouse)" % to_id
 		elif over != to and not to.is_ancestor_of(over):
 			why = "%s is covered by %s, where the drop would go" % [to_id, str(over.get_path())]
 		else:

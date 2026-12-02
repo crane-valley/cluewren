@@ -357,7 +357,7 @@ func _get_drag_data(_at):
 func _notification(what):
 	if what == NOTIFICATION_DRAG_BEGIN:
 		begun += 1
-	elif what == NOTIFICATION_DRAG_END:
+	elif what == NOTIFICATION_DRAG_END and lent != null:
 		ends.append(is_drag_successful())
 		if not is_drag_successful():
 			item = lent
@@ -393,6 +393,13 @@ func _pressed():
 	presses += 1
 func _get_drag_data(_at):
 	return null
+"""
+const TEXT_TARGET := """extends ColorRect
+var dropped := []
+func _can_drop_data(_at, data):
+	return data is String
+func _drop_data(_at, data):
+	dropped.append(data)
 """
 const WATCHER := """extends Node
 var seen := []
@@ -475,11 +482,53 @@ static func drag(test) -> void:
 	test.expect("drag", "a button whose _get_drag_data gives nothing is answered 400", _status(none) == 400, game.sent)
 	test.expect("drag", "and isn't pressed by the attempt, which is let go once", empty.presses == 0
 		and watcher.seen == ["motion", "press", "motion", "release"] and not test.root.gui_is_dragging(), [empty.presses, watcher.seen])
+	native_drags(test, game, ui, watcher)
+	watcher.seen.clear()
+	to.accept = true
+	slot.item = "potion"
+	test.root.gui_embed_subwindows = false
+	var unembedded := _ask(game, "ui_act", {"id": "/root/DragUI/Slot", "action": "drag", "to": "/root/DragUI/To"})
+	test.root.gui_embed_subwindows = true
+	test.expect("drag", "a window that doesn't embed its subwindows is answered 400 saying so", _status(unembedded) == 400
+		and str(unembedded[0].get("error", "")).contains("embed"), game.sent)
+	test.expect("drag", "and gets no input, drops nothing and leaves no drag", watcher.seen.is_empty()
+		and to.dropped == ["potion"] and beside.dropped.is_empty() and slot.ends == [true, false, false]
+		and slot.item == "potion" and not test.root.gui_is_dragging(), [watcher.seen, to.dropped, slot.ends])
 	test.expect("drag", "the drags log no error", test._errors.count() == errors)
 	watcher.free()
 	ui.free()
 	test.root.size = window_size
 	game.free()
+
+
+## The engine's own drag sources: a LineEdit drags its selected text, and one with nothing selected is not pressed.
+static func native_drags(test, game: Game, ui: Control, watcher) -> void:
+	var edit := LineEdit.new()
+	edit.name = "Edit"
+	edit.position = Vector2(20, 400)
+	edit.size = Vector2(160, 30)
+	edit.text = "a potion for the road"
+	ui.add_child(edit)
+	var plain := LineEdit.new()
+	plain.name = "Plain"
+	plain.position = Vector2(220, 400)
+	plain.size = Vector2(160, 30)
+	plain.text = "nothing selected here"
+	ui.add_child(plain)
+	var text_target = _control(ui, ColorRect.new(), "TextTarget", TEXT_TARGET, Vector2(420, 400), Vector2(60, 30))
+	edit.select_all()
+	watcher.seen.clear()
+	var dragged := _ask(game, "ui_act", {"id": "/root/DragUI/Edit", "action": "drag", "to": "/root/DragUI/TextTarget"})
+	test.expect("drag", "a LineEdit's selected text is dragged", _ok(dragged) and text_target.dropped == ["a potion for the road"],
+		[game.sent, text_target.dropped])
+	test.expect("drag", "with one press let go", watcher.seen == DROPPED_THERE and not test.root.gui_is_dragging(), watcher.seen)
+	watcher.seen.clear()
+	plain.caret_column = 3
+	var nothing := _ask(game, "ui_act", {"id": "/root/DragUI/Plain", "action": "drag", "to": "/root/DragUI/TextTarget"})
+	test.expect("drag", "a LineEdit with nothing selected is answered 400", _status(nothing) == 400, game.sent)
+	test.expect("drag", "and isn't pressed: no input, no focus taken, its caret where it was", watcher.seen.is_empty()
+		and not plain.has_focus() and plain.caret_column == 3 and text_target.dropped.size() == 1,
+		[watcher.seen, plain.has_focus(), plain.caret_column])
 
 
 ## view and watch name the meshes they see: a mesh the game lets go of is freed all the same.

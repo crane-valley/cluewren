@@ -342,10 +342,13 @@ movement   (harness)  {} -> the character's movement numbers (walk speed, jump h
 
 A Godot `ui_act` drag goes through the viewport as the mouse makes one: a press on the source, a move past the drag
 threshold, a move to the target's middle and a release there; the engine drops on the control under that point and
-tells the source whether the drop was taken. A control that can't start a drag (no `_get_drag_data` on it or on the
-parents the engine asks; drag forwarding is not seen) is answered 400 without any input, and a target under another
-control is answered 400 naming that control. On Godot 4.7.2 the position the target's `_can_drop_data` and
-`_drop_data` are given is the system pointer's, not the target's middle.
+tells the source whether the drop was taken. A control that can't start a drag is answered 400 without any input: one
+with no `_get_drag_data` on it or on the parents the engine asks (drag forwarding is not seen), other than the engine's
+own drag sources with something to drag (selected text in a LineEdit, TextEdit or RichTextLabel, a TabBar that
+rearranges its tabs). A game whose window doesn't embed subwindows (the project setting
+display/window/subwindows/embed_subwindows off) is answered 400 without any input too, since the engine then drops
+under the system pointer. A target under another control is answered 400 naming that control. On Godot 4.7.2 the
+position the target's `_can_drop_data` and `_drop_data` are given is the system pointer's, not the target's middle.
 
 A successful session start with an explicit map means that map is playing. A host that is already playing a
 different map may refuse the start; the caller can stop and start again with the requested map.
