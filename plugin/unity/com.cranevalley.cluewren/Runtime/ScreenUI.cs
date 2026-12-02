@@ -349,19 +349,10 @@ namespace Cluewren
                         return $"{id} takes no value";
                     case "drag":
                     {
-                        var to = last.FirstOrDefault(x => x.Id == Json.Str(args, "to"));
-                        if (to == null || !(to.Target is Component target)) return $"no element {Json.Str(args, "to")} on screen to drop on";
-                        var data = Pointer(go, PointerEventData.InputButton.Left, 1);
-                        ExecuteEvents.Execute(go, data, ExecuteEvents.pointerDownHandler);
-                        ExecuteEvents.Execute(go, data, ExecuteEvents.initializePotentialDrag);
-                        data.dragging = true;
-                        ExecuteEvents.Execute(go, data, ExecuteEvents.beginDragHandler);
-                        ExecuteEvents.Execute(go, data, ExecuteEvents.dragHandler);
-                        data.pointerEnter = target.gameObject;
-                        var dropped = ExecuteEvents.ExecuteHierarchy(target.gameObject, data, ExecuteEvents.dropHandler) != null;
-                        ExecuteEvents.Execute(go, data, ExecuteEvents.endDragHandler);
-                        ExecuteEvents.Execute(go, data, ExecuteEvents.pointerUpHandler);
-                        return dropped ? "" : $"{to.Id} didn't take the drop";
+                        var toId = Json.Str(args, "to");
+                        var to = last.FirstOrDefault(x => x.Id == toId);
+                        if (to == null || !(to.Target is Component target)) return $"no element {toId} on screen to drop on";
+                        return Drag(go, id, target.gameObject, toId);
                     }
                 }
                 return $"unknown action {action}";
@@ -461,6 +452,123 @@ namespace Cluewren
             if (data.pointerPress != null)
                 ExecuteEvents.Execute(data.pointerPress, data, ExecuteEvents.pointerClickHandler);
             ExecuteEvents.ExecuteHierarchy(go, data, ExecuteEvents.pointerExitHandler);
+        }
+
+        /// <summary>A mouse drag as StandaloneInputModule and InputSystemUIInputModule make one (press, a move past the
+        /// drag threshold, release), in one move from the source's middle to the target's, the pointer put on each
+        /// element itself as for Click.</summary>
+        static string Drag(GameObject go, string id, GameObject onto, string toId)
+        {
+            var system = EventSystem.current;
+            if (system == null) return $"{id} can't be dragged: the scene has no EventSystem, so its UI takes no mouse";
+            if (ExecuteEvents.GetEventHandler<IDragHandler>(go) == null) return $"{id} can't be dragged";
+            if (ExecuteEvents.GetEventHandler<IDropHandler>(onto) == null) return $"{toId} can't take a drop";
+            var from = Middle(go);
+            var at = Middle(onto);
+            var threshold = (float)system.pixelDragThreshold;
+            if ((at - from).sqrMagnitude < threshold * threshold)
+                return $"{toId} is within the drag threshold of {id}: a move between their middles starts no drag";
+
+            var data = new PointerEventData(system) { button = PointerEventData.InputButton.Left, position = from };
+            data.pointerCurrentRaycast = Hit(go, from);
+            Hover(data, go);
+
+            data.eligibleForClick = true;
+            data.useDragThreshold = true;
+            data.pressPosition = from;
+            data.pointerPressRaycast = data.pointerCurrentRaycast;
+            if (ExecuteEvents.GetEventHandler<ISelectHandler>(go) != system.currentSelectedGameObject)
+                system.SetSelectedGameObject(null, data);
+            var pressed = ExecuteEvents.ExecuteHierarchy(go, data, ExecuteEvents.pointerDownHandler);
+            data.pointerClick = ExecuteEvents.GetEventHandler<IPointerClickHandler>(go);
+            data.pointerPress = pressed != null ? pressed : data.pointerClick;
+            data.rawPointerPress = go;
+            data.clickCount = 1;
+            data.clickTime = Time.unscaledTime;
+            data.pointerDrag = ExecuteEvents.GetEventHandler<IDragHandler>(go);
+            if (data.pointerDrag != null)
+                ExecuteEvents.Execute(data.pointerDrag, data, ExecuteEvents.initializePotentialDrag);
+
+            data.delta = at - from;
+            data.position = at;
+            data.pointerCurrentRaycast = Hit(onto, at);
+            Hover(data, onto);
+            if (data.pointerDrag != null)
+            {
+                ExecuteEvents.Execute(data.pointerDrag, data, ExecuteEvents.beginDragHandler);
+                data.dragging = true;
+                if (data.pointerPress != data.pointerDrag)
+                {
+                    ExecuteEvents.Execute(data.pointerPress, data, ExecuteEvents.pointerUpHandler);
+                    data.eligibleForClick = false;
+                    data.pointerPress = null;
+                    data.rawPointerPress = null;
+                }
+                ExecuteEvents.Execute(data.pointerDrag, data, ExecuteEvents.dragHandler);
+            }
+
+            data.delta = Vector2.zero;
+            // As InputSystemUIInputModule: a release over the pressed object's own click handler is a click and no drop.
+            var isClick = data.pointerClick != null && data.eligibleForClick
+                && data.pointerClick == ExecuteEvents.GetEventHandler<IPointerClickHandler>(onto);
+            ExecuteEvents.Execute(data.pointerPress, data, ExecuteEvents.pointerUpHandler);
+            var began = data.dragging && data.pointerDrag != null;
+            GameObject took = null;
+            if (isClick) ExecuteEvents.Execute(data.pointerClick, data, ExecuteEvents.pointerClickHandler);
+            else if (began) took = ExecuteEvents.ExecuteHierarchy(onto, data, ExecuteEvents.dropHandler);
+            data.eligibleForClick = false;
+            data.pointerPress = null;
+            data.rawPointerPress = null;
+            data.pointerClick = null;
+            if (began) ExecuteEvents.Execute(data.pointerDrag, data, ExecuteEvents.endDragHandler);
+            data.dragging = false;
+            data.pointerDrag = null;
+            Hover(data, null);
+            return !began ? $"{id} can't be dragged" : took == null ? $"{toId} didn't take the drop" : "";
+        }
+
+        static Vector2 Middle(GameObject go)
+        {
+            if (!(go.transform is RectTransform rt)) return Vector2.zero;
+            var corners = new Vector3[4];
+            rt.GetWorldCorners(corners);
+            var canvas = go.GetComponentInParent<Canvas>();
+            var root = canvas != null ? canvas.rootCanvas : null;
+            var camera = root != null && root.renderMode != RenderMode.ScreenSpaceOverlay ? root.worldCamera : null;
+            return RectTransformUtility.WorldToScreenPoint(camera, (corners[0] + corners[2]) / 2f);
+        }
+
+        static RaycastResult Hit(GameObject go, Vector2 at)
+        {
+            return new RaycastResult
+            {
+                gameObject = go,
+                module = go.GetComponentInParent<BaseRaycaster>(),
+                screenPosition = at,
+                worldPosition = go.transform.position,
+                worldNormal = -go.transform.forward,
+            };
+        }
+
+        /// <summary>The input module's exit and enter: exits from what the pointer was over up to the parent it shares
+        /// with what it is over now, then enters up to that parent.</summary>
+        static void Hover(PointerEventData data, GameObject to)
+        {
+            Transform common = null;
+            if (data.pointerEnter != null && to != null)
+                for (var t = data.pointerEnter.transform; t != null && common == null; t = t.parent)
+                    if (to.transform.IsChildOf(t)) common = t;
+            for (var t = data.pointerEnter != null ? data.pointerEnter.transform : null; t != null && t != common; t = t.parent)
+            {
+                ExecuteEvents.Execute(t.gameObject, data, ExecuteEvents.pointerExitHandler);
+                data.hovered.Remove(t.gameObject);
+            }
+            data.pointerEnter = to;
+            for (var t = to != null ? to.transform : null; t != null && t != common; t = t.parent)
+            {
+                ExecuteEvents.Execute(t.gameObject, data, ExecuteEvents.pointerEnterHandler);
+                data.hovered.Add(t.gameObject);
+            }
         }
 #endif
     }

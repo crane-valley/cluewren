@@ -363,6 +363,14 @@ after the press    another control is under the target's middle (named), or the 
 `_can_drop_data` and `_drop_data` are given the system pointer's position, not the target's middle: the engine reads
 the pointer itself, and the plugin doesn't move the user's cursor.
 
+A Unity `ui_act` drag sends the uGUI events a mouse drag gets from the input module, to the listed elements themselves
+(no raycast): over the source, press and potential drag at its middle, one move to the target's middle (exit, enter,
+begin drag, drag), and the release there (pointer up, drop on the target or the first parent that takes it, end drag),
+then the pointer leaves. The handlers are given the dragged object, the target's middle and a hit on the target.
+Answered 400 before any press: no EventSystem, no IDragHandler on the source or its parents, no IDropHandler on the
+target or its parents, the two middles within the EventSystem's drag threshold. After the release: the drag never
+began, or nothing took the drop.
+
 A successful session start with an explicit map means that map is playing. A host that is already playing a
 different map may refuse the start; the caller can stop and start again with the requested map.
 
