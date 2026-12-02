@@ -23,6 +23,7 @@
 #include "Tests/AutomationEditorCommon.h"
 #include "UObject/Package.h"
 #include "WidgetBlueprint.h"
+#include "Widgets/SWindow.h"
 
 namespace
 {
@@ -57,12 +58,12 @@ namespace
 		return Property ? Property->GetObjectPropertyValue_InContainer(Object) : nullptr;
 	}
 
-	FString IdOf(UWorld* World, const FString& Name)
+	FString IdOf(UWorld* World, const FString& Name, const FString& Owner = FString())
 	{
 		for (const TSharedPtr<FJsonValue>& Value : PlaytestUI::List(World))
 		{
 			const TSharedPtr<FJsonObject> Item = Value->AsObject();
-			if (Item.IsValid() && Item->GetStringField(TEXT("name")) == Name)
+			if (Item.IsValid() && Item->GetStringField(TEXT("name")) == Name && (Owner.IsEmpty() || Item->GetStringField(TEXT("owner")) == Owner))
 			{
 				return Item->GetStringField(TEXT("id"));
 			}
@@ -81,13 +82,24 @@ namespace
 
 	struct FShown
 	{
-		TWeakObjectPtr<UUserWidget> Source, Panel, Refuser, Holder;
+		TWeakObjectPtr<UUserWidget> Source, Panel, Refuser, Holder, Filler;
 		int32 Frames = 0;
 	};
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCluewrenRenderedDragTest, "Cluewren.Rendered.UiDrag",
+// Listed only in a project that has the test widgets (eng/test-plugins.ps1 -Rendered makes one), so running every editor
+// test in a game's project doesn't fail on it.
+IMPLEMENT_COMPLEX_AUTOMATION_TEST(FCluewrenRenderedDragTest, "Cluewren.Rendered.UiDrag",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+void FCluewrenRenderedDragTest::GetTests(TArray<FString>& OutBeautifiedNames, TArray<FString>& OutTestCommands) const
+{
+	if (FindFirstObject<UClass>(TEXT("CluewrenTestSource"), EFindFirstObjectOptions::NativeFirst))
+	{
+		OutBeautifiedNames.Add(TEXT("Drags"));
+		OutTestCommands.Add(FString());
+	}
+}
 
 bool FCluewrenRenderedDragTest::RunTest(const FString& Parameters)
 {
@@ -192,6 +204,59 @@ bool FCluewrenRenderedDragTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("the button let go"), Button && !Button->IsPressed());
 		TestEqual(TEXT("drops offered after a press that dragged nothing"), Int(Shown->Refuser.Get(), TEXT("Offered")), 1);
 		Clean(TEXT("a press that dragged nothing"));
+
+		UButton* Clicker = const_cast<UButton*>(Button);
+		Clicker->SetClickMethod(EButtonClickMethod::MouseDown);
+		const FString OnPress = Drag(World, TEXT("Still"), TEXT("WBP_DragRefuser"));
+		TestTrue(TEXT("a button that clicks on the press is refused before it: ") + OnPress, OnPress.EndsWith(TEXT("a press on the button under its middle clicks it")));
+		TestEqual(TEXT("clicks on a button that clicks on the press"), Int(Shown->Holder.Get(), TEXT("Clicks")), 0);
+		Clicker->SetClickMethod(EButtonClickMethod::DownAndUp);
+
+		// Slow-task modal windows don't block, so one can stand open here.
+		const TSharedRef<SWindow> Modal = SNew(SWindow).Title(FText::FromString(TEXT("Cluewren test modal"))).ClientSize(FVector2D(200, 100));
+		Slate.AddModalWindow(Modal, nullptr, true);
+		const FString UnderModal = Drag(World, TEXT("WBP_DragSource"), TEXT("Slot"));
+		Slate.DestroyWindowImmediately(Modal);
+		TestTrue(TEXT("a drag under a modal window is refused: ") + UnderModal, UnderModal.Contains(TEXT("a modal window is open")));
+		TestEqual(TEXT("drops after a drag under a modal window"), Int(Shown->Panel.Get(), TEXT("Drops")), 1);
+		Clean(TEXT("a drag under a modal window"));
+
+		// A button that fills the game's window: no room to let go off it.
+		UUserWidget* Filler = CreateWidget<UUserWidget>(World->GetFirstPlayerController(), Shown->Holder->GetClass());
+		Filler->AddToViewport(100);
+		Shown->Filler = Filler;
+		Shown->Frames = 0;
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Shown]() { return ++Shown->Frames > 30; }));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Shown]()
+	{
+		UWorld* World = GEditor->PlayWorld;
+		UUserWidget* Filler = Shown->Filler.Get();
+		if (!World || !Filler)
+		{
+			AddError(TEXT("the button filling the window is not on screen"));
+			return true;
+		}
+		FSlateApplication& Slate = FSlateApplication::Get();
+		const TSharedPtr<ICursor> Cursor = Slate.GetPlatformCursor();
+		const FVector2D CursorWas = Cursor.IsValid() ? Cursor->GetPosition() : FVector2D::ZeroVector;
+		const FString Big = IdOf(World, TEXT("Still"), Filler->GetName());
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("id"), Big);
+		Args->SetStringField(TEXT("action"), TEXT("drag"));
+		Args->SetStringField(TEXT("to"), Big);
+		const FString Filled = PlaytestUI::Act(World, Args);
+		TestTrue(TEXT("a button filling the window answers \"can't be dragged\": ") + Filled, Filled.EndsWith(TEXT("can't be dragged")));
+		TestEqual(TEXT("clicks on a button filling the window"), Int(Filler, TEXT("Clicks")), 0);
+		const UButton* Button = Cast<UButton>(Field(Filler, TEXT("Button")));
+		TestTrue(TEXT("the button filling the window let go"), Button && !Button->IsPressed());
+		TestFalse(TEXT("the mouse captured after a press with no room to let go"), Slate.GetCursorUser()->HasCapture(FSlateApplication::CursorPointerIndex));
+		if (Cursor.IsValid())
+		{
+			TestTrue(TEXT("the user's cursor after a press with no room to let go"), Cursor->GetPosition() == CursorWas);
+		}
+		Filler->RemoveFromParent();
 		return true;
 	}));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([]()

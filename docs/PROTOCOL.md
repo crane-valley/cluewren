@@ -385,16 +385,26 @@ gives the press to it and the widgets that hold it, starts a drag only when one 
 enter, leave and over, and offers the drop to the widget under the target's middle and then to the widgets that hold
 it until one takes it: a panel that takes drops for its slots takes a drop on a slot. The drag operation gets Dragged
 and then Drop or DragCancelled. IsDragDropping is true from the drag's start until the release (Slate ends the drag
-before it offers the drop, as for the mouse). A window of the editor over the game's doesn't take the events.
-Answered 400:
+before it offers the drop, as for the mouse). A window of the editor over the game's doesn't take the events. Whatever
+the drag leaves held is let go before the answer: the mouse capture, a cursor lock or high-precision mouse mode a
+widget asked for, and the pointer's position. Answered 400:
 
 ```text
-before any input   the mouse is captured (by the game's viewport or a widget): a press would go there
+before any input   a modal window is open (Slate gives it all mouse input), a mouse button is held down on this
+                   computer, the mouse is captured (by the game's viewport or a widget), or the game
+                   is in exclusive fullscreen outside the editor (Slate rescales pointer positions there)
 before any input   the source or the target is not under its own middle (the widget in front is named)
+before any input   the button under the source's middle clicks on the press or is a precise click ("can't be
+                   dragged: a press on the button under its middle clicks it"); a button of the game's own Slate code,
+                   not a UMG Button, is not recognized and is pressed
+before any input   no room in the game's window to move past the drag distance from the source's middle
 after the press    nothing under the source's middle asked to detect a drag, or it gave no drag operation ("can't
-                   be dragged"); the press is let go off the source toward the target (a button that acts on the
-                   press has acted; one that acts on the release doesn't)
-after the press    the target left the screen or another widget came over it during the drag; the drag is canceled
+                   be dragged"); the press is let go off the source and off the widget that captured it, or, with no
+                   room for that, where it was pressed after the capture is taken away, so a button doesn't click
+after the press    the source left the screen when the pointer came over it or when pressed; the game stopped or its
+                   window closed (no release is sent then)
+after the press    the drag was canceled by the game, or the target left the screen or another widget came over it
+                   during the drag: the drag ends without a release over the target
 after the release  nothing under the target's middle took the drop
 ```
 
