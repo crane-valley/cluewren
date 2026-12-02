@@ -362,8 +362,8 @@ before the press   nothing there starts a drag: no _get_drag_data on the control
 before the press   the source's window or viewport has no point inside it past its drag threshold
 after the press    _get_drag_data gave nothing; the press is let go, canceled, off the control when there is room
                    (a button that acts on the press has acted)
-after the press    the target left the tree during the drag, or changed (the game put another control under its
-                   id); another control is under the target's middle (named when it is the game window's), or none
+after the press    the target left the tree during the drag, or its id now names another control (rebuilt, or a
+                   positional id that shifted); another control is under the target's middle (named when it is the game window's), or none
                    is; the target refused the drop
 ```
 

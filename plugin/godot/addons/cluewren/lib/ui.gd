@@ -76,21 +76,38 @@ func on_screen(c: Control) -> bool:
 	return vp.get_visible_rect().intersects(rect, true) or c.size == Vector2.ZERO
 
 
+## Whether a node keeps what is under it off the screen: hidden itself, or the addon's own node.
+func _hides(n: Node) -> bool:
+	if n == host:
+		return true
+	return (n is CanvasItem or n is CanvasLayer or n is Window) and not n.visible
+
+
+## Whether ui_act counts a control as on screen, for the listing and for an id used later alike. Every node above it is
+## asked, across viewports: the engine stops a CanvasItem's visibility at a SubViewport, so a control in one shown by a
+## hidden SubViewportContainer still reports itself visible.
+func _shown(c) -> bool:
+	if not (is_instance_valid(c) and c is Control and c.is_inside_tree() and on_screen(c)):
+		return false
+	var x: Node = c
+	while x:
+		if _hides(x):
+			return false
+		x = x.get_parent()
+	return true
+
+
 func _controls() -> Array:
 	var out := []
 	_stack.clear()
 	_stack.append(host.get_tree().root)
 	while _stack.size() > 0:
 		var n: Node = _stack.pop_back()
-		if n == host:
-			continue
-		if n is CanvasItem and not n.visible:
-			continue
-		if n is CanvasLayer and not n.visible:
+		if _hides(n):
 			continue
 		for i in range(n.get_child_count() - 1, -1, -1):
 			_stack.append(n.get_child(i))
-		if n is Control and on_screen(n):
+		if n is Control and _shown(n):
 			out.append(n)
 	return out
 
@@ -207,10 +224,6 @@ func _find(id: String) -> Control:
 		list()
 	var c = _last.get(id)
 	return c if _shown(c) else null
-
-
-func _shown(c) -> bool:
-	return is_instance_valid(c) and c is Control and c.is_inside_tree() and on_screen(c)
 
 
 func _push_mouse(c: Control, button: int, double := false) -> void:
@@ -365,7 +378,7 @@ static func _nothing_there(root: Window, id: String) -> String:
 ## The answer for a target the game took out of the tree while the drag started.
 func _target_gone(to_id: String) -> String:
 	if _find(to_id) != null:
-		return "%s changed during the drag: the game put another control in its place; list the screen again" % to_id
+		return "%s is no longer the control the drag started toward: the game took that one out of the tree; list the screen again" % to_id
 	return "%s left the tree during the drag" % to_id
 
 
@@ -378,8 +391,6 @@ func _drag(c: Control, to: Control, id: String, to_id: String) -> Array:
 	# Without embedded subwindows the engine finds the drop target under the system pointer, not the one it is given.
 	if not root.gui_embed_subwindows:
 		return [false, "%s can't be dragged: drag needs the game's window to embed subwindows (the project setting display/window/subwindows/embed_subwindows)" % id]
-	if not to.is_inside_tree():
-		return [false, "no element %s on screen to drop on" % to_id]
 	for end in [[c, id], [to, to_id]]:
 		var unreached := _unreached(end[0].get_viewport(), root)
 		if unreached != "":
