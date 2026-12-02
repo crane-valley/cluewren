@@ -61,6 +61,7 @@ static func run(test) -> void:
 	drag(test)
 	stale_elements(test)
 	hidden_hosts(test)
+	visibility_chain(test)
 	meshes(test)
 	test.current_scene = null
 	scene.free()
@@ -816,6 +817,79 @@ static func hidden_hosts(test) -> void:
 		and volume.value == 0.0, [ok.presses, emitted[0], volume.value])
 	test.expect("hidden", "with no error logged", test._errors.count() == errors)
 	box.free()
+	test.root.size = window_size
+	game.free()
+
+
+## On screen as the engine draws it: a CanvasItem's visibility and modulate follow its CanvasItem parents only, and stop
+## at a CanvasLayer (its own visible), a Window (its own) and any other node. A hidden or transparent node beyond that
+## stop doesn't hide what a player sees.
+static func visibility_chain(test) -> void:
+	var game := _game(test)
+	var window_size: Vector2i = test.root.size
+	test.root.size = Vector2i(800, 600)
+	var player := Node2D.new()
+	player.name = "ChainPlayer"
+	player.visible = false
+	test.root.add_child(player)
+	var hud := CanvasLayer.new()
+	hud.name = "ChainHud"
+	player.add_child(hud)
+	var on_hud = _control(hud, Button.new(), "OnHud", BUTTON, Vector2(20, 20), Vector2(100, 30))
+	var ghost := Node2D.new()
+	ghost.name = "ChainGhost"
+	ghost.modulate.a = 0.0
+	test.root.add_child(ghost)
+	var ghost_hud := CanvasLayer.new()
+	ghost_hud.name = "ChainGhostHud"
+	ghost.add_child(ghost_hud)
+	var on_ghost_hud = _control(ghost_hud, Button.new(), "OnGhostHud", BUTTON, Vector2(140, 20), Vector2(100, 30))
+	var closed := Control.new()
+	closed.name = "ChainClosed"
+	closed.visible = false
+	test.root.add_child(closed)
+	var dialog := Window.new()
+	dialog.name = "ChainDialog"
+	dialog.position = Vector2i(300, 200)
+	dialog.size = Vector2i(200, 100)
+	closed.add_child(dialog)
+	var in_dialog = _control(dialog, Button.new(), "InDialog", BUTTON, Vector2(10, 10), Vector2(100, 30))
+	var plain := Node.new()
+	plain.name = "ChainPlain"
+	closed.add_child(plain)
+	var under_plain = _control(plain, Button.new(), "UnderPlain", BUTTON, Vector2(260, 20), Vector2(100, 30))
+	var shut := CanvasLayer.new()
+	shut.name = "ChainShut"
+	shut.visible = false
+	test.root.add_child(shut)
+	var on_shut = _control(shut, Button.new(), "OnShut", BUTTON, Vector2(20, 100), Vector2(100, 30))
+	var gone := Window.new()
+	gone.name = "ChainGone"
+	gone.visible = false
+	gone.position = Vector2i(560, 200)
+	gone.size = Vector2i(200, 100)
+	test.root.add_child(gone)
+	var in_gone = _control(gone, Button.new(), "InGone", BUTTON, Vector2(10, 10), Vector2(100, 30))
+	var errors: int = test._errors.count()
+	_ask(game, "ui", {})
+	var listed: Dictionary = game.ui._last
+	for seen in [[on_hud, "on a CanvasLayer under a hidden Node2D"], [on_ghost_hud, "on a CanvasLayer under a Node2D of alpha 0"],
+			[in_dialog, "in a Window under a hidden Control"], [under_plain, "under a plain Node under a hidden Control"]]:
+		var id := ""
+		for k in listed:
+			if listed[k] == seen[0]:
+				id = k
+		test.expect("chain", "a button %s is listed" % seen[1], id != "", listed.keys())
+		if id != "":
+			var clicks := [0]
+			seen[0].pressed.connect(func(): clicks[0] += 1)
+			var said := _ask(game, "ui_act", {"id": id, "action": "click"})
+			test.expect("chain", "and clicked (%s)" % seen[1], _ok(said) and clicks[0] == 1, [game.sent, clicks[0]])
+	for hidden in [[on_shut, "on a hidden CanvasLayer"], [in_gone, "in a hidden Window"]]:
+		test.expect("chain", "a button %s is not listed" % hidden[1], not listed.values().has(hidden[0]), listed.keys())
+	test.expect("chain", "with no error logged", test._errors.count() == errors)
+	for n in [player, ghost, closed, shut, gone]:
+		n.free()
 	test.root.size = window_size
 	game.free()
 
