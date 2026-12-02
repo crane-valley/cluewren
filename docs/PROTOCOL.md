@@ -366,6 +366,14 @@ after the press    the target left the tree; another control is under the target
 `_can_drop_data` and `_drop_data` are given the system pointer's position, not the target's middle: the engine reads
 the pointer itself, and the plugin doesn't move the user's cursor.
 
+A Unity `ui_act` drag sends the uGUI events a mouse drag gets from the input module, to the listed elements themselves
+(no raycast): over the source, press and potential drag at its middle, one move to the target's middle (exit, enter,
+begin drag, drag), and the release there (pointer up, drop on the target or the first parent that takes it, end drag),
+then the pointer leaves. The handlers are given the dragged object, the target's middle and a hit on the target.
+Answered 400 before any press: no EventSystem, no IDragHandler on the source or its parents, no IDropHandler on the
+target or its parents, the two middles within the EventSystem's drag threshold. After the release: the drag never
+began, or nothing took the drop.
+
 An Unreal `ui_act` drag sends the events straight to two user widgets, without moving the user's cursor, and is not
 routed as the engine routes a mouse drag. The source's nearest user widget that handles input is pressed at its middle
 and asked for a drag (OnDragDetected) whatever its press answered. Enter, over and drop go only to the target's nearest

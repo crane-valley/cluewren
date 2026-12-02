@@ -50,8 +50,13 @@ then `game.Turn` / `LookAt`.
 UI. `game.Screen()` keys texts `<Canvas>.<object>` (uGUI Text and TextMeshPro on screen-space canvases) and
 `<UIDocument object>.<element>` (UI Toolkit). `game.Ui()` lists uGUI and UI Toolkit buttons, toggles, sliders,
 dropdowns and text fields with ids `<Canvas>.<object>`; `game.UiAct(new { id = ... })` clicks them as a mouse would (the
-button's `onClick` runs). Text drawn with `OnGUI` (IMGUI) can't be read or clicked. A world-space canvas is a thing in
-the world: its texts are in `view`'s `look.texts`.
+button's `onClick` runs). A drag (`action = "drag"`, `to = ...`) goes as a quick mouse drag does: a press at the
+source's middle, one move to the target's middle, a release there; the game's drag and drop handlers are given the
+dragged object and the target's position. A source with no `IDragHandler` on it or its parents, a target with no
+`IDropHandler`, a target whose middle is within the EventSystem's drag threshold of the source's, and a scene without
+an EventSystem are answered 400 before any press. The pointer is put on the listed element itself, not raycast: a drag
+handler on a child of it (an item image inside a slot) is not reached. Text drawn with `OnGUI` (IMGUI) can't be read or
+clicked. A world-space canvas is a thing in the world: its texts are in `view`'s `look.texts`.
 
 Sessions. In the editor, the session is play mode: `game.Restart()` reloads the scene play mode started with
 (`map:` a scene name or path from the export's build_scenes.txt), `game.Request("session", new { action = "restart",
