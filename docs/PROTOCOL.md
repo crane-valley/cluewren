@@ -366,6 +366,20 @@ after the press    the target left the tree; another control is under the target
 `_can_drop_data` and `_drop_data` are given the system pointer's position, not the target's middle: the engine reads
 the pointer itself, and the plugin doesn't move the user's cursor.
 
+An Unreal `ui_act` drag sends the events straight to two user widgets, without moving the user's cursor, and is not
+routed as the engine routes a mouse drag. The source's nearest user widget that handles input is pressed at its middle
+and asked for a drag (OnDragDetected) whatever its press answered. Enter, over and drop go only to the target's nearest
+user widget that handles input, never to the widgets that hold it: a panel that takes drops for its slots answers
+"didn't take the drop" when a slot inside it is the target. Widgets inside the source or the target get neither the
+press nor the drop. The drag operation's Dragged event does not fire, and the engine is not told a drag is in progress:
+IsDragDropping is false, GetDragDroppingContent is null and no drag visual is drawn. Answered 400:
+
+```text
+before any input   the source or the target is not a user widget that handles the mouse in its Blueprint, or inside one
+after the press    the source gave no drag; the press is let go at the source's middle
+after the drop     the target's nearest user widget that handles input didn't take the drop
+```
+
 A successful session start with an explicit map means that map is playing. A host that is already playing a
 different map may refuse the start; the caller can stop and start again with the requested map.
 
