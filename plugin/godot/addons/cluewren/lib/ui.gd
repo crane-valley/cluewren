@@ -196,14 +196,21 @@ func list() -> Array:
 	return out
 
 
+## The control an id names on screen now. The latest listing's control is taken only while it is still in the tree and
+## on screen; else the screen is listed again, so a control hidden or taken out since then is not acted on in its place
+## and one rebuilt under the same id is found.
 func _find(id: String) -> Control:
 	if id.begins_with("/"):
 		var n := host.get_tree().root.get_node_or_null(NodePath(id))
-		return n if n is Control else null
-	if not _last.has(id) or not is_instance_valid(_last[id]):
+		return n if _shown(n) else null
+	if not _shown(_last.get(id)):
 		list()
-	var c = _last.get(id, null)
-	return c if is_instance_valid(c) else null
+	var c = _last.get(id)
+	return c if _shown(c) else null
+
+
+func _shown(c) -> bool:
+	return is_instance_valid(c) and c is Control and c.is_inside_tree() and on_screen(c)
 
 
 func _push_mouse(c: Control, button: int, double := false) -> void:
@@ -355,6 +362,13 @@ static func _nothing_there(root: Window, id: String) -> String:
 	return "no control takes the pointer at the middle of %s (another window or viewport takes it, it is off the window, or it ignores the mouse)" % id
 
 
+## The answer for a target the game took out of the tree while the drag started.
+func _target_gone(to_id: String) -> String:
+	if _find(to_id) != null:
+		return "%s changed during the drag: the game put another control in its place; list the screen again" % to_id
+	return "%s left the tree during the drag" % to_id
+
+
 ## A drag as the mouse makes one, every step through the game's window: _get_drag_data runs inside a drag (where
 ## set_drag_preview is allowed), and the engine finds the target under the pointer, drops on it and tells the source
 ## whether the drop was taken. What ui_act doesn't support is answered before any press; what gets in the way after it
@@ -375,7 +389,7 @@ func _drag(c: Control, to: Control, id: String, to_id: String) -> Array:
 	var start := _in_window(root, vp, at)
 	_push_motion(root, start, start, 0)
 	if not (is_instance_valid(c) and c.is_inside_tree()):
-		return [false, "no element %s on screen" % id]
+		return [false, "%s left the tree when the pointer came over it" % id]
 	var under := vp.gui_get_hovered_control()
 	if under == null:
 		return [false, _nothing_there(root, id)]
@@ -394,14 +408,14 @@ func _drag(c: Control, to: Control, id: String, to_id: String) -> Array:
 	if not vp.gui_is_dragging():
 		why = "%s can't be dragged" % id
 	elif not (is_instance_valid(to) and to.is_inside_tree()):
-		why = "no element %s on screen to drop on" % to_id
+		why = _target_gone(to_id)
 	else:
 		var to_vp := to.get_viewport()
 		var onto := _in_window(root, to_vp, to.get_global_transform_with_canvas() * (to.size / 2.0))
 		_push_motion(root, pointer, onto, MOUSE_BUTTON_MASK_LEFT)
 		pointer = onto
 		if not (is_instance_valid(to) and to.is_inside_tree()):
-			why = "no element %s on screen to drop on" % to_id
+			why = _target_gone(to_id)
 		else:
 			var over := to_vp.gui_get_hovered_control()
 			if over == null:

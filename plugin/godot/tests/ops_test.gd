@@ -59,6 +59,7 @@ static func run(test) -> void:
 	names_load_nothing(test)
 	calls_that_cant_be_made(test)
 	drag(test)
+	stale_elements(test)
 	meshes(test)
 	test.current_scene = null
 	scene.free()
@@ -616,10 +617,14 @@ static func viewport_drags(test, game: Game, ui: Control, watcher) -> void:
 
 const REMOVER := """extends ColorRect
 var victim: Node
+var replacement: Node
 var ends := []
 func _get_drag_data(_at):
 	if victim != null and victim.is_inside_tree():
-		victim.get_parent().remove_child(victim)
+		var parent := victim.get_parent()
+		parent.remove_child(victim)
+		if replacement != null:
+			parent.add_child(replacement)
 	set_drag_preview(Label.new())
 	return "potion"
 func _notification(what):
@@ -670,11 +675,23 @@ static func edge_drags(test, game: Game, ui: Control, watcher, hud_to) -> void:
 	watcher.seen.clear()
 	var gone := _ask(game, "ui_act", {"id": "/root/DragUI/Remover", "action": "drag", "to": "/root/DragUI/Victim"})
 	test.expect("drag", "a target the game takes out of the tree while the drag starts is answered 400",
-		_status(gone) == 400 and str(gone[0].get("error", "")).contains("no element"), game.sent)
+		_status(gone) == 400 and str(gone[0].get("error", "")).contains("left the tree during the drag"), game.sent)
 	test.expect("drag", "with no engine error, the press let go and no drag left", test._errors.count() == errors
 		and watcher.seen.back() == "release" and not test.root.gui_is_dragging() and remover.ends == [false]
 		and victim.dropped.is_empty(), [watcher.seen, remover.ends])
+	ui.add_child(victim)
+	var replacement = ColorRect.new()
+	replacement.set_script(_scripted(TARGET))
+	replacement.name = "Victim"
+	replacement.position = Vector2(620, 520)
+	replacement.size = Vector2(40, 40)
+	remover.replacement = replacement
+	var changed := _ask(game, "ui_act", {"id": "/root/DragUI/Remover", "action": "drag", "to": "/root/DragUI/Victim"})
+	test.expect("drag", "a target the game rebuilt under the same id while the drag started is answered 400 saying it changed",
+		_status(changed) == 400 and str(changed[0].get("error", "")).contains("changed during the drag")
+		and not test.root.gui_is_dragging() and test._errors.count() == errors, game.sent)
 	victim.free()
+	replacement.free()
 	var secret := LineEdit.new()
 	secret.name = "Secret"
 	secret.secret = true
@@ -691,6 +708,71 @@ static func edge_drags(test, game: Game, ui: Control, watcher, hud_to) -> void:
 	bag.free()
 	held.free()
 	pocket.free()
+
+
+const DRAG_BUTTON := """extends Button
+func _get_drag_data(_at):
+	return "potion"
+"""
+
+
+static func _layer(test, name: String, layer: int) -> CanvasLayer:
+	var l := CanvasLayer.new()
+	l.name = name
+	l.layer = layer
+	test.root.add_child(l)
+	return l
+
+
+## An id from a listing names what is on screen when it is used, as for Unity and Unreal: a control hidden, taken out of
+## the tree or rebuilt since the listing is not acted on in its place.
+static func stale_elements(test) -> void:
+	var game := _game(test)
+	var window_size: Vector2i = test.root.size
+	test.root.size = Vector2i(800, 600)
+	var world := _layer(test, "World", 1)
+	var under = _control(world, Button.new(), "Under", BUTTON, Vector2(100, 100), Vector2(120, 40))
+	var pause := _layer(test, "Pause", 2)
+	var resume = _control(pause, Button.new(), "Resume", BUTTON, Vector2(100, 40), Vector2(120, 40))
+	var quit = _control(pause, Button.new(), "Quit", BUTTON, Vector2(100, 100), Vector2(120, 40))
+	var emitted := [0]
+	quit.pressed.connect(func(): emitted[0] += 1)
+	var menu := _layer(test, "Menu", 3)
+	var kept = _control(menu, Button.new(), "Kept", BUTTON, Vector2(400, 40), Vector2(120, 40))
+	var bag = _control(menu, Button.new(), "Bag", DRAG_BUTTON, Vector2(400, 100), Vector2(120, 40))
+	var old_buy = _control(menu, Button.new(), "Buy", BUTTON, Vector2(400, 160), Vector2(120, 40))
+	var drop = _control(test.root, ColorRect.new(), "StaleDrop", TARGET, Vector2(600, 300), Vector2(40, 40))
+	var errors: int = test._errors.count()
+	test.expect("stale", "the listing names the menu", _ok(_ask(game, "ui", {})) and game.ui._last.has("Pause.Quit")
+		and game.ui._last.has("Menu.Bag"), game.ui._last.keys())
+	test.expect("stale", "a listed button is clicked", _ok(_ask(game, "ui_act", {"id": "Pause.Resume", "action": "click"}))
+		and resume.presses == 1, game.sent)
+	pause.visible = false
+	var hidden := _ask(game, "ui_act", {"id": "Pause.Quit", "action": "click"})
+	test.expect("stale", "a button hidden since the listing is answered 400, not on screen", _status(hidden) == 400
+		and str(hidden[0].get("error", "")).contains("no element Pause.Quit on screen"), game.sent)
+	test.expect("stale", "and nothing is pressed or signalled in its place", quit.presses == 0 and emitted[0] == 0
+		and under.presses == 0, [quit.presses, emitted[0], under.presses])
+	menu.remove_child(kept)
+	var out := _ask(game, "ui_act", {"id": "Menu.Kept", "action": "click"})
+	test.expect("stale", "a button taken out of the tree but kept is answered 400", _status(out) == 400
+		and kept.presses == 0, game.sent)
+	menu.remove_child(bag)
+	var dragged := _ask(game, "ui_act", {"id": "Menu.Bag", "action": "drag", "to": "/root/StaleDrop"})
+	test.expect("stale", "and so is a drag from one", _status(dragged) == 400 and drop.dropped.is_empty()
+		and not test.root.gui_is_dragging(), game.sent)
+	menu.remove_child(old_buy)
+	var new_buy = _control(menu, Button.new(), "Buy", BUTTON, Vector2(400, 160), Vector2(120, 40))
+	var bought := _ask(game, "ui_act", {"id": "Menu.Buy", "action": "click"})
+	test.expect("stale", "a button rebuilt under the same id is the one clicked", _ok(bought) and new_buy.presses == 1
+		and old_buy.presses == 0, [game.sent, new_buy.presses, old_buy.presses])
+	test.expect("stale", "with no error logged", test._errors.count() == errors)
+	for n in [kept, bag, old_buy]:
+		n.free()
+	for n in [world, pause, menu, drop]:
+		n.free()
+	test.root.size = window_size
+	game.free()
 
 
 ## view and watch name the meshes they see: a mesh the game lets go of is freed all the same.
