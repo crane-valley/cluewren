@@ -223,10 +223,11 @@ func _push_motion(vp: Viewport, from: Vector2, to: Vector2, mask: int) -> void:
 	vp.push_input(motion, true)
 
 
-func _push_button(vp: Viewport, button: int, pos: Vector2, pressed: bool, double := false) -> void:
+func _push_button(vp: Viewport, button: int, pos: Vector2, pressed: bool, double := false, canceled := false) -> void:
 	var ev := InputEventMouseButton.new()
 	ev.button_index = button
 	ev.pressed = pressed
+	ev.canceled = canceled
 	ev.double_click = double
 	ev.position = pos
 	ev.global_position = pos
@@ -234,32 +235,87 @@ func _push_button(vp: Viewport, button: int, pos: Vector2, pressed: bool, double
 	vp.push_input(ev, true)
 
 
-## A drag starts as the mouse starts one, through the viewport, so a game's _get_drag_data runs inside a drag (where
-## set_drag_preview is allowed) and the drag's begin and end are told. The drop is made on the target's own handlers:
-## the viewport drops where the system's pointer is, not where pushed events went, and its drop is cancelled.
+const OFF_VIEWPORT := Vector2(-1.0e6, -1.0e6)
+
+
+## Whether a press on the control can start a drag: the engine asks the control pressed, then its parents up to one that
+## stops the mouse. Drag forwarding (set_drag_forwarding) can't be read back, so a control that only forwards is not seen.
+static func _drags(c: Control) -> bool:
+	var x: CanvasItem = c
+	while x:
+		if x is Control:
+			if x.has_method("_get_drag_data") or _native_drag(x):
+				return true
+			if x.mouse_filter == Control.MOUSE_FILTER_STOP:
+				return false
+		if x.top_level:
+			return false
+		x = x.get_parent_item()
+	return false
+
+
+## The engine's own drag sources, which has_method doesn't see: in Godot 4.3 and 4.7 only these override get_drag_data
+## with data of their own (selected text, and a TabBar's tabs when it rearranges them). Each is asked whether it has
+## something to drag now, so one that hasn't is not pressed for nothing.
+static func _native_drag(x: Control) -> bool:
+	if x is LineEdit or x is TextEdit:
+		return x.drag_and_drop_selection_enabled and x.has_selection()
+	if x is RichTextLabel:
+		return x.selection_enabled and x.get_selected_text() != ""
+	if x is TabBar:
+		return x.drag_to_rearrange_enabled
+	return false
+
+
+## A drag as the mouse makes one, every step through the viewport: _get_drag_data runs inside a drag (where
+## set_drag_preview is allowed), and the engine finds the target under the pointer, drops on it and tells the source
+## whether the drop was taken. What gets in the way is answered instead, with the press let go and no drag left behind.
 func _drag(c: Control, to: Control, id: String, to_id: String) -> Array:
+	if not _drags(c):
+		return [false, "%s can't be dragged" % id]
+	# Without embedded subwindows the engine finds the drop target under the system pointer, not the pushed one.
+	if not c.get_tree().root.gui_embed_subwindows:
+		return [false, "%s can't be dragged: drag needs the game's window to embed subwindows (the project setting display/window/subwindows/embed_subwindows)" % id]
 	var vp := c.get_viewport()
 	var at := c.get_global_transform_with_canvas() * (c.size / 2.0)
-	var away := at + Vector2(float(ProjectSettings.get_setting("gui/common/drag_threshold", 10)) + 1.0, 0.0)
+	var box := c.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, c.size)
+	# Past the drag threshold and off the control: a press that starts no drag is not let go on it as a click.
+	var threshold := float(ProjectSettings.get_setting("gui/common/drag_threshold", 10))
+	var pointer := Vector2(maxf(box.end.x + 1.0, at.x + threshold + 1.0), at.y)
 	_push_motion(vp, at, at, 0)
 	_push_button(vp, MOUSE_BUTTON_LEFT, at, true)
-	_push_motion(vp, at, away, MOUSE_BUTTON_MASK_LEFT)
+	_push_motion(vp, at, pointer, MOUSE_BUTTON_MASK_LEFT)
+	var why := ""
+	var released := false
 	if not vp.gui_is_dragging():
-		_push_button(vp, MOUSE_BUTTON_LEFT, away, false)
-		return [false, "%s can't be dragged" % id]
-	var data = vp.gui_get_drag_data()
-	var taken := false
-	if is_instance_valid(to) and to.has_method("_can_drop_data"):
-		var on := to.size / 2.0
-		taken = to.call("_can_drop_data", on, data)
-		if taken:
-			to.call("_drop_data", on, data)
-	if vp.gui_is_dragging():
-		vp.gui_cancel_drag()
-	# The press is let go where the pointer was left: with the drag cancelled there is nothing to drop, and the viewport
-	# took the mouse from every control when the drag began, so no control gets it as a click.
-	_push_button(vp, MOUSE_BUTTON_LEFT, away, false)
-	return [true, {}] if taken else [false, "%s didn't take the drop" % to_id]
+		why = "%s can't be dragged" % id
+	elif not is_instance_valid(to):
+		why = "no element %s on screen to drop on" % to_id
+	else:
+		var onto := to.get_global_transform_with_canvas() * (to.size / 2.0)
+		_push_motion(vp, pointer, onto, MOUSE_BUTTON_MASK_LEFT)
+		pointer = onto
+		var over := vp.gui_get_hovered_control()
+		if over == null:
+			why = "no control takes the pointer at the middle of %s (off the window, or it ignores the mouse)" % to_id
+		elif over != to and not to.is_ancestor_of(over):
+			why = "%s is covered by %s, where the drop would go" % [to_id, str(over.get_path())]
+		else:
+			_push_button(vp, MOUSE_BUTTON_LEFT, onto, false)
+			released = true
+			if not vp.gui_is_drag_successful():
+				why = "%s didn't take the drop" % to_id
+	if vp.gui_is_dragging() and vp.has_method("gui_cancel_drag"):
+		# By name: Godot 4.3 has no such method, and a direct call to it would stop this script from loading there.
+		vp.call("gui_cancel_drag")
+	if not released:
+		if vp.gui_is_dragging():
+			# An engine without gui_cancel_drag (4.3): let go off the viewport, where there is nothing to drop on.
+			_push_motion(vp, pointer, OFF_VIEWPORT, MOUSE_BUTTON_MASK_LEFT)
+			pointer = OFF_VIEWPORT
+		# Canceled, and off the control pressed: it isn't taken as a click.
+		_push_button(vp, MOUSE_BUTTON_LEFT, pointer, false, false, true)
+	return [true, {}] if why == "" else [false, why]
 
 
 func act(args: Dictionary) -> Array:
