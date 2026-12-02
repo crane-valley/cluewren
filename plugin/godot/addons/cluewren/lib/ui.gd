@@ -58,43 +58,46 @@ func _owner_name(n: Node) -> String:
 	return "Screen"
 
 
+## Whether ui_act counts a control as on screen, for the listing, for an id used later and for the HUD detector alike:
+## drawn as the engine draws it, not fully transparent, and on its viewport.
 func on_screen(c: Control) -> bool:
-	if not c.is_visible_in_tree():
-		return false
-	var a := 1.0
-	var x: Node = c
-	while x:
-		if x is CanvasItem:
-			a *= x.modulate.a
-			if x == c:
-				a *= x.self_modulate.a
-		x = x.get_parent()
-	if a <= 0.01:
+	if not _drawn(c) or _alpha(c) <= 0.01:
 		return false
 	var vp := c.get_viewport()
 	var rect := Rect2(c.get_global_transform_with_canvas().origin, c.size * c.get_global_transform_with_canvas().get_scale())
 	return vp.get_visible_rect().intersects(rect, true) or c.size == Vector2.ZERO
 
 
-## Whether a node keeps what is under it off the screen: hidden itself, or the addon's own node.
-func _hides(n: Node) -> bool:
-	if n == host:
-		return true
-	return (n is CanvasItem or n is CanvasLayer or n is Window) and not n.visible
-
-
-## Whether ui_act counts a control as on screen, for the listing and for an id used later alike. Every node above it is
-## asked, across viewports: the engine stops a CanvasItem's visibility at a SubViewport, so a control in one shown by a
-## hidden SubViewportContainer still reports itself visible.
-func _shown(c) -> bool:
-	if not (is_instance_valid(c) and c is Control and c.is_inside_tree() and on_screen(c)):
+## The engine's own visibility (CanvasItem in 4.3 and 4.7): it follows CanvasItem parents and stops at a CanvasLayer
+## (that layer's own visible), at a Window (its own) and at any other node. It also stops at a SubViewport, whose controls
+## a player sees only through the SubViewportContainer that shows it, so that container is asked as well.
+static func _drawn(c: CanvasItem) -> bool:
+	if not c.is_visible_in_tree():
 		return false
-	var x: Node = c
-	while x:
-		if _hides(x):
-			return false
-		x = x.get_parent()
+	var vp := c.get_viewport()
+	if vp is SubViewport and vp.get_parent() is SubViewportContainer:
+		return _drawn(vp.get_parent())
 	return true
+
+
+## Modulate along the chain the engine draws a CanvasItem in: its CanvasItem parents, up to a top_level item, a
+## CanvasLayer or any other node, and through the SubViewportContainer that shows a SubViewport.
+static func _alpha(c: CanvasItem) -> float:
+	var a := c.self_modulate.a
+	var x: CanvasItem = c
+	while true:
+		a *= x.modulate.a
+		if x.top_level or not x.get_parent() is CanvasItem:
+			break
+		x = x.get_parent()
+	var vp := c.get_viewport()
+	if vp is SubViewport and vp.get_parent() is SubViewportContainer:
+		a *= _alpha(vp.get_parent())
+	return a
+
+
+func _shown(c) -> bool:
+	return is_instance_valid(c) and c is Control and c.is_inside_tree() and not host.is_ancestor_of(c) and on_screen(c)
 
 
 func _controls() -> Array:
@@ -103,7 +106,7 @@ func _controls() -> Array:
 	_stack.append(host.get_tree().root)
 	while _stack.size() > 0:
 		var n: Node = _stack.pop_back()
-		if _hides(n):
+		if n == host:
 			continue
 		for i in range(n.get_child_count() - 1, -1, -1):
 			_stack.append(n.get_child(i))
