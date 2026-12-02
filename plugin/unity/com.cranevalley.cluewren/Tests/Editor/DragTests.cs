@@ -83,7 +83,8 @@ namespace Cluewren.Tests
         }
 
         [UnityTest]
-        public IEnumerator AnItemDraggedOntoABagMovesThereThroughEachHandlerOnce()
+        public IEnumerator AnItemDraggedOntoABagMovesThereThroughEachHandlerOnce(
+            [Values(RenderMode.ScreenSpaceOverlay, RenderMode.ScreenSpaceCamera)] RenderMode mode)
         {
             yield return new EnterPlayMode();
             var sent = new List<string>();
@@ -96,7 +97,9 @@ namespace Cluewren.Tests
                 client.TestConnected(true);
                 new GameObject("DragEvents", typeof(EventSystem));
                 var canvas = new GameObject("DragCanvas", typeof(Canvas), typeof(GraphicRaycaster));
-                canvas.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
+                canvas.GetComponent<Canvas>().renderMode = mode;
+                if (mode == RenderMode.ScreenSpaceCamera)
+                    canvas.GetComponent<Canvas>().worldCamera = new GameObject("DragCamera", typeof(Camera)).GetComponent<Camera>();
                 var slot = Element<Button>(canvas.transform, "Slot", -200);
                 var bag = Element<Selectable>(canvas.transform, "Bag", 200);
                 var potion = new GameObject("Potion", typeof(RectTransform));

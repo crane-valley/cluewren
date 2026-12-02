@@ -10,7 +10,10 @@ param(
     [switch] $AllowSkip,
     # Unreal only: its tests that need a game Slate paints (Cluewren.Rendered), in an editor that renders, instead of the
     # others under -nullrhi. Its windows open on this desktop.
-    [switch] $Rendered
+    [switch] $Rendered,
+    # Godot and Unity: the game in a window that renders, Godot without --headless and the Unity editor without
+    # -batchmode, so its Game view is drawn. Their windows open on this desktop.
+    [switch] $Windowed
 )
 
 $ErrorActionPreference = 'Stop'
@@ -86,7 +89,8 @@ function Test-Godot([string] $folder) {
     $project = Join-Path $folder 'project'
     Copy-Source 'plugin/godot' $project
     $log = Join-Path $folder 'godot.log'
-    $code = Invoke-Tool $Godot "--headless --path `"$project`" --log-file `"$log`" -s res://tests/rc_test.gd"
+    $display = if ($Windowed) { '' } else { '--headless ' }
+    $code = Invoke-Tool $Godot "$display--path `"$project`" --log-file `"$log`" -s res://tests/rc_test.gd"
     $lines = if (Test-Path -LiteralPath $log -PathType Leaf) { @(Get-Content -LiteralPath $log) } else { @() }
     $problems = [System.Collections.Generic.List[string]]::new()
     if ($code -ne 0) {
@@ -143,7 +147,8 @@ function Test-Unity([string] $folder) {
     Write-Text (Join-Path $project 'Packages/manifest.json') ($manifest | ConvertTo-Json -Depth 4)
     $results = Join-Path $folder 'results.xml'
     $log = Join-Path $folder 'editor.log'
-    $code = Invoke-Tool $editor ("-batchmode -projectPath `"$project`" -runTests -testPlatform EditMode " +
+    $batch = if ($Windowed) { '' } else { '-batchmode ' }
+    $code = Invoke-Tool $editor ("$batch-projectPath `"$project`" -runTests -testPlatform EditMode " +
         "-assemblyNames Cluewren.Tests -testResults `"$results`" -logFile `"$log`"")
     $problems = [System.Collections.Generic.List[string]]::new()
     if ($code -ne 0) {
