@@ -417,7 +417,7 @@ const CANCELED_THERE_4_3 := ["motion", "press", "motion", "motion", "motion", "r
 ## The version cut the plugin makes (ui.gd): from Godot 4.4 the engine drops in a SubViewport where the pointer it is given
 ## is, and can cancel a drag.
 static func _since_4_4() -> bool:
-	return Engine.get_version_info().minor >= 4
+	return load("res://addons/cluewren/lib/ui.gd")._since_4_4()
 
 
 static func _scripted(source: String) -> GDScript:
@@ -610,7 +610,87 @@ static func viewport_drags(test, game: Game, ui: Control, watcher) -> void:
 		and str(drawn[0].get("error", "")).contains("SubViewport") and watcher.seen.is_empty() and drawn_slot.ends.is_empty(),
 		[game.sent, watcher.seen])
 	test.expect("drag", "and these log no error", test._errors.count() == errors)
+	edge_drags(test, game, ui, watcher, hud_to)
 	win.free()
+
+
+const REMOVER := """extends ColorRect
+var victim: Node
+var ends := []
+func _get_drag_data(_at):
+	if victim != null and victim.is_inside_tree():
+		victim.get_parent().remove_child(victim)
+	set_drag_preview(Label.new())
+	return "potion"
+func _notification(what):
+	if what == NOTIFICATION_DRAG_END:
+		ends.append(is_drag_successful())
+"""
+
+
+## Edges of what a drag reaches: slots flush with an embedded Window's right edge and corner (beyond them is the window's
+## resize band, which keeps the pointer), a Window whose node parent is a SubViewport drawn as a texture (the game's
+## window embeds it), a target the game takes out of the tree while the drag starts, and a secret LineEdit.
+static func edge_drags(test, game: Game, ui: Control, watcher, hud_to) -> void:
+	var bag := Window.new()
+	bag.name = "Edge"
+	bag.position = Vector2i(250, 120)
+	bag.size = Vector2i(200, 100)
+	test.root.add_child(bag)
+	var right = _control(bag, ColorRect.new(), "Right", SLOT, Vector2(160, 10), Vector2(40, 40))
+	var corner = _control(bag, ColorRect.new(), "Corner", SLOT, Vector2(160, 60), Vector2(40, 40))
+	var texture := ui.get_node("Texture")
+	var held := Window.new()
+	held.name = "Held"
+	held.position = Vector2i(560, 300)
+	held.size = Vector2i(150, 60)
+	texture.add_child(held)
+	var held_slot = _control(held, ColorRect.new(), "Slot", SLOT, Vector2(10, 10), Vector2(40, 40))
+	var pocket := Window.new()
+	pocket.name = "Pocket"
+	pocket.position = Vector2i(250, 260)
+	pocket.size = Vector2i(150, 60)
+	ui.get_node("Box/Sub").add_child(pocket)
+	var pocket_slot = _control(pocket, ColorRect.new(), "Slot", SLOT, Vector2(10, 10), Vector2(40, 40))
+	var errors: int = test._errors.count()
+	for drag in [["/root/Edge/Right", right, "a slot flush with an embedded Window's right edge"],
+			["/root/Edge/Corner", corner, "a slot in an embedded Window's bottom-right corner"],
+			["/root/DragUI/Box/Sub/Pocket/Slot", pocket_slot, "a slot in a Window whose node parent is a SubViewport (embedded in the game's window)"]]:
+		var said := _ask(game, "ui_act", {"id": drag[0], "action": "drag", "to": "/root/DragUI/HudTo"})
+		test.expect("drag", "%s is dragged" % drag[2], _ok(said) and drag[1].ends == [true] and hud_to.dropped.back() == "potion"
+			and not test.root.gui_is_dragging(), [game.sent, drag[1].ends])
+	watcher.seen.clear()
+	var untold := _ask(game, "ui_act", {"id": "/root/DragUI/Texture/Held/Slot", "action": "drag", "to": "/root/DragUI/HudTo"})
+	test.expect("drag", "a slot in a Window under a SubViewport drawn as a texture is answered 400 saying so, with no input",
+		_status(untold) == 400 and str(untold[0].get("error", "")).contains("texture") and watcher.seen.is_empty()
+		and held_slot.ends.is_empty(), [game.sent, watcher.seen])
+	var victim = _control(ui, ColorRect.new(), "Victim", TARGET, Vector2(620, 520), Vector2(40, 40))
+	var remover = _control(ui, ColorRect.new(), "Remover", REMOVER, Vector2(700, 520), Vector2(40, 40))
+	remover.victim = victim
+	watcher.seen.clear()
+	var gone := _ask(game, "ui_act", {"id": "/root/DragUI/Remover", "action": "drag", "to": "/root/DragUI/Victim"})
+	test.expect("drag", "a target the game takes out of the tree while the drag starts is answered 400",
+		_status(gone) == 400 and str(gone[0].get("error", "")).contains("no element"), game.sent)
+	test.expect("drag", "with no engine error, the press let go and no drag left", test._errors.count() == errors
+		and watcher.seen.back() == "release" and not test.root.gui_is_dragging() and remover.ends == [false]
+		and victim.dropped.is_empty(), [watcher.seen, remover.ends])
+	victim.free()
+	var secret := LineEdit.new()
+	secret.name = "Secret"
+	secret.secret = true
+	secret.position = Vector2(620, 460)
+	secret.size = Vector2(160, 30)
+	secret.text = "hunter2"
+	ui.add_child(secret)
+	secret.select_all()
+	watcher.seen.clear()
+	var hidden_text := _ask(game, "ui_act", {"id": "/root/DragUI/Secret", "action": "drag", "to": "/root/DragUI/HudTo"})
+	test.expect("drag", "a secret LineEdit is answered 400 before any press", _status(hidden_text) == 400
+		and watcher.seen == ["motion"] and secret.has_selection() and not secret.has_focus(), [game.sent, watcher.seen])
+	test.expect("drag", "and these edges log no error", test._errors.count() == errors)
+	bag.free()
+	held.free()
+	pocket.free()
 
 
 ## view and watch name the meshes they see: a mesh the game lets go of is freed all the same.
