@@ -410,6 +410,14 @@ func _input(event):
 		seen.append("motion")
 """
 const DROPPED_THERE := ["motion", "press", "motion", "motion", "release"]
+# (Godot 4.3 has no gui_cancel_drag: a drag the plugin ends is let go off the window, one move later)
+const CANCELED_THERE_4_3 := ["motion", "press", "motion", "motion", "motion", "release"]
+
+
+## The version cut the plugin makes (ui.gd): from Godot 4.4 the engine drops in a SubViewport where the pointer it is given
+## is, and can cancel a drag.
+static func _since_4_4() -> bool:
+	return Engine.get_version_info().minor >= 4
 
 
 static func _scripted(source: String) -> GDScript:
@@ -473,7 +481,8 @@ static func drag(test) -> void:
 		and str(hidden[0].get("error", "")).contains("/root/DragUI/Cover"), game.sent)
 	test.expect("drag", "and nothing is dropped, the item stays and the press is let go", covered.dropped.is_empty()
 		and cover.dropped.is_empty() and slot.ends == [true, false, false] and slot.item == "potion"
-		and watcher.seen == DROPPED_THERE and not test.root.gui_is_dragging(), [slot.ends, watcher.seen])
+		and watcher.seen == (DROPPED_THERE if _since_4_4() else CANCELED_THERE_4_3) and not test.root.gui_is_dragging(),
+		[slot.ends, watcher.seen])
 	watcher.seen.clear()
 	var plain := _ask(game, "ui_act", {"id": "/root/DragUI/Buy", "action": "drag", "to": "/root/DragUI/To"})
 	test.expect("drag", "a button with nothing to drag is answered 400 before any press", _status(plain) == 400
@@ -581,6 +590,11 @@ static func viewport_drags(test, game: Game, ui: Control, watcher) -> void:
 			["/root/DragUI/IconSlot", "/root/DragUI/HudTo", icon, hud_to, "from a control whose child gives the data"]]:
 		watcher.seen.clear()
 		var said := _ask(game, "ui_act", {"id": drag[0], "action": "drag", "to": drag[1]})
+		if drag[2] == inner_slot and not _since_4_4():
+			test.expect("drag", "on Godot 4.3 a drag in a SubViewport is answered 400 saying so, with no input", _status(said) == 400
+				and str(said[0].get("error", "")).contains("SubViewport") and watcher.seen.is_empty() and inner_slot.ends.is_empty(),
+				[game.sent, watcher.seen])
+			continue
 		test.expect("drag", "a drag %s is dropped on its target" % drag[4], _ok(said) and drag[3].dropped.size() > 0
 			and drag[3].dropped.back() == "potion" and drag[2].ends == [true] and drag[2].item == null
 			and not test.root.gui_is_dragging(), [game.sent, drag[3].dropped, drag[2].ends])
