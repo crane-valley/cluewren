@@ -229,12 +229,10 @@ namespace
 
 	FPointerEvent Pointer(const FGeometry& Geometry, const FKey& Button, bool bDown)
 	{
+		// Before 5.8 an event keeps a pointer to the pressed buttons it is given, and handlers may keep a copy of it.
+		static const FTouchKeySet Right(EKeys::RightMouseButton);
 		const FVector2D At = Geometry.GetAbsolutePositionAtCoordinates(FVector2D(0.5, 0.5));
-		TSet<FKey> Pressed;
-		if (bDown)
-		{
-			Pressed.Add(Button);
-		}
+		const TSet<FKey>& Pressed = !bDown ? FTouchKeySet::EmptySet : Button == EKeys::RightMouseButton ? Right : FTouchKeySet::StandardSet;
 		return FPointerEvent(0, At, At, Pressed, Button, 0.f, FModifierKeysState());
 	}
 

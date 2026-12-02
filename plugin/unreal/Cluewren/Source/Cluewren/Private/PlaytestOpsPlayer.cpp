@@ -288,7 +288,7 @@ namespace
 		Slate.UsePlatformCursorForCursorUser(false);
 		bFauxCursor = true;
 		Slate.SetCursorPos(Screen);
-		const FPointerEvent Moved(0, Screen, FVector2D(Geometry.LocalToAbsolute(FVector2f(Before))), TSet<FKey>(), EKeys::Invalid, 0.f, FModifierKeysState());
+		const FPointerEvent Moved(0, Screen, FVector2D(Geometry.LocalToAbsolute(FVector2f(Before))), FTouchKeySet::EmptySet, EKeys::Invalid, 0.f, FModifierKeysState());
 		Viewport->OnMouseMove(Geometry, Moved);
 		// A game can tell the mouse is in use only from its axes (Cropout's BP_PC does), and the viewport sends those
 		// only while it has captured the mouse.
