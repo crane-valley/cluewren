@@ -399,8 +399,10 @@ before any input   the button under the source's middle clicks on the press or i
                    not a UMG Button, is not recognized and is pressed
 before any input   no room in the game's window to move past the drag distance from the source's middle
 after the press    nothing under the source's middle asked to detect a drag, or it gave no drag operation ("can't
-                   be dragged"); the press is let go off the source and off the widget that captured it, or, with no
-                   room for that, where it was pressed after the capture is taken away, so a button doesn't click
+                   be dragged"); the widget that captured the press loses the capture (a button lets go without
+                   clicking) and the release reaches no widget, so nothing clicks on it; when the game's own view
+                   took the press, it gets the release there, as from the mouse ("can't be dragged: the game under
+                   its middle took the press, and the release")
 after the press    the source left the screen when the pointer came over it or when pressed; the game stopped or its
                    window closed (no release is sent then)
 after the press    the drag was canceled by the game, or the target left the screen or another widget came over it

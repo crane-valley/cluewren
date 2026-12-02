@@ -80,6 +80,22 @@ protected:
 };
 
 UCLASS()
+class UCluewrenTestPresser : public UCluewrenTestBox
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY()
+	int32 Presses = 0;
+	UPROPERTY()
+	int32 Ups = 0;
+
+protected:
+	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+	virtual FReply NativeOnMouseButtonUp(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+};
+
+UCLASS()
 class UCluewrenTestRefuser : public UCluewrenTestBox
 {
 	GENERATED_BODY()

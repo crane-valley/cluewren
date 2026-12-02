@@ -82,7 +82,7 @@ namespace
 
 	struct FShown
 	{
-		TWeakObjectPtr<UUserWidget> Source, Panel, Refuser, Holder, Filler;
+		TWeakObjectPtr<UUserWidget> Source, Panel, Refuser, Holder, Filler, Presser, Neighbour;
 		int32 Frames = 0;
 	};
 }
@@ -108,7 +108,8 @@ bool FCluewrenRenderedDragTest::RunTest(const FString& Parameters)
 	UClass* Panel = FindFirstObject<UClass>(TEXT("CluewrenTestPanel"), EFindFirstObjectOptions::NativeFirst);
 	UClass* Refuser = FindFirstObject<UClass>(TEXT("CluewrenTestRefuser"), EFindFirstObjectOptions::NativeFirst);
 	UClass* Holder = FindFirstObject<UClass>(TEXT("CluewrenTestButtonHolder"), EFindFirstObjectOptions::NativeFirst);
-	if (!Source || !Slot || !Panel || !Refuser || !Holder)
+	UClass* Presser = FindFirstObject<UClass>(TEXT("CluewrenTestPresser"), EFindFirstObjectOptions::NativeFirst);
+	if (!Source || !Slot || !Panel || !Refuser || !Holder || !Presser)
 	{
 		AddError(TEXT("the test widgets are missing: run it through eng/test-plugins.ps1 -Rendered"));
 		return false;
@@ -116,10 +117,11 @@ bool FCluewrenRenderedDragTest::RunTest(const FString& Parameters)
 	UClass* SourceBlueprint = WithBlueprint(Source, TEXT("WBP_DragSource"));
 	UClass* SlotBlueprint = WithBlueprint(Slot, TEXT("WBP_DragSlot"));
 	UClass* RefuserBlueprint = WithBlueprint(Refuser, TEXT("WBP_DragRefuser"));
+	UClass* PresserBlueprint = WithBlueprint(Presser, TEXT("WBP_DragPresser"));
 
 	const TSharedRef<FShown> Shown = MakeShared<FShown>();
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
-	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Shown, SourceBlueprint, SlotBlueprint, RefuserBlueprint, Panel, Holder]()
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Shown, SourceBlueprint, SlotBlueprint, RefuserBlueprint, PresserBlueprint, Panel, Holder]()
 	{
 		UWorld* World = GEditor->PlayWorld;
 		APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
@@ -140,13 +142,21 @@ bool FCluewrenRenderedDragTest::RunTest(const FString& Parameters)
 				Before(Widget);
 			}
 			Widget->AddToViewport();
-			Widget->SetPositionInViewport(At, true);
+			// In the viewport's DPI-scaled units, as the sizes are: the presser and its neighbour must touch.
+			Widget->SetPositionInViewport(At, false);
 			Widget->SetDesiredSizeInViewport(Size);
 			return Widget;
 		};
 		Shown->Source = Show(SourceBlueprint, FVector2D(60, 60), FVector2D(140, 70));
 		Shown->Refuser = Show(RefuserBlueprint, FVector2D(320, 60), FVector2D(140, 70));
 		Shown->Holder = Show(Holder, FVector2D(320, 220), FVector2D(140, 70));
+		// Right above the presser: where a press let go off it toward the refuser used to be released.
+		Shown->Presser = Show(PresserBlueprint, FVector2D(340, 360), FVector2D(100, 50));
+		Shown->Neighbour = Show(Holder, FVector2D(340, 300), FVector2D(100, 60));
+		if (UButton* Next = Cast<UButton>(Field(Shown->Neighbour.Get(), TEXT("Button"))))
+		{
+			Next->SetClickMethod(EButtonClickMethod::MouseUp);
+		}
 		Shown->Panel = Show(Panel, FVector2D(60, 220), FVector2D(220, 120), [SlotBlueprint](UUserWidget* Widget)
 		{
 			FindFProperty<FClassProperty>(Widget->GetClass(), TEXT("SlotClass"))->SetObjectPropertyValue_InContainer(Widget, SlotBlueprint);
@@ -204,6 +214,16 @@ bool FCluewrenRenderedDragTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("the button let go"), Button && !Button->IsPressed());
 		TestEqual(TEXT("drops offered after a press that dragged nothing"), Int(Shown->Refuser.Get(), TEXT("Offered")), 1);
 		Clean(TEXT("a press that dragged nothing"));
+
+		const FString Kept = Drag(World, TEXT("WBP_DragPresser"), TEXT("WBP_DragRefuser"));
+		TestTrue(TEXT("a widget that takes the press without a drag answers \"can't be dragged\": ") + Kept, Kept.EndsWith(TEXT("can't be dragged")));
+		TestEqual(TEXT("presses the widget took"), Int(Shown->Presser.Get(), TEXT("Presses")), 1);
+		TestEqual(TEXT("releases sent to the widget pressed"), Int(Shown->Presser.Get(), TEXT("Ups")), 0);
+		TestEqual(TEXT("clicks on the next button, which clicks on release"), Int(Shown->Neighbour.Get(), TEXT("Clicks")), 0);
+		const UButton* Next = Cast<UButton>(Field(Shown->Neighbour.Get(), TEXT("Button")));
+		TestTrue(TEXT("the next button is not pressed"), Next && !Next->IsPressed());
+		TestEqual(TEXT("drops offered after a press without a drag"), Int(Shown->Refuser.Get(), TEXT("Offered")), 1);
+		Clean(TEXT("a press without a drag next to a button"));
 
 		UButton* Clicker = const_cast<UButton*>(Button);
 		Clicker->SetClickMethod(EButtonClickMethod::MouseDown);

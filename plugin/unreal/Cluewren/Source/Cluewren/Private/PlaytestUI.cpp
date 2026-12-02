@@ -435,7 +435,6 @@ namespace
 		};
 		const FSlateRect Inside = Window->GetClientRectInScreen().InsetBy(FMargin(2.f));
 		FVector2D Start, End;
-		FSlateRect Bounds;
 		{
 			// Not held past the checks: a widget the game removes during the drag must drop out of Slate's paths.
 			const TSharedPtr<SWidget> Source = From.Slate.Pin();
@@ -446,7 +445,6 @@ namespace
 			}
 			Start = MiddleOf(*Source);
 			End = MiddleOf(*Target);
-			Bounds = Source->GetCachedGeometry().GetLayoutBoundingRect();
 			const FWidgetPath AtStart = Under(Start);
 			if (!Holds(AtStart, Source.Get()))
 			{
@@ -552,53 +550,47 @@ namespace
 		};
 		const FString Stopped = TEXT("drag: the game stopped or its window closed during the drag");
 
-		// A press nothing dragged is let go off the widget that has it, as a player cancels one: a captor (a button)
-		// has lost the hover by then and doesn't click. With no room off it, the captor loses the capture first, and an
-		// SButton lets go of a press without clicking (OnMouseCaptureLost).
-		auto LetGo = [&](const FVector2D& Was)
+		// A press nothing dragged is let go with no widget but the one pressed acting on it: a release over another one
+		// could click it (a button that clicks on release does without a press). The captor loses the capture first, and
+		// a captured SButton lets go of its press then without clicking (OnMouseCaptureLost); a widget that took the press
+		// without capturing has no pressed state of the engine's (SObjectWidget only forwards the press). The release
+		// itself goes to the game's window alone, whose OnMouseButtonUp does nothing without a capture: Slate ends the
+		// press there, a drag detection the press armed included. When the game itself took the press (its viewport),
+		// it gets the release there, as from the mouse, or its button would stay down.
+		auto LetGo = [&](const FVector2D& At, const TSharedPtr<SWidget>& Pressed)
 		{
-			FSlateRect Avoid = Bounds;
-			const FWidgetPath Captor = User->GetCaptorPath(Index);
-			if (Captor.IsValid())
+			if (!Alive() || !Window->IsVisible() || !Window->IsScreenspaceMouseWithin(At))
 			{
-				const FSlateRect Kept = Captor.GetLastWidget()->GetCachedGeometry().GetLayoutBoundingRect();
-				Avoid = FSlateRect(FMath::Min(Avoid.Left, Kept.Left), FMath::Min(Avoid.Top, Kept.Top),
-					FMath::Max(Avoid.Right, Kept.Right), FMath::Max(Avoid.Bottom, Kept.Bottom));
+				return false;
 			}
-			for (const FVector2D& Way : Ways)
+			// Cut from the hit test itself: FWidgetPath::GetPathDownTo keeps only Visible widgets, and a path's root (a
+			// window) or the user widgets in it can be hit-test invisible.
+			TArray<FWidgetAndPointer> Hit = Window->GetHittestGrid().GetBubblePath(At, Slate.GetCursorRadius(), false, UserIndex);
+			if (Hit.Num() == 0)
 			{
-				double Exit = TNumericLimits<double>::Max();
-				for (int32 Axis = 0; Axis < 2; ++Axis)
-				{
-					const double D = Way[Axis];
-					if (!FMath::IsNearlyZero(D))
-					{
-						const double Edge = Axis == 0 ? (D > 0.0 ? Avoid.Right : Avoid.Left) : (D > 0.0 ? Avoid.Bottom : Avoid.Top);
-						Exit = FMath::Min(Exit, (Edge - Start[Axis]) / D);
-					}
-				}
-				const FVector2D Off = Start + Way * (Exit + 2.0);
-				if (Contains(Inside, Off) && !Contains(Avoid, Off))
-				{
-					Slate.RoutePointerMoveEvent(Under(Off), Event(Off, Was, Held, EKeys::Invalid), false);
-					const FWidgetPath At = Under(Off);
-					// Without a captor, an empty path makes Slate look under the user's real cursor, another window maybe.
-					if (Alive() && (User->HasCapture(Index) || At.IsValid()))
-					{
-						Slate.RoutePointerUpEvent(At, Event(Off, Off, Free, EKeys::LeftMouseButton));
-					}
-					return;
-				}
+				return false;
+			}
+			const TSharedPtr<SViewport> Game = Shown.Pin();
+			const int32 GameAt = Game.IsValid() && Pressed == StaticCastSharedPtr<SWidget>(Game)
+				? Hit.IndexOfByPredicate([&Game](const FWidgetAndPointer& One) { return &One.Widget.Get() == Game.Get(); })
+				: INDEX_NONE;
+			if (GameAt != INDEX_NONE)
+			{
+				Slate.RoutePointerUpEvent(FWidgetPath(MakeArrayView(Hit.GetData(), GameAt + 1)), Event(At, At, Free, EKeys::LeftMouseButton));
+				return true;
 			}
 			if (User->HasCapture(Index))
 			{
 				User->ReleaseCapture(Index);
 			}
-			const FWidgetPath At = Under(Start);
-			if (Alive() && At.IsValid())
-			{
-				Slate.RoutePointerUpEvent(At, Event(Start, Was, Free, EKeys::LeftMouseButton));
-			}
+			Slate.RoutePointerUpEvent(FWidgetPath(MakeArrayView(Hit.GetData(), 1)), Event(At, At, Free, EKeys::LeftMouseButton));
+			return false;
+		};
+		auto CantDrag = [&](const FVector2D& At, const TSharedPtr<SWidget>& Pressed)
+		{
+			return LetGo(At, Pressed)
+				? FString::Printf(TEXT("%s can't be dragged: the game under its middle took the press, and the release"), *From.Id)
+				: FString::Printf(TEXT("%s can't be dragged"), *From.Id);
 		};
 
 		Slate.RoutePointerMoveEvent(Under(Start), Event(Start, Start, Free, EKeys::Invalid), false);
@@ -611,20 +603,20 @@ namespace
 		{
 			return FString::Printf(TEXT("%s left the screen when the pointer came over it: %s is under its middle"), *From.Id, *InFront(AtStart));
 		}
-		const bool bDetecting = Slate.RoutePointerDownEvent(AtStart, Event(Start, Start, Held, EKeys::LeftMouseButton)).GetDetectDragRequest().IsValid();
+		const FReply Press = Slate.RoutePointerDownEvent(AtStart, Event(Start, Start, Held, EKeys::LeftMouseButton));
+		const TWeakPtr<SWidget> Pressed = Press.IsEventHandled() ? Press.GetHandler() : nullptr;
 		if (!Alive())
 		{
 			return Stopped;
 		}
 		if (!Holds(Under(Start), From.Slate.Pin().Get()))
 		{
-			LetGo(Start);
+			LetGo(Start, Pressed.Pin());
 			return FString::Printf(TEXT("%s left the screen when pressed"), *From.Id);
 		}
-		if (!bDetecting)
+		if (!Press.GetDetectDragRequest().IsValid())
 		{
-			LetGo(Start);
-			return FString::Printf(TEXT("%s can't be dragged"), *From.Id);
+			return CantDrag(Start, Pressed.Pin());
 		}
 		Slate.RoutePointerMoveEvent(Under(Past), Event(Past, Start, Held, EKeys::Invalid), false);
 		if (!Alive())
@@ -633,8 +625,7 @@ namespace
 		}
 		if (!User->IsDragDropping())
 		{
-			LetGo(Past);
-			return FString::Printf(TEXT("%s can't be dragged"), *From.Id);
+			return CantDrag(Past, Pressed.Pin());
 		}
 		Slate.RoutePointerMoveEvent(Under(End), Event(End, Past, Held, EKeys::Invalid), false);
 		if (!Alive())

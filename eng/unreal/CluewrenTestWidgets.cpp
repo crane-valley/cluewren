@@ -68,6 +68,18 @@ bool UCluewrenTestPanel::NativeOnDrop(const FGeometry& InGeometry, const FDragDr
 	return true;
 }
 
+FReply UCluewrenTestPresser::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	++Presses;
+	return FReply::Handled();
+}
+
+FReply UCluewrenTestPresser::NativeOnMouseButtonUp(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	++Ups;
+	return FReply::Handled();
+}
+
 bool UCluewrenTestRefuser::NativeOnDrop(const FGeometry& InGeometry, const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation)
 {
 	++Offered;
