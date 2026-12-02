@@ -47,6 +47,11 @@ Reads (privileged: any object, any property):
   `await game.UiAct(new { id = ..., action = "click" })`: action is click, right_click, double_click, set or drag, with
   value, text, option, or to (the id to drop on, for drag). Acts on one as the player's mouse would (ids are from the
   latest Ui() listing). Open menus with their key first (from the input mappings), then list and click.
+  On Godot a drag's target is told the position of the user's real pointer, not of the drop: a target that places a
+  drop by its position (a grid inventory) can put it in the wrong place or fail during a UiAct drag, which is no
+  evidence against the game. A drag the plugin can't make (the window doesn't embed subwindows, a UI drawn as a
+  texture, a covered source, nothing to drag under the source's middle) is answered 400 with the reason, before any
+  press.
 - `await game.Batch(() => game.Pose(), () => game.Get(door, "Open"))`: many reads at once, resolved in one game
   frame. Up to seven reads of different types give a tuple of `Read<T>`; a list of `Func<ValueTask<T>>` gives a `Read<T>[]`.
   A failed read comes back as a `Read<T>` with `.Ok` false and `.Error` set; `.Value`, or using it as a `T`, throws that
