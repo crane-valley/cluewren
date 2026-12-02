@@ -340,15 +340,28 @@ pose       (harness)  {} -> the player's position, eye, rotation, velocity, on-g
 movement   (harness)  {} -> the character's movement numbers (walk speed, jump height, gravity, capsule, ...)
 ```
 
-A Godot `ui_act` drag goes through the viewport as the mouse makes one: a press on the source, a move past the drag
-threshold, a move to the target's middle and a release there; the engine drops on the control under that point and
-tells the source whether the drop was taken. A control that can't start a drag is answered 400 without any input: one
-with no `_get_drag_data` on it or on the parents the engine asks (drag forwarding is not seen), other than the engine's
-own drag sources with something to drag (selected text in a LineEdit, TextEdit or RichTextLabel, a TabBar that
-rearranges its tabs). A game whose window doesn't embed subwindows (the project setting
-display/window/subwindows/embed_subwindows off) is answered 400 without any input too, since the engine then drops
-under the system pointer. A target under another control is answered 400 naming that control. On Godot 4.7.2 the
-position the target's `_can_drop_data` and `_drop_data` are given is the system pointer's, not the target's middle.
+A Godot `ui_act` drag is made as the mouse makes one, every event going into the game's window: a move to the source's
+middle, a press, a move past the drag threshold, a move to the target's middle and a release there. The engine drops on
+the control under that point and tells the source whether the drop was taken. Source and target may each be in the
+game's window, in an embedded Window, or in a SubViewport shown by a SubViewportContainer (Godot 4.4 and later), the
+two in different ones too. Its limits, all answered 400:
+
+```text
+before any input   the window doesn't embed subwindows (display/window/subwindows/embed_subwindows off)
+before any input   source or target in a SubViewport no SubViewportContainer shows, in a window of its own, or
+                   (Godot 4.3) in a SubViewport
+before the press   another control is under the source's middle (named), or none is
+before the press   nothing there starts a drag: no _get_drag_data on the control under the middle or the parents the
+                   engine asks (drag forwarding is not seen); of the engine's own sources, a LineEdit only with all of
+                   its text selected, a TextEdit with selected text under the middle, a TabBar that rearranges its tabs
+                   with a tab under the middle (a RichTextLabel is not dragged)
+after the press    _get_drag_data gave nothing; the press is let go, canceled, off the control (a button that acts on
+                   the press has acted)
+after the press    another control is under the target's middle (named), or the target refused the drop
+```
+
+`_can_drop_data` and `_drop_data` are given the system pointer's position, not the target's middle: the engine reads
+the pointer itself, and the plugin doesn't move the user's cursor.
 
 A successful session start with an explicit map means that map is playing. A host that is already playing a
 different map may refuse the start; the caller can stop and start again with the requested map.

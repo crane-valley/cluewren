@@ -410,6 +410,14 @@ func _input(event):
 		seen.append("motion")
 """
 const DROPPED_THERE := ["motion", "press", "motion", "motion", "release"]
+# (Godot 4.3 has no gui_cancel_drag: a drag the plugin ends is let go off the window, one move later)
+const CANCELED_THERE_4_3 := ["motion", "press", "motion", "motion", "motion", "release"]
+
+
+## The version cut the plugin makes (ui.gd): from Godot 4.4 the engine drops in a SubViewport where the pointer it is given
+## is, and can cancel a drag.
+static func _since_4_4() -> bool:
+	return Engine.get_version_info().minor >= 4
 
 
 static func _scripted(source: String) -> GDScript:
@@ -473,16 +481,19 @@ static func drag(test) -> void:
 		and str(hidden[0].get("error", "")).contains("/root/DragUI/Cover"), game.sent)
 	test.expect("drag", "and nothing is dropped, the item stays and the press is let go", covered.dropped.is_empty()
 		and cover.dropped.is_empty() and slot.ends == [true, false, false] and slot.item == "potion"
-		and watcher.seen == DROPPED_THERE and not test.root.gui_is_dragging(), [slot.ends, watcher.seen])
+		and watcher.seen == (DROPPED_THERE if _since_4_4() else CANCELED_THERE_4_3) and not test.root.gui_is_dragging(),
+		[slot.ends, watcher.seen])
 	watcher.seen.clear()
 	var plain := _ask(game, "ui_act", {"id": "/root/DragUI/Buy", "action": "drag", "to": "/root/DragUI/To"})
-	test.expect("drag", "a button with nothing to drag is answered 400 and gets no input", _status(plain) == 400
-		and watcher.seen.is_empty() and button.presses == 0, [watcher.seen, button.presses])
+	test.expect("drag", "a button with nothing to drag is answered 400 before any press", _status(plain) == 400
+		and watcher.seen == ["motion"] and button.presses == 0, [watcher.seen, button.presses])
+	watcher.seen.clear()
 	var none := _ask(game, "ui_act", {"id": "/root/DragUI/Empty", "action": "drag", "to": "/root/DragUI/To"})
 	test.expect("drag", "a button whose _get_drag_data gives nothing is answered 400", _status(none) == 400, game.sent)
 	test.expect("drag", "and isn't pressed by the attempt, which is let go once", empty.presses == 0
 		and watcher.seen == ["motion", "press", "motion", "release"] and not test.root.gui_is_dragging(), [empty.presses, watcher.seen])
 	native_drags(test, game, ui, watcher)
+	viewport_drags(test, game, ui, watcher)
 	watcher.seen.clear()
 	to.accept = true
 	slot.item = "potion"
@@ -516,6 +527,18 @@ static func native_drags(test, game: Game, ui: Control, watcher) -> void:
 	plain.text = "nothing selected here"
 	ui.add_child(plain)
 	var text_target = _control(ui, ColorRect.new(), "TextTarget", TEXT_TARGET, Vector2(420, 400), Vector2(60, 30))
+	var part := LineEdit.new()
+	part.name = "Part"
+	part.position = Vector2(220, 440)
+	part.size = Vector2(160, 30)
+	part.text = "a potion for the road"
+	ui.add_child(part)
+	part.select(0, 3)
+	watcher.seen.clear()
+	var partly := _ask(game, "ui_act", {"id": "/root/DragUI/Part", "action": "drag", "to": "/root/DragUI/TextTarget"})
+	test.expect("drag", "a LineEdit whose selection may not be under its middle is answered 400 before any press",
+		_status(partly) == 400 and watcher.seen == ["motion"] and not part.has_focus() and part.get_selected_text() == "a p"
+		and text_target.dropped.is_empty(), [game.sent, watcher.seen, part.get_selected_text()])
 	edit.select_all()
 	watcher.seen.clear()
 	var dragged := _ask(game, "ui_act", {"id": "/root/DragUI/Edit", "action": "drag", "to": "/root/DragUI/TextTarget"})
@@ -526,9 +549,68 @@ static func native_drags(test, game: Game, ui: Control, watcher) -> void:
 	plain.caret_column = 3
 	var nothing := _ask(game, "ui_act", {"id": "/root/DragUI/Plain", "action": "drag", "to": "/root/DragUI/TextTarget"})
 	test.expect("drag", "a LineEdit with nothing selected is answered 400", _status(nothing) == 400, game.sent)
-	test.expect("drag", "and isn't pressed: no input, no focus taken, its caret where it was", watcher.seen.is_empty()
+	test.expect("drag", "and isn't pressed: no press, no focus taken, its caret where it was", watcher.seen == ["motion"]
 		and not plain.has_focus() and plain.caret_column == 3 and text_target.dropped.size() == 1,
 		[watcher.seen, plain.has_focus(), plain.caret_column])
+
+
+## A drag reaches what the game's window passes the mouse on to: a SubViewport shown by a SubViewportContainer and an
+## embedded Window, the source and the target in different ones too. What it can't reach, and a source another control
+## covers, is answered before any press.
+static func viewport_drags(test, game: Game, ui: Control, watcher) -> void:
+	var box := SubViewportContainer.new()
+	box.name = "Box"
+	box.stretch = true
+	box.position = Vector2(500, 20)
+	box.size = Vector2(280, 120)
+	ui.add_child(box)
+	var sub := SubViewport.new()
+	sub.name = "Sub"
+	box.add_child(sub)
+	var inner_slot = _control(sub, ColorRect.new(), "Slot", SLOT, Vector2(10, 10), Vector2(40, 40))
+	var inner_to = _control(sub, ColorRect.new(), "To", TARGET, Vector2(180, 10), Vector2(40, 40))
+	var win := Window.new()
+	win.name = "Bag"
+	win.position = Vector2i(500, 200)
+	win.size = Vector2i(200, 100)
+	test.root.add_child(win)
+	var bag_slot = _control(win, ColorRect.new(), "Slot", SLOT, Vector2(10, 10), Vector2(40, 40))
+	var hud_to = _control(ui, ColorRect.new(), "HudTo", TARGET, Vector2(500, 450), Vector2(40, 40))
+	var icon_slot = _control(ui, ColorRect.new(), "IconSlot", BESIDE, Vector2(20, 500), Vector2(40, 40))
+	var icon = _control(icon_slot, ColorRect.new(), "Icon", SLOT, Vector2.ZERO, Vector2(40, 40))
+	var covered_slot = _control(ui, ColorRect.new(), "UnderPopup", SLOT, Vector2(120, 500), Vector2(40, 40))
+	var popup = _control(ui, Button.new(), "Popup", BUTTON, Vector2(100, 480), Vector2(100, 80))
+	var texture := SubViewport.new()
+	texture.name = "Texture"
+	ui.add_child(texture)
+	var drawn_slot = _control(texture, ColorRect.new(), "Slot", SLOT, Vector2(10, 10), Vector2(40, 40))
+	var errors: int = test._errors.count()
+	for drag in [["/root/DragUI/Box/Sub/Slot", "/root/DragUI/Box/Sub/To", inner_slot, inner_to, "in a SubViewportContainer"],
+			["/root/Bag/Slot", "/root/DragUI/HudTo", bag_slot, hud_to, "from an embedded Window to the main window"],
+			["/root/DragUI/IconSlot", "/root/DragUI/HudTo", icon, hud_to, "from a control whose child gives the data"]]:
+		watcher.seen.clear()
+		var said := _ask(game, "ui_act", {"id": drag[0], "action": "drag", "to": drag[1]})
+		if drag[2] == inner_slot and not _since_4_4():
+			test.expect("drag", "on Godot 4.3 a drag in a SubViewport is answered 400 saying so, with no input", _status(said) == 400
+				and str(said[0].get("error", "")).contains("SubViewport") and watcher.seen.is_empty() and inner_slot.ends.is_empty(),
+				[game.sent, watcher.seen])
+			continue
+		test.expect("drag", "a drag %s is dropped on its target" % drag[4], _ok(said) and drag[3].dropped.size() > 0
+			and drag[3].dropped.back() == "potion" and drag[2].ends == [true] and drag[2].item == null
+			and not test.root.gui_is_dragging(), [game.sent, drag[3].dropped, drag[2].ends])
+		drag[3].dropped.clear()
+	watcher.seen.clear()
+	var hidden := _ask(game, "ui_act", {"id": "/root/DragUI/UnderPopup", "action": "drag", "to": "/root/DragUI/HudTo"})
+	test.expect("drag", "a source under another control is answered 400 naming it, before any press", _status(hidden) == 400
+		and str(hidden[0].get("error", "")).contains("/root/DragUI/Popup") and watcher.seen == ["motion"]
+		and popup.presses == 0 and covered_slot.ends.is_empty(), [game.sent, watcher.seen, popup.presses])
+	watcher.seen.clear()
+	var drawn := _ask(game, "ui_act", {"id": "/root/DragUI/Texture/Slot", "action": "drag", "to": "/root/DragUI/HudTo"})
+	test.expect("drag", "a source in a SubViewport no container shows is answered 400 saying so, with no input", _status(drawn) == 400
+		and str(drawn[0].get("error", "")).contains("SubViewport") and watcher.seen.is_empty() and drawn_slot.ends.is_empty(),
+		[game.sent, watcher.seen])
+	test.expect("drag", "and these log no error", test._errors.count() == errors)
+	win.free()
 
 
 ## view and watch name the meshes they see: a mesh the game lets go of is freed all the same.
