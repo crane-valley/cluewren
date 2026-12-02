@@ -351,8 +351,9 @@ before any input   source or target not on screen now ("no element <id> on scree
                    an id from a listing names the control on screen when it is used, hidden, removed and rebuilt
                    controls included)
 before any input   the window doesn't embed subwindows (display/window/subwindows/embed_subwindows off)
-before any input   source or target in a SubViewport no SubViewportContainer shows, in a Window under such a
-                   SubViewport, in a window of its own, or (Godot before 4.4) in a SubViewport
+before any input   source or target in a Window under a SubViewport no SubViewportContainer shows, in a window of
+                   its own, or (Godot before 4.4) in a SubViewport (a control in a SubViewport no container shows is
+                   drawn as a texture and is not on screen)
 before the press   the source left the tree when the pointer came over it
 before the press   another control is under the source's middle (named when it is the game window's), or none is
 before the press   nothing there starts a drag: no _get_drag_data on the control under the middle or the parents the

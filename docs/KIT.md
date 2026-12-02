@@ -51,6 +51,9 @@ Reads (privileged: any object, any property):
   click that rebuilds a list), list it again before acting on an id from an older listing. An id ending in #2, #3 is
   positional (the second or third control with that name, in screen order), so it can name another control once the
   screen changed.
+  On Godot a stock dialog's parts are listed under the dialog's name: <Dialog>.OK, <Dialog>.Cancel, an added button by
+  its text, and the message as <Dialog>.Text in Screen(). A UI drawn as a texture (on a 3D mesh, or a SubViewport no
+  SubViewportContainer shows) is not listed.
   On Godot a drag's target is told the position of the user's real pointer, not of the drop: a target that places a
   drop by its position (a grid inventory) can put it in the wrong place or fail during a UiAct drag, which is no
   evidence against the game. A drag the plugin can't make (the window doesn't embed subwindows, a UI drawn as a

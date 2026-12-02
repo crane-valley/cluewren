@@ -62,6 +62,7 @@ static func run(test) -> void:
 	stale_elements(test)
 	hidden_hosts(test)
 	visibility_chain(test)
+	dialogs(test)
 	meshes(test)
 	test.current_scene = null
 	scene.free()
@@ -609,8 +610,8 @@ static func viewport_drags(test, game: Game, ui: Control, watcher) -> void:
 		and popup.presses == 0 and covered_slot.ends.is_empty(), [game.sent, watcher.seen, popup.presses])
 	watcher.seen.clear()
 	var drawn := _ask(game, "ui_act", {"id": "/root/DragUI/Texture/Slot", "action": "drag", "to": "/root/DragUI/HudTo"})
-	test.expect("drag", "a source in a SubViewport no container shows is answered 400 saying so, with no input", _status(drawn) == 400
-		and str(drawn[0].get("error", "")).contains("SubViewport") and watcher.seen.is_empty() and drawn_slot.ends.is_empty(),
+	test.expect("drag", "a source in a SubViewport no container shows is not on screen: 400, with no input", _status(drawn) == 400
+		and str(drawn[0].get("error", "")).contains("no element") and watcher.seen.is_empty() and drawn_slot.ends.is_empty(),
 		[game.sent, watcher.seen])
 	test.expect("drag", "and these log no error", test._errors.count() == errors)
 	edge_drags(test, game, ui, watcher, hud_to)
@@ -889,6 +890,65 @@ static func visibility_chain(test) -> void:
 		test.expect("chain", "a button %s is not listed" % hidden[1], not listed.values().has(hidden[0]), listed.keys())
 	test.expect("chain", "with no error logged", test._errors.count() == errors)
 	for n in [player, ghost, closed, shut, gone]:
+		n.free()
+	test.root.size = window_size
+	game.free()
+
+
+## A stock dialog keeps its text and buttons in internal children, which a script's walk doesn't see: they are listed
+## under the dialog's name. A layer in a hidden Window and a SubViewport drawn as a texture are not on screen.
+static func dialogs(test) -> void:
+	var game := _game(test)
+	var window_size: Vector2i = test.root.size
+	test.root.size = Vector2i(800, 600)
+	var quit := ConfirmationDialog.new()
+	quit.name = "Quit"
+	quit.dialog_text = "Quit to menu?"
+	quit.add_button("Later", true, "later")
+	quit.exclusive = false
+	test.root.add_child(quit)
+	var heard := {"confirmed": 0, "canceled": 0}
+	quit.confirmed.connect(func(): heard.confirmed += 1)
+	quit.canceled.connect(func(): heard.canceled += 1)
+	var own := AcceptDialog.new()
+	own.name = "AddonDialog"
+	own.dialog_text = "the addon's own"
+	own.exclusive = false
+	game.add_child(own)
+	own.popup_centered()
+	var shut := Window.new()
+	shut.name = "ShutWindow"
+	shut.visible = false
+	test.root.add_child(shut)
+	var shut_layer := CanvasLayer.new()
+	shut.add_child(shut_layer)
+	var in_shut = _control(shut_layer, Button.new(), "InShutLayer", BUTTON, Vector2(10, 10), Vector2(100, 30))
+	var texture := SubViewport.new()
+	texture.name = "DrawnUi"
+	test.root.add_child(texture)
+	var drawn = _control(texture, Button.new(), "OnTexture", BUTTON, Vector2(10, 10), Vector2(100, 30))
+	var errors: int = test._errors.count()
+	quit.popup_centered()
+	_ask(game, "ui", {})
+	var listed: Dictionary = game.ui._last
+	test.expect("dialogs", "a ConfirmationDialog's OK, Cancel and added buttons are listed under its name",
+		listed.has("Quit.OK") and listed.has("Quit.Cancel") and listed.has("Quit.Later"), listed.keys())
+	var texts := _ask(game, "screen", {})
+	test.expect("dialogs", "and its text is on the screen", _ok(texts) and texts[0].result.texts.get("Quit.Text") == "Quit to menu?",
+		game.sent)
+	test.expect("dialogs", "nothing of the addon's own UI is listed", not listed.keys().any(func(k): return k.begins_with("AddonDialog"))
+		and not texts[0].result.texts.values().has("the addon's own"), listed.keys())
+	test.expect("dialogs", "a layer in a hidden Window is not listed", not listed.values().has(in_shut), listed.keys())
+	test.expect("dialogs", "nor a SubViewport drawn as a texture", not listed.values().has(drawn), listed.keys())
+	test.expect("dialogs", "OK is clicked and the dialog confirms", _ok(_ask(game, "ui_act", {"id": "Quit.OK", "action": "click"}))
+		and heard.confirmed == 1 and heard.canceled == 0, [game.sent, heard])
+	quit.popup_centered()
+	test.expect("dialogs", "Cancel is clicked and the dialog cancels", _ok(_ask(game, "ui_act", {"id": "Quit.Cancel", "action": "click"}))
+		and heard.confirmed == 1 and heard.canceled == 1, [game.sent, heard])
+	test.expect("dialogs", "with no error logged", test._errors.count() == errors)
+	quit.hide()
+	own.hide()
+	for n in [quit, own, shut, texture]:
 		n.free()
 	test.root.size = window_size
 	game.free()
