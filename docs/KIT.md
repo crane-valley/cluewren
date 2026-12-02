@@ -47,6 +47,10 @@ Reads (privileged: any object, any property):
   `await game.UiAct(new { id = ..., action = "click" })`: action is click, right_click, double_click, set or drag, with
   value, text, option, or to (the id to drop on, for drag). Acts on one as the player's mouse would (ids are from the
   latest Ui() listing). Open menus with their key first (from the input mappings), then list and click.
+  An id is looked up on the screen when it is used: after anything that changes the screen (a menu opened or closed, a
+  click that rebuilds a list), list it again before acting on an id from an older listing. An id ending in #2, #3 is
+  positional (the second or third control with that name, in screen order), so it can name another control once the
+  screen changed.
   On Godot a drag's target is told the position of the user's real pointer, not of the drop: a target that places a
   drop by its position (a grid inventory) can put it in the wrong place or fail during a UiAct drag, which is no
   evidence against the game. A drag the plugin can't make (the window doesn't embed subwindows, a UI drawn as a

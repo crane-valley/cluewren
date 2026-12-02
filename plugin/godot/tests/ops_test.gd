@@ -60,6 +60,7 @@ static func run(test) -> void:
 	calls_that_cant_be_made(test)
 	drag(test)
 	stale_elements(test)
+	hidden_hosts(test)
 	meshes(test)
 	test.current_scene = null
 	scene.free()
@@ -687,8 +688,8 @@ static func edge_drags(test, game: Game, ui: Control, watcher, hud_to) -> void:
 	replacement.size = Vector2(40, 40)
 	remover.replacement = replacement
 	var changed := _ask(game, "ui_act", {"id": "/root/DragUI/Remover", "action": "drag", "to": "/root/DragUI/Victim"})
-	test.expect("drag", "a target the game rebuilt under the same id while the drag started is answered 400 saying it changed",
-		_status(changed) == 400 and str(changed[0].get("error", "")).contains("changed during the drag")
+	test.expect("drag", "a target the game rebuilt under the same id while the drag started is answered 400 saying the target is no longer that control",
+		_status(changed) == 400 and str(changed[0].get("error", "")).contains("no longer the control the drag started toward")
 		and not test.root.gui_is_dragging() and test._errors.count() == errors, game.sent)
 	victim.free()
 	replacement.free()
@@ -771,6 +772,50 @@ static func stale_elements(test) -> void:
 		n.free()
 	for n in [world, pause, menu, drop]:
 		n.free()
+	test.root.size = window_size
+	game.free()
+
+
+## A control in a SubViewport reports itself visible whatever shows the SubViewport (the engine stops a CanvasItem's
+## visibility at a viewport): one whose container was hidden after the listing is no longer on screen.
+static func hidden_hosts(test) -> void:
+	var game := _game(test)
+	var window_size: Vector2i = test.root.size
+	test.root.size = Vector2i(800, 600)
+	var box := SubViewportContainer.new()
+	box.name = "ShopBox"
+	box.stretch = true
+	box.position = Vector2(20, 20)
+	box.size = Vector2(300, 100)
+	test.root.add_child(box)
+	var sub := SubViewport.new()
+	box.add_child(sub)
+	var ok = _control(sub, Button.new(), "ShopOk", BUTTON, Vector2(10, 10), Vector2(80, 30))
+	var emitted := [0]
+	ok.pressed.connect(func(): emitted[0] += 1)
+	var volume := HSlider.new()
+	volume.name = "ShopVolume"
+	volume.position = Vector2(120, 10)
+	volume.size = Vector2(120, 20)
+	sub.add_child(volume)
+	var errors: int = test._errors.count()
+	test.expect("hidden", "the listing names the controls in the SubViewport", _ok(_ask(game, "ui", {}))
+		and game.ui._last.has("Screen.ShopOk") and game.ui._last.has("Screen.ShopVolume"), game.ui._last.keys())
+	box.visible = false
+	test.expect("hidden", "a hidden container's controls are not listed", _ok(_ask(game, "ui", {}))
+		and not game.ui._last.has("Screen.ShopOk"), game.ui._last.keys())
+	box.visible = true
+	_ask(game, "ui", {})
+	box.visible = false
+	for act in [{"id": "Screen.ShopOk", "action": "click"}, {"id": "Screen.ShopOk", "action": "double_click"},
+			{"id": "Screen.ShopVolume", "action": "set", "value": 50.0}]:
+		var said := _ask(game, "ui_act", act)
+		test.expect("hidden", "%s on a control whose container was hidden is answered 400, not on screen" % act.action,
+			_status(said) == 400 and str(said[0].get("error", "")).contains("no element %s on screen" % act.id), game.sent)
+	test.expect("hidden", "and nothing is pressed, signalled or set", ok.presses == 0 and emitted[0] == 0
+		and volume.value == 0.0, [ok.presses, emitted[0], volume.value])
+	test.expect("hidden", "with no error logged", test._errors.count() == errors)
+	box.free()
 	test.root.size = window_size
 	game.free()
 
