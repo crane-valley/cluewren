@@ -348,16 +348,19 @@ two in different ones too. Its limits, all answered 400:
 
 ```text
 before any input   the window doesn't embed subwindows (display/window/subwindows/embed_subwindows off)
-before any input   source or target in a SubViewport no SubViewportContainer shows, in a window of its own, or
-                   (Godot 4.3) in a SubViewport
-before the press   another control is under the source's middle (named), or none is
+before any input   source or target in a SubViewport no SubViewportContainer shows, in a Window under such a
+                   SubViewport, in a window of its own, or (Godot before 4.4) in a SubViewport; the target is not in
+                   the tree
+before the press   another control is under the source's middle (named when it is the game window's), or none is
 before the press   nothing there starts a drag: no _get_drag_data on the control under the middle or the parents the
                    engine asks (drag forwarding is not seen); of the engine's own sources, a LineEdit only with all of
-                   its text selected, a TextEdit with selected text under the middle, a TabBar that rearranges its tabs
-                   with a tab under the middle (a RichTextLabel is not dragged)
-after the press    _get_drag_data gave nothing; the press is let go, canceled, off the control (a button that acts on
-                   the press has acted)
-after the press    another control is under the target's middle (named), or the target refused the drop
+                   its text selected and not secret, a TextEdit with selected text under the middle, a TabBar that
+                   rearranges its tabs with a tab under the middle (a RichTextLabel is not dragged)
+before the press   the source's window or viewport has no point inside it past its drag threshold
+after the press    _get_drag_data gave nothing; the press is let go, canceled, off the control when there is room
+                   (a button that acts on the press has acted)
+after the press    the target left the tree; another control is under the target's middle (named when it is the
+                   game window's), or none is; the target refused the drop
 ```
 
 `_can_drop_data` and `_drop_data` are given the system pointer's position, not the target's middle: the engine reads

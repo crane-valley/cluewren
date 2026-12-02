@@ -238,42 +238,63 @@ func _push_button(vp: Viewport, button: int, pos: Vector2, pressed: bool, double
 const OFF_VIEWPORT := Vector2(-1.0e6, -1.0e6)
 
 
+## From Godot 4.4 the engine takes the drop target of a drag in a SubViewport from the pointer the window is given (and
+## has gui_cancel_drag); before, from the system pointer.
+static func _since_4_4() -> bool:
+	var v := Engine.get_version_info()
+	return v.major > 4 or (v.major == 4 and v.minor >= 4)
+
+
 ## Why ui_act can't drag from or onto a control in this viewport, "" when it can. Every event goes into the game's window,
 ## as the system's own do, so a control is reached only through what the window passes the mouse on to: an embedded
-## Window, or a SubViewport shown by a SubViewportContainer. Godot 4.3 takes the drop target of a drag in a SubViewport
-## from the system pointer (4.4 and later from the pointer the window was given).
-static func _unreached(vp: Viewport) -> String:
-	var root := vp.get_tree().root
+## Window (fed by the nearest viewport above it that embeds subwindows, not by its node parent's), or a SubViewport
+## shown by a SubViewportContainer.
+static func _unreached(vp: Viewport, root: Window) -> String:
 	while vp != root:
 		if vp is Window:
 			if not vp.is_embedded():
 				return "it is in a window of its own"
-		elif vp is SubViewport:
-			if not vp.get_parent() is SubViewportContainer:
-				return "it is in a SubViewport no SubViewportContainer shows (drawn as a texture)"
-			if Engine.get_version_info().minor < 4:
-				return "it is in a SubViewport, whose drops Godot 4.3 takes from the system pointer"
-		else:
+			var embedder := _embedder(vp)
+			# The engine tells a drag's begin and end to nothing under a SubViewport no container shows.
+			var n := vp.get_parent()
+			while n != embedder:
+				if n is SubViewport and not n.get_parent() is SubViewportContainer:
+					return "it is in a Window under a SubViewport drawn as a texture, which the engine doesn't tell of a drag's end"
+				n = n.get_parent()
+			vp = embedder
+			continue
+		if not vp is SubViewport:
 			return "it is in a viewport the game's window doesn't pass the mouse to"
+		if not vp.get_parent() is SubViewportContainer:
+			return "it is in a SubViewport no SubViewportContainer shows (drawn as a texture)"
+		if not _since_4_4():
+			return "it is in a SubViewport, whose drops Godot before 4.4 takes from the system pointer"
 		vp = vp.get_parent().get_viewport()
 	return ""
 
 
-## A point of a control in the game's window, where the events go.
-static func _in_window(c: Control, local: Vector2) -> Vector2:
-	var root := c.get_tree().root
-	return root.get_screen_transform().affine_inverse() * (c.get_viewport().get_screen_transform()
-		* (c.get_global_transform_with_canvas() * local))
+## The viewport an embedded Window is drawn in: Window.get_embedder isn't exposed to scripts.
+static func _embedder(w: Window) -> Viewport:
+	var vp := w.get_parent().get_viewport()
+	while not vp.gui_embed_subwindows and vp.get_parent() != null:
+		vp = vp.get_parent().get_viewport()
+	return vp
 
 
-## Whether a press at `at` (in the control's own frame) starts a drag: the engine asks the control under the pointer,
+## A point of a viewport, in the game's window, where the events go.
+static func _in_window(root: Window, vp: Viewport, at: Vector2) -> Vector2:
+	return root.get_screen_transform().affine_inverse() * (vp.get_screen_transform() * at)
+
+
+## Whether a press at `at_global` (in the viewport's frame) starts a drag: the engine asks the control under the pointer,
 ## then its parents up to one that stops the mouse. Drag forwarding (set_drag_forwarding) can't be read back, so a
 ## control that only forwards is not seen.
 static func _drags(under: Control, at_global: Vector2) -> bool:
 	var x: CanvasItem = under
 	while x:
 		if x is Control:
-			if x.has_method("_get_drag_data") or _native_drag(x, x.get_global_transform_with_canvas().affine_inverse() * at_global):
+			var local: Vector2 = x.get_global_transform_with_canvas().affine_inverse() * at_global
+			if x.has_method("_get_drag_data") or _native_drag(x, local):
 				return true
 			if x.mouse_filter == Control.MOUSE_FILTER_STOP:
 				return false
@@ -285,74 +306,113 @@ static func _drags(under: Control, at_global: Vector2) -> bool:
 
 ## The engine's own drag sources, which has_method doesn't see: in Godot 4.3 to 4.7 these override get_drag_data with data
 ## of their own, and start a drag only from a press on what they would drag. A RichTextLabel can't be asked what text is
-## under a point, and a LineEdit only whether all of its text is selected; neither is pressed on a guess.
+## under a point, and a LineEdit only whether all of its text is selected; neither is pressed on a guess. A secret
+## LineEdit drags nothing in 4.7.
 static func _native_drag(x: Control, at: Vector2) -> bool:
 	if x is LineEdit:
-		return x.drag_and_drop_selection_enabled and x.has_selection() and x.get_selection_from_column() == 0 			and x.get_selection_to_column() == x.text.length()
+		if not (x.drag_and_drop_selection_enabled and not x.secret and x.has_selection()):
+			return false
+		return x.get_selection_from_column() == 0 and x.get_selection_to_column() == x.text.length()
 	if x is TextEdit:
 		if not (x.drag_and_drop_selection_enabled and x.has_selection()):
 			return false
 		var spot: Vector2i = x.get_line_column_at_pos(Vector2i(at), false)
 		var from := Vector2i(x.get_selection_from_column(), x.get_selection_from_line())
 		var upto := Vector2i(x.get_selection_to_column(), x.get_selection_to_line())
-		return spot.x >= 0 and (spot.y > from.y or spot.y == from.y and spot.x >= from.x) 			and (spot.y < upto.y or spot.y == upto.y and spot.x <= upto.x)
+		var after_from: bool = spot.y > from.y or (spot.y == from.y and spot.x >= from.x)
+		var before_upto: bool = spot.y < upto.y or (spot.y == upto.y and spot.x <= upto.x)
+		return spot.x >= 0 and after_from and before_upto
 	if x is TabBar:
 		return x.drag_to_rearrange_enabled and x.get_tab_idx_at_point(at) >= 0
 	return false
 
 
+## Where the move that starts the drag goes, in the source's viewport: past that viewport's drag threshold, inside its
+## rect and the game's window (a point outside an embedded Window, in its resize band, is kept by the window and starts
+## nothing), and off the source when there is room, so a press that starts no drag isn't let go on it. null when there
+## is no such point.
+static func _past_threshold(root: Window, vp: Viewport, c: Control, at: Vector2):
+	var threshold = vp.get("gui_drag_threshold")
+	var reach := (float(threshold) if threshold != null else 10.0) + 1.0
+	var box := c.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, c.size)
+	var inside := vp.get_visible_rect().grow(-1.0)
+	var window := root.get_visible_rect().grow(-1.0)
+	var off := [Vector2(maxf(reach, box.end.x - at.x + 1.0), 0), Vector2(-maxf(reach, at.x - box.position.x + 1.0), 0),
+		Vector2(0, maxf(reach, box.end.y - at.y + 1.0)), Vector2(0, -maxf(reach, at.y - box.position.y + 1.0))]
+	var on := [Vector2(reach, 0), Vector2(-reach, 0), Vector2(0, reach), Vector2(0, -reach)]
+	for step in off + on:
+		var p: Vector2 = at + step
+		if inside.has_point(p) and window.has_point(_in_window(root, vp, p)):
+			return p
+	return null
+
+
+## What takes the pointer at a control's middle when no control of its own viewport does.
+static func _nothing_there(root: Window, id: String) -> String:
+	var over := root.gui_get_hovered_control()
+	if over != null and not over is SubViewportContainer:
+		return "%s is covered by %s at its middle" % [id, str(over.get_path())]
+	return "no control takes the pointer at the middle of %s (another window or viewport takes it, it is off the window, or it ignores the mouse)" % id
+
+
 ## A drag as the mouse makes one, every step through the game's window: _get_drag_data runs inside a drag (where
 ## set_drag_preview is allowed), and the engine finds the target under the pointer, drops on it and tells the source
-## whether the drop was taken. What rc doesn't support is answered before any press; what gets in the way after it is
-## answered with the press let go and no drag left behind.
+## whether the drop was taken. What ui_act doesn't support is answered before any press; what gets in the way after it
+## is answered with the press let go and no drag left behind.
 func _drag(c: Control, to: Control, id: String, to_id: String) -> Array:
 	var root := c.get_tree().root
 	# Without embedded subwindows the engine finds the drop target under the system pointer, not the one it is given.
 	if not root.gui_embed_subwindows:
 		return [false, "%s can't be dragged: drag needs the game's window to embed subwindows (the project setting display/window/subwindows/embed_subwindows)" % id]
+	if not to.is_inside_tree():
+		return [false, "no element %s on screen to drop on" % to_id]
 	for end in [[c, id], [to, to_id]]:
-		var why := _unreached(end[0].get_viewport())
-		if why != "":
-			return [false, "ui_act can't drag from or onto %s: %s" % [end[1], why]]
+		var unreached := _unreached(end[0].get_viewport(), root)
+		if unreached != "":
+			return [false, "ui_act can't drag from or onto %s: %s" % [end[1], unreached]]
 	var vp := c.get_viewport()
-	var middle := c.size / 2.0
-	var at := _in_window(c, middle)
-	_push_motion(root, at, at, 0)
+	var at := c.get_global_transform_with_canvas() * (c.size / 2.0)
+	var start := _in_window(root, vp, at)
+	_push_motion(root, start, start, 0)
+	if not (is_instance_valid(c) and c.is_inside_tree()):
+		return [false, "no element %s on screen" % id]
 	var under := vp.gui_get_hovered_control()
 	if under == null:
-		return [false, "no control takes the pointer at the middle of %s (off the window, or it ignores the mouse)" % id]
+		return [false, _nothing_there(root, id)]
 	if under != c and not c.is_ancestor_of(under):
 		return [false, "%s is covered by %s at its middle" % [id, str(under.get_path())]]
-	if not _drags(under, c.get_global_transform_with_canvas() * middle):
+	if not _drags(under, at):
 		return [false, "%s can't be dragged" % id]
-	var corners := [Vector2.ZERO, Vector2(c.size.x, 0), c.size, Vector2(0, c.size.y)].map(func(p): return _in_window(c, p))
-	var right: float = corners.reduce(func(m, p): return maxf(m, p.x), -INF)
-	var scale := (_in_window(c, middle + Vector2(1, 0)) - at).length()
-	# Past the drag threshold and off the control: a press that starts no drag is not let go on it as a click.
-	var threshold := float(ProjectSettings.get_setting("gui/common/drag_threshold", 10))
-	var pointer := Vector2(maxf(right + 1.0, at.x + (threshold + 1.0) * maxf(scale, 1.0)), at.y)
-	_push_button(root, MOUSE_BUTTON_LEFT, at, true)
-	_push_motion(root, at, pointer, MOUSE_BUTTON_MASK_LEFT)
+	var step = _past_threshold(root, vp, c, at)
+	if step == null:
+		return [false, "%s can't be dragged: its window or viewport has no room to move past the drag threshold" % id]
+	var pointer := _in_window(root, vp, step)
+	_push_button(root, MOUSE_BUTTON_LEFT, start, true)
+	_push_motion(root, start, pointer, MOUSE_BUTTON_MASK_LEFT)
 	var why := ""
 	var released := false
 	if not vp.gui_is_dragging():
 		why = "%s can't be dragged" % id
-	elif not is_instance_valid(to):
+	elif not (is_instance_valid(to) and to.is_inside_tree()):
 		why = "no element %s on screen to drop on" % to_id
 	else:
-		var onto := _in_window(to, to.size / 2.0)
+		var to_vp := to.get_viewport()
+		var onto := _in_window(root, to_vp, to.get_global_transform_with_canvas() * (to.size / 2.0))
 		_push_motion(root, pointer, onto, MOUSE_BUTTON_MASK_LEFT)
 		pointer = onto
-		var over := to.get_viewport().gui_get_hovered_control()
-		if over == null:
-			why = "no control takes the pointer at the middle of %s (off the window, or it ignores the mouse)" % to_id
-		elif over != to and not to.is_ancestor_of(over):
-			why = "%s is covered by %s at its middle, where the drop would go" % [to_id, str(over.get_path())]
+		if not (is_instance_valid(to) and to.is_inside_tree()):
+			why = "no element %s on screen to drop on" % to_id
 		else:
-			_push_button(root, MOUSE_BUTTON_LEFT, onto, false)
-			released = true
-			if not vp.gui_is_drag_successful():
-				why = "%s didn't take the drop" % to_id
+			var over := to_vp.gui_get_hovered_control()
+			if over == null:
+				why = _nothing_there(root, to_id) + ", where the drop would go"
+			elif over != to and not to.is_ancestor_of(over):
+				why = "%s is covered by %s at its middle, where the drop would go" % [to_id, str(over.get_path())]
+			else:
+				_push_button(root, MOUSE_BUTTON_LEFT, onto, false)
+				released = true
+				if not vp.gui_is_drag_successful():
+					why = "%s didn't take the drop" % to_id
 	if vp.gui_is_dragging() and vp.has_method("gui_cancel_drag"):
 		# By name, behind has_method: Godot 4.3 has no such method.
 		vp.call("gui_cancel_drag")
@@ -361,7 +421,7 @@ func _drag(c: Control, to: Control, id: String, to_id: String) -> Array:
 			# An engine without gui_cancel_drag (4.3): let go off the window, where there is nothing to drop on.
 			_push_motion(root, pointer, OFF_VIEWPORT, MOUSE_BUTTON_MASK_LEFT)
 			pointer = OFF_VIEWPORT
-		# Canceled, and off the control pressed: it isn't taken as a click.
+		# Canceled, and off the control pressed when there was room: it isn't taken as a click.
 		_push_button(root, MOUSE_BUTTON_LEFT, pointer, false, false, true)
 	return [true, {}] if why == "" else [false, why]
 
