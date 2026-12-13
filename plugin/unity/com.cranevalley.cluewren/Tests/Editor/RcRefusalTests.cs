@@ -736,6 +736,11 @@ namespace Cluewren.Tests
 
         static readonly Dictionary<string, string> Reviewed = new Dictionary<string, string>
         {
+            ["Unity.Localization.Providers.ReferencedAssetProvider.Add"] = "maps an asset key to an existing Unity object",
+            ["Unity.Localization.Providers.ReferencedAssetProvider.Contains"] = "looks up an asset key in the reference map",
+            ["Unity.Localization.Providers.ReferencedAssetProvider.Remove"] = "clears a key from the reference map",
+            ["Unity.Localization.Providers.ResourceFolderProvider.AddAlias"] = "maps an asset key to a path inside Resources",
+            ["Unity.Localization.Providers.ResourceFolderProvider.Remove"] = "clears a Resources alias",
             ["UnityEngine.Resources.Load"] = "a Resources folder inside Assets",
             ["UnityEngine.Resources.LoadAll"] = "a Resources folder inside Assets",
             ["UnityEngine.Resources.LoadAsync"] = "a Resources folder inside Assets",

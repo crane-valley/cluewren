@@ -11,7 +11,7 @@ namespace CluewrenExport
 {
 	FString Vec(const FVector& V)
 	{
-		return FString::Printf(TEXT("(%d, %d, %d)"), FMath::RoundToInt(V.X), FMath::RoundToInt(V.Y), FMath::RoundToInt(V.Z));
+		return FString::Printf(TEXT("(%lld, %lld, %lld)"), FMath::RoundToInt64(V.X), FMath::RoundToInt64(V.Y), FMath::RoundToInt64(V.Z));
 	}
 
 	bool IsProjectClass(const UClass* C)
@@ -35,7 +35,7 @@ namespace CluewrenExport
 			const FRotator R = Root->GetRelativeRotation();
 			if (!R.IsNearlyZero(1.0))
 			{
-				S += FString::Printf(TEXT(" rot (%d, %d, %d)"), FMath::RoundToInt(R.Pitch), FMath::RoundToInt(R.Yaw), FMath::RoundToInt(R.Roll));
+				S += FString::Printf(TEXT(" rot (%lld, %lld, %lld)"), FMath::RoundToInt64(R.Pitch), FMath::RoundToInt64(R.Yaw), FMath::RoundToInt64(R.Roll));
 			}
 			const FVector Sc = Root->GetRelativeScale3D();
 			if (!Sc.Equals(FVector::OneVector, 0.01))

@@ -23,8 +23,7 @@
 #include "Engine/StaticMesh.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
-#include "Particles/ParticleSystem.h"
-#include "Particles/ParticleSystemComponent.h"
+#include "PlaytestFX.h"
 #include "UObject/UObjectHash.h"
 
 namespace PlaytestOps
