@@ -400,6 +400,7 @@ const TMap<FName, TSet<FName>>& RefusedProperties()
 		{TEXT("PCGSaveDataViewSettings"), {TEXT("FilePath")}},
 		{TEXT("LandscapeProxy"), {TEXT("ReimportHeightmapFilePath")}},
 		{TEXT("BrushBuilder"), {TEXT("BitmapFilename")}},
+		{TEXT("OpenColorIOConfiguration"), {TEXT("ConfigurationFile")}},
 		{TEXT("GameplayTagsList"), {TEXT("ConfigFileName")}},
 		{TEXT("RestrictedGameplayTagsList"), {TEXT("ConfigFileName")}},
 		{TEXT("MassEntitySettings"), {TEXT("DumpDependencyGraphFileName")}},
@@ -412,7 +413,7 @@ const TArray<FString>& RefusedPackages()
 {
 	static const TArray<FString> Prefixes = {TEXT("/Script/Interchange"), TEXT("/Script/HttpBlueprint"), TEXT("/Script/WebBrowser"),
 		TEXT("/Script/OnlineSubsystem"), TEXT("/Script/AudioCapture"), TEXT("/Script/MovieSceneCapture"), TEXT("/Script/TakeRecorder"),
-		TEXT("/Script/TakeTrackRecorders")};
+		TEXT("/Script/TakeTrackRecorders"), TEXT("/Script/MovieRenderPipeline"), TEXT("/Script/TextureGraph")};
 	return Prefixes;
 }
 
@@ -420,6 +421,9 @@ const TMap<FName, TSet<FName>>& RefusedFunctions()
 {
 	static const TMap<FName, TSet<FName>> Functions = {
 		{TEXT("KismetSystemLibrary"), {TEXT("ExecuteConsoleCommand"), TEXT("LaunchURL"), TEXT("LaunchExternalUrl"), TEXT("QuitEditor"),
+#if !UE_VERSION_OLDER_THAN(5, 9, 0)
+			TEXT("ClipboardCopy"), TEXT("ClipboardPaste"),
+#endif
 			TEXT("GetCommandLine"), TEXT("GetDeviceId"), TEXT("GetUniqueDeviceId"), TEXT("K2_SetTimer"), TEXT("K2_SetTimerForNextTick")}},
 		{TEXT("GameplayStatics"), {TEXT("OpenLevel"), TEXT("OpenLevelBySoftObjectPtr"), TEXT("SaveGameToSlot"), TEXT("LoadGameFromSlot"),
 			TEXT("DeleteGameInSlot"), TEXT("DoesSaveGameExist")}},
@@ -452,6 +456,11 @@ namespace
 	{
 		for (const UClass* C = Class; C; C = C->GetSuperClass())
 		{
+			// Python toolsets can publish native-looking functions outside editor-only script packages.
+			if (C->GetClass()->GetFName() == TEXT("PythonGeneratedClass"))
+			{
+				return TEXT("rc doesn't call editor Python tools");
+			}
 			if (C->GetFName() == PlaySettings)
 			{
 				return TEXT("LevelEditorPlaySettings is refused: the editor's Play settings (net mode, clients...) are the user's "

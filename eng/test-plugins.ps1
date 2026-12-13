@@ -120,9 +120,14 @@ function Test-Unity([string] $folder) {
         throw "no Unity editor at $Unity"
     }
     $builtIn = Join-Path (Split-Path -Parent $editor) 'Data/Resources/PackageManager/BuiltInPackages'
+    # Unity 6.7 ships Input System with the editor. Older editors fetch it from the registry.
+    $inputManifest = Join-Path $builtIn 'com.unity.inputsystem/package.json'
+    $inputVersion = if (Test-Path -LiteralPath $inputManifest -PathType Leaf) {
+        (Get-Content -LiteralPath $inputManifest -Raw | ConvertFrom-Json).version
+    } else { '1.20.1' }
     $dependencies = [ordered] @{
         'com.cranevalley.cluewren' = 'file:' + (Join-Path $root 'plugin/unity/com.cranevalley.cluewren').Replace('\', '/')
-        'com.unity.inputsystem'    = '1.20.1'
+        'com.unity.inputsystem'    = $inputVersion
     }
     # These differ by editor; a new project gets the versions its editor ships.
     foreach ($name in 'com.unity.test-framework', 'com.unity.ugui') {
@@ -142,7 +147,7 @@ function Test-Unity([string] $folder) {
     # A new project has the Input Manager alone, which leaves ENABLE_INPUT_SYSTEM undefined and the package's Input
     # System code compiled out; 2 is both. Unity fills in the rest of the file on the first open.
     $settings = Join-Path $project 'ProjectSettings/ProjectSettings.asset'
-    Write-Text $settings "%YAML 1.1`n%TAG !u! tag:unity3d.com,2011:`n--- !u!129 &1`nPlayerSettings:`n  activeInputHandler: 2`n"
+    Write-Text $settings "%YAML 1.1`n%TAG !u! tag:unity3d.com,2011:`n--- !u!129 &1`nPlayerSettings:`n  serializedVersion: 27`n  activeInputHandler: 2`n"
     $manifest = [ordered] @{ dependencies = $dependencies; testables = @('com.cranevalley.cluewren') }
     Write-Text (Join-Path $project 'Packages/manifest.json') ($manifest | ConvertTo-Json -Depth 4)
     $results = Join-Path $folder 'results.xml'

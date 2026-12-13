@@ -122,6 +122,10 @@ bool FCluewrenRcRefusalTest::RunTest(const FString& Parameters)
 
 	Refuses(TEXT("C1 KismetSystemLibrary.LaunchURL"), SystemDefaults, TEXT("LaunchURL"), EOp::Call);
 	Refuses(TEXT("C1 KismetSystemLibrary.QuitEditor"), SystemDefaults, TEXT("QuitEditor"), EOp::Call);
+#if !UE_VERSION_OLDER_THAN(5, 9, 0)
+	Refuses(TEXT("clipboard read"), SystemDefaults, TEXT("ClipboardPaste"), EOp::Call);
+	Refuses(TEXT("clipboard write"), SystemDefaults, TEXT("ClipboardCopy"), EOp::Call);
+#endif
 
 	Refuses(TEXT("C2 GameplayStatics.SaveGameToSlot"), StaticsDefaults, TEXT("SaveGameToSlot"), EOp::Call);
 	TestNull(TEXT("C2 GameplayStatics.SaveDataToSlot is no UFUNCTION"), Statics->FindFunctionByName(TEXT("SaveDataToSlot")));
@@ -831,12 +835,12 @@ bool FCluewrenRcLongNamesTest::RunTest(const FString& Parameters)
 	}
 	{
 		// The call itself: made with a long string, it would stop the editor here.
-		TSharedRef<FJsonObject> Parameters = MakeShared<FJsonObject>();
-		Parameters->SetStringField(TEXT("InString"), Long);
+		TSharedRef<FJsonObject> CallParameters = MakeShared<FJsonObject>();
+		CallParameters->SetStringField(TEXT("InString"), Long);
 		TSharedRef<FJsonObject> Body = MakeShared<FJsonObject>();
 		Body->SetStringField(TEXT("objectPath"), TEXT("/Script/Engine.Default__KismetStringLibrary"));
 		Body->SetStringField(TEXT("functionName"), TEXT("Conv_StringToName"));
-		Body->SetObjectField(TEXT("parameters"), Parameters);
+		Body->SetObjectField(TEXT("parameters"), CallParameters);
 		TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
 		Args->SetStringField(TEXT("verb"), TEXT("call"));
 		Args->SetObjectField(TEXT("body"), Body);

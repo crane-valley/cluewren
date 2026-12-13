@@ -12,7 +12,7 @@
 #include "Components/WidgetComponent.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
-#include "Particles/ParticleSystemComponent.h"
+#include "PlaytestFX.h"
 #include "PlaytestJson.h"
 
 namespace PlaytestOps

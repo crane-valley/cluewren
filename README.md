@@ -19,7 +19,7 @@ The plugin connects out to the Cluewren process (the brain) on the same machine 
 - One supported game engine:
   - Unity 6000.0 or later
   - Godot 4 (tested with 4.7.2)
-  - Unreal Engine 5 (tested with 5.8, Win64 only, needs a C++ toolchain to build the plugin, plugin marked beta)
+  - Unreal Engine 5.8 and 5.9 (Win64 only, needs a C++ toolchain to build the plugin, plugin marked beta)
 - No administrator rights are needed
 
 ## Quick start
@@ -85,7 +85,7 @@ Use the `cluewren` command and engine plugin from the same release (0.2.0 with 0
 
 - Unity 6000.0+: `cluewren-unity-0.2.0.zip` (package `com.cranevalley.cluewren` 0.2.0); source `plugin/unity/com.cranevalley.cluewren` - [install](https://docs.cluewren.dev/engines/unity/)
 - Godot 4 (tested with 4.7.2): `cluewren-godot-0.2.0.zip` (unzips to `addons/cluewren` in the project root); source `plugin/godot/addons/cluewren` - [install](https://docs.cluewren.dev/engines/godot/)
-- Unreal Engine 5 (tested with 5.8, Win64 only, beta): `cluewren-unreal-0.2.0.zip` (source only, built with your engine); source `plugin/unreal/Cluewren` - [install](https://docs.cluewren.dev/engines/unreal/)
+- Unreal Engine (Win64 only, beta): use the source in `plugin/unreal/Cluewren` for 5.9. For 5.8 you can also use `cluewren-unreal-0.2.0.zip` - [install](https://docs.cluewren.dev/engines/unreal/)
 
 ## Privacy
 
