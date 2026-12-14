@@ -99,7 +99,7 @@ namespace Cluewren.Tests
                 var hello = Json.ParseObject(sent.Single());
                 Assert.AreEqual("hello", hello["type"]);
                 Assert.AreEqual(2.0, hello["protocol"]);
-                Assert.AreEqual("0.2.0", hello["plugin_version"]);
+                Assert.AreEqual("0.3.0", hello["plugin_version"]);
                 Assert.AreEqual("unity", hello["engine"]);
                 Assert.AreEqual("test", hello["host"]);
                 Assert.AreEqual(@"C:\Games\Foo", hello["project_dir"]);

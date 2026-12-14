@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
+Install the command and plugin together. Run `cluewren connect claude` or `cluewren connect codex` again to update the frame reader instructions. This release uses protocol 2.
+
+### Added
+
+- The Unreal plugin builds with Unreal Engine 5.9 on Win64. The plugin zip contains source for 5.8 and 5.9.
+- The `frames` tool accepts `frame_run` to select the recording when two runs share a folder. Pass the value from the run to the frame reader.
+
 ### Security
 
 - Unreal remote calls refuse editor Python tools, the movie render pipeline, Texture Graph, writes to the OpenColorIO configuration file path, and the clipboard functions introduced in UE 5.9.
@@ -297,6 +306,7 @@ gh attestation verify <file> --repo crane-valley/cluewren
 
 Review the CycloneDX SBOM: `cluewren-0.1.0.cdx.json`.
 
+[0.3.0]: https://github.com/crane-valley/cluewren/releases/tag/v0.3.0
 [0.2.0]: https://github.com/crane-valley/cluewren/releases/tag/v0.2.0
 [0.1.2]: https://github.com/crane-valley/cluewren/releases/tag/v0.1.2
 [0.1.1]: https://github.com/crane-valley/cluewren/releases/tag/v0.1.1
