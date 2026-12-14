@@ -91,7 +91,7 @@ namespace
 	FString PluginVersion()
 	{
 		const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("Cluewren"));
-		return Plugin.IsValid() ? Plugin->GetDescriptor().VersionName : FString(TEXT("0.2.0"));
+		return Plugin.IsValid() ? Plugin->GetDescriptor().VersionName : FString(TEXT("0.3.0"));
 	}
 
 	FString EngineVersion()

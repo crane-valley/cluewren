@@ -2,13 +2,13 @@
 
 ## Supported versions
 
-Security fixes are made for the latest 0.2.x release.
+Security fixes are made for the latest 0.3.x release.
 
 ## Reporting a vulnerability
 
 Report security vulnerabilities through GitHub private vulnerability reporting via the repository's Security tab ("Report a vulnerability"). Do not report security issues through public issues.
 
-There is no service level agreement. The report is acknowledged and handled through the private advisory, and fixes ship as 0.2.x releases with a changelog entry.
+There is no service level agreement. The report is acknowledged and handled through the private advisory, and fixes ship as 0.3.x releases with a changelog entry.
 
 ## Threat model
 
@@ -160,20 +160,20 @@ Additional residual risks:
 
 ## Verifying a download
 
-Downloads are available on the [release page](https://github.com/crane-valley/cluewren/releases/tag/v0.2.0).
+Downloads are available on the [release page](https://github.com/crane-valley/cluewren/releases/tag/v0.3.0).
 
-1. Check the hash of `cluewren-0.2.0-win-x64.zip` against `SHA256SUMS.txt`:
+1. Check the hash of `cluewren-0.3.0-win-x64.zip` against `SHA256SUMS.txt`:
    ```powershell
-   (Get-FileHash -Algorithm SHA256 .\cluewren-0.2.0-win-x64.zip).Hash.ToLowerInvariant()
+   (Get-FileHash -Algorithm SHA256 .\cluewren-0.3.0-win-x64.zip).Hash.ToLowerInvariant()
    ```
-   Compare the result with the line for `cluewren-0.2.0-win-x64.zip` in `SHA256SUMS.txt`.
+   Compare the result with the line for `cluewren-0.3.0-win-x64.zip` in `SHA256SUMS.txt`.
 
 2. Verify the GitHub build provenance attestation for any release asset:
    ```bash
    gh attestation verify <file> --repo crane-valley/cluewren
    ```
 
-3. Review `cluewren-0.2.0.cdx.json`, the CycloneDX SBOM provided with the release.
+3. Review `cluewren-0.3.0.cdx.json`, the CycloneDX SBOM provided with the release.
 
 ## Hardening for a managed environment
 
