@@ -194,7 +194,8 @@ function Test-Unreal([string] $folder) {
             FileVersion       = 3
             EngineAssociation = ''
             Modules           = @(@{ Name = 'CluewrenTests'; Type = 'Runtime'; LoadingPhase = 'Default' })
-            Plugins           = @(@{ Name = 'Cluewren'; Enabled = $true })
+            # OpenColorIO: Cluewren.Rc.Refusals asks about its file setter, and before 5.9 no default plugin brings it in.
+            Plugins           = @(@{ Name = 'Cluewren'; Enabled = $true }, @{ Name = 'OpenColorIO'; Enabled = $true })
         } | ConvertTo-Json -Depth 4)
     Write-Text (Join-Path $project 'Source/CluewrenTestsEditor.Target.cs') @'
 using UnrealBuildTool;

@@ -382,6 +382,8 @@ const TSet<FName>& RefusedClasses()
 		TEXT("MobilePatchingLibrary"),
 		TEXT("ConsoleVariablesAsset"),
 		TEXT("BuildPatchManifest"),
+		// By name as well as by its package: its module was the editor's in 5.8 and is a runtime one in 5.9.
+		TEXT("ToolsetRegistry"),
 	};
 	return Names;
 }
@@ -446,6 +448,7 @@ const TMap<FName, TSet<FName>>& RefusedFunctions()
 		{TEXT("ControlRigReplay"), {TEXT("CreateNewAsset")}},
 		{TEXT("Variant"), {TEXT("SetThumbnailFromFile")}},
 		{TEXT("VariantSet"), {TEXT("SetThumbnailFromFile")}},
+		{TEXT("OpenColorIOConfiguration"), {TEXT("SetConfigurationFile")}},
 	};
 	return Functions;
 }
@@ -475,7 +478,10 @@ namespace
 			Native = Native->GetSuperClass();
 		}
 		const FString Module = Native ? Native->GetPackage()->GetName() : FString();
-		if (RefusedPackages().ContainsByPredicate([&Module](const FString& Prefix) { return Module.StartsWith(Prefix); }))
+		// By their whole name: as a prefix, one of these would take a game's module whose name only begins with it.
+		static const TSet<FString> Packages = {TEXT("/Script/ToolsetRegistry")};
+		if (Packages.Contains(Module)
+			|| RefusedPackages().ContainsByPredicate([&Module](const FString& Prefix) { return Module.StartsWith(Prefix); }))
 		{
 			return FString::Printf(TEXT("%s is refused: rc doesn't reach files, the network, processes or code through it"),
 				*Class->GetName());
@@ -512,6 +518,16 @@ namespace
 		if (!Owner)
 		{
 			return FString();
+		}
+		// A class is judged by its own module alone, so a native class of another module would bring into reach the
+		// functions it inherits from a class of a refused one: an inherited function is judged by the class declaring it.
+		if (Owner != Class)
+		{
+			const FString Inherited = DecideClass(Owner);
+			if (!Inherited.IsEmpty())
+			{
+				return Inherited;
+			}
 		}
 		const TCHAR* Why = nullptr;
 		if (ReachesPropertyByName(Function))
@@ -604,6 +620,26 @@ FString Refused(const UObject* Object, FName Member, EOp Op)
 		if (!CallWhy->IsEmpty())
 		{
 			return *CallWhy;
+		}
+	}
+	if ((Op == EOp::Read || Op == EOp::Write) && !Member.IsNone())
+	{
+		// A property, found as rc finds it, is judged as a call is: by the class declaring it. Kept by that class and not
+		// by the name asked for, of which harness code can make up any number.
+		const FProperty* Property = PlaytestJson::FindProperty(Class, Member.ToString());
+		const UClass* Owner = Property ? Property->GetOwnerClass() : nullptr;
+		if (Owner && Owner != Class)
+		{
+			const FObjectKey OwnerKey(Owner);
+			const FString* OwnerWhy = Classes.Find(OwnerKey);
+			if (!OwnerWhy)
+			{
+				OwnerWhy = &Classes.Add(OwnerKey, DecideClass(Owner));
+			}
+			if (!OwnerWhy->IsEmpty())
+			{
+				return *OwnerWhy;
+			}
 		}
 	}
 	if (Op == EOp::Write && !Member.IsNone())

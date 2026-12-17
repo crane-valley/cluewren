@@ -123,7 +123,7 @@ As defense in depth, rather than a security boundary, the engine plugins refuse 
 1. Processes and the shell: Process execution, shell launches, and URL opening.
 2. Files by path: File and directory access, resource loading and saving by path, preferences, and file-based captures.
 3. The network: Sockets, HTTP clients, servers, networking subsystems, and multiplayer APIs.
-4. Code: Reflection, interop, calls and property writes by name, script source modification, expressions, threads, and shader code.
+4. Code: Reflection, interop, calls and property writes by name, script source modification, expressions, threads, and shader code. On Unreal Engine 5.9 this includes the engine's AI tool registry, which runs a registered tool (a shell, files, Python, console commands) by its name.
 5. Editor scripting: Editor-only assemblies, editor APIs, and editor module classes.
 6. Host data: Host environment, clipboard, device identifiers, camera, and audio input.
 7. Consoles and command strings: Console execution, console commands, and cheat scripts.
