@@ -59,6 +59,34 @@ namespace
 	{
 		return CastField<FStrProperty>(Property) || CastField<FNameProperty>(Property) || CastField<FTextProperty>(Property);
 	}
+
+	// Stands in for a native class of another module: the test project has no classes of its own to derive from an
+	// engine class (eng/test-plugins.ps1). Never instantiated, rc is only asked about it.
+	UClass* NativeClass(UObject* Outer, UClass* Super)
+	{
+		UClass* Made = NewObject<UClass>(Outer, NAME_None, RF_Transient);
+		Made->SetSuperStruct(Super);
+		Made->Bind();
+		Made->StaticLink(true);
+		Made->ClassFlags |= CLASS_Native;
+		return Made;
+	}
+
+	void Discard(UClass* Made)
+	{
+		Made->ClassFlags &= ~CLASS_Native;
+		Made->MarkAsGarbage();
+	}
+
+	UClass* Loaded(FAutomationTestBase& Test, const TCHAR* Path)
+	{
+		UClass* Found = StaticLoadClass(UObject::StaticClass(), nullptr, Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
+		if (!Found)
+		{
+			Test.AddError(FString::Printf(TEXT("no class %s: its engine plugin has to be enabled in the test project"), Path));
+		}
+		return Found;
+	}
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCluewrenRcRefusalTest, "Cluewren.Rc.Refusals",
@@ -134,6 +162,14 @@ bool FCluewrenRcRefusalTest::RunTest(const FString& Parameters)
 	{
 		Refuses(TEXT("C2 FileMediaSource.FilePath write"), NewObject<UObject>(GetTransientPackage(), FileSource), TEXT("FilePath"),
 			EOp::Write);
+	}
+	if (UClass* Colors = Loaded(*this, TEXT("/Script/OpenColorIO.OpenColorIOConfiguration")))
+	{
+		Refuses(TEXT("C2 OpenColorIOConfiguration.SetConfigurationFile"), Colors->GetDefaultObject(), TEXT("SetConfigurationFile"),
+			EOp::Call);
+		const UFunction* Getter = Colors->FindFunctionByName(TEXT("GetConfigurationFile"));
+		TestTrue(TEXT("OpenColorIOConfiguration declares GetConfigurationFile"), Getter && Getter->GetOwnerClass() == Colors);
+		Allows(TEXT("OpenColorIOConfiguration.GetConfigurationFile"), Colors->GetDefaultObject(), TEXT("GetConfigurationFile"), EOp::Call);
 	}
 	Refuses(TEXT("C2 KismetRenderingLibrary.ExportRenderTarget"), Class(TEXT("/Script/Engine.KismetRenderingLibrary")),
 		TEXT("ExportRenderTarget"), EOp::Call);
@@ -938,5 +974,103 @@ bool FCluewrenRcValueKindsTest::RunTest(const FString& Parameters)
 	}
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCluewrenRcInheritedTest, "Cluewren.Rc.Inherited",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// A function belongs to the class that declares it: a native class of a module rc reaches does not bring into reach
+// what it inherits from a class of a refused one.
+bool FCluewrenRcInheritedTest::RunTest(const FString& Parameters)
+{
+	using PlaytestRefusal::Refused;
+	UClass* Saving = FindObject<UClass>(nullptr, TEXT("/Script/UnrealEd.EditorLoadingAndSavingUtils"));
+	UClass* Factory = FindObject<UClass>(nullptr, TEXT("/Script/UnrealEd.ActorFactory"));
+	UClass* Actor = FindObject<UClass>(nullptr, TEXT("/Script/Engine.Actor"));
+	if (!TestNotNull(TEXT("EditorLoadingAndSavingUtils"), Saving) || !TestNotNull(TEXT("ActorFactory"), Factory)
+		|| !TestNotNull(TEXT("Actor"), Actor))
+	{
+		return false;
+	}
+	UClass* OfEditor = NativeClass(GetTransientPackage(), Saving);
+	UClass* OfFactory = NativeClass(GetTransientPackage(), Factory);
+	UClass* OfEngine = NativeClass(GetTransientPackage(), Actor);
+	const UFunction* Save = OfEditor->FindFunctionByName(TEXT("SaveDirtyPackages"));
+	TestTrue(TEXT("SaveDirtyPackages is inherited from the editor's class"), Save && Save->GetOwnerClass() == Saving);
+	TestTrue(TEXT("the class itself stays reachable"), Refused(OfEditor, NAME_None, EOp::Argument).IsEmpty());
+	TestTrue(TEXT("C5 a function inherited from a class of the editor's modules is refused"),
+		!Refused(OfEditor, TEXT("SaveDirtyPackages"), EOp::Call).IsEmpty());
+	const UFunction* Teleport = OfEngine->FindFunctionByName(TEXT("K2_TeleportTo"));
+	TestTrue(TEXT("K2_TeleportTo is inherited from Actor"), Teleport && Teleport->GetOwnerClass() == Actor);
+	TestTrue(TEXT("a function inherited from the engine stays reachable"), Refused(OfEngine, TEXT("K2_TeleportTo"), EOp::Call).IsEmpty());
+	const FProperty* Name = PlaytestJson::FindProperty(OfFactory, TEXT("DisplayName"));
+	TestTrue(TEXT("DisplayName is inherited from the editor's class"), Name && Name->GetOwnerClass() == Factory);
+	TestTrue(TEXT("C5 reading a property inherited from a class of the editor's modules is refused"),
+		!Refused(OfFactory, TEXT("DisplayName"), EOp::Read).IsEmpty());
+	TestTrue(TEXT("C5 writing a property inherited from a class of the editor's modules is refused"),
+		!Refused(OfFactory, TEXT("DisplayName"), EOp::Write).IsEmpty());
+	const FProperty* Tags = PlaytestJson::FindProperty(OfEngine, TEXT("Tags"));
+	TestTrue(TEXT("Tags is inherited from Actor"), Tags && Tags->GetOwnerClass() == Actor);
+	TestTrue(TEXT("a property inherited from the engine stays readable"), Refused(OfEngine, TEXT("Tags"), EOp::Read).IsEmpty());
+	TestTrue(TEXT("a property inherited from the engine stays writable"), Refused(OfEngine, TEXT("Tags"), EOp::Write).IsEmpty());
+	Discard(OfEditor);
+	Discard(OfFactory);
+	Discard(OfEngine);
+	return true;
+}
+
+#if !UE_VERSION_OLDER_THAN(5, 9, 0)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCluewrenRcToolRegistryTest, "Cluewren.Rc.ToolRegistry",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// UE 5.9 enables its AI assistant by default, and with it a registry that runs any registered tool by its name (a
+// shell, files, Python, console commands). rc is only asked whether it would call: no tool is run here.
+bool FCluewrenRcToolRegistryTest::RunTest(const FString& Parameters)
+{
+	using PlaytestRefusal::Refused;
+	UClass* Registry = Loaded(*this, TEXT("/Script/ToolsetRegistry.ToolsetRegistry"));
+	UClass* Image = Loaded(*this, TEXT("/Script/ToolsetRegistry.ToolCallAsyncResultImage"));
+	UClass* Result = Loaded(*this, TEXT("/Script/AsyncFunctionResult.AsyncFunctionResult"));
+	UObject* Target = PlaytestJson::ResolveObject(TEXT("/Script/ToolsetRegistry.Default__ToolsetRegistry"));
+	if (!Registry || !Image || !Result || !TestNotNull(TEXT("rc resolves the registry's defaults"), Target))
+	{
+		return false;
+	}
+	for (const TCHAR* Function : {TEXT("ExecuteTool"), TEXT("RegisterToolsetClass"), TEXT("GetAllToolsetJsonSchemas")})
+	{
+		TestNotNull(FString::Printf(TEXT("ToolsetRegistry.%s exists"), Function), Target->FindFunction(Function));
+		TestTrue(FString::Printf(TEXT("C4 ToolsetRegistry.%s is refused"), Function), !Refused(Target, Function, EOp::Call).IsEmpty());
+	}
+	TestTrue(TEXT("C4 the registry as an argument is refused"), !Refused(Registry, NAME_None, EOp::Argument).IsEmpty());
+	TestNotNull(TEXT("ToolCallAsyncResultImage.SetValue exists"), Image->FindFunctionByName(TEXT("SetValue")));
+	TestTrue(TEXT("C4 another class of the registry's module is refused"),
+		!Refused(Image->GetDefaultObject(), TEXT("SetValue"), EOp::Call).IsEmpty());
+
+	// A name no loaded package has: one found by its name would be somebody else's to discard.
+	UPackage* Neighbour = NewObject<UPackage>(nullptr,
+		MakeUniqueObjectName(nullptr, UPackage::StaticClass(), TEXT("/Script/ToolsetRegistryNeighbour")), RF_Transient);
+	UClass* Beside = NativeClass(Neighbour, UObject::StaticClass());
+	UClass* Moved = NativeClass(Neighbour, Registry);
+	UClass* Derived = NativeClass(Neighbour, Image);
+	TestTrue(TEXT("a module whose name only begins with the registry's stays reachable"),
+		Refused(Beside, NAME_None, EOp::Argument).IsEmpty());
+	TestTrue(TEXT("C4 a registry class of another module is refused"), !Refused(Moved, NAME_None, EOp::Argument).IsEmpty());
+	TestTrue(TEXT("a class of another module derived from one of the registry's stays reachable"),
+		Refused(Derived, NAME_None, EOp::Argument).IsEmpty());
+	TestTrue(TEXT("C4 the function it inherits from the registry's module is refused"),
+		!Refused(Derived, TEXT("SetValue"), EOp::Call).IsEmpty());
+	TestTrue(TEXT("C4 reading the property it inherits from the registry's module is refused"),
+		!Refused(Derived, TEXT("Value"), EOp::Read).IsEmpty());
+	TestTrue(TEXT("C4 writing the property it inherits from the registry's module is refused"),
+		!Refused(Derived, TEXT("Value"), EOp::Write).IsEmpty());
+	const FProperty* Error = PlaytestJson::FindProperty(Derived, TEXT("Error"));
+	TestTrue(TEXT("Error is inherited from AsyncFunctionResult, a class of a module in reach"), Error && Error->GetOwnerClass() == Result);
+	TestTrue(TEXT("a property it inherits from a module in reach stays readable"), Refused(Derived, TEXT("Error"), EOp::Read).IsEmpty());
+	Discard(Beside);
+	Discard(Moved);
+	Discard(Derived);
+	Neighbour->MarkAsGarbage();
+	return true;
+}
+#endif
 
 #endif
