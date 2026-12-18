@@ -6,9 +6,7 @@ on:
       - 'v*.*.*'
 
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -31,7 +29,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/godot-test
 
-  release:
+  # A job of its own, so restored packages and tools run without the release job's write and id-token permissions.
+  build:
     needs: godot
     runs-on: windows-latest
     timeout-minutes: 60
@@ -61,13 +60,72 @@ jobs:
       - name: Cut the release notes from CHANGELOG.md
         env:
           TAG: ${{ github.ref_name }}
-        run: ./eng/release-notes.ps1 -Version $env:TAG.Substring(1) -OutputPath "$env:RUNNER_TEMP/notes.md"
+        run: |
+          New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/release" | Out-Null
+          ./eng/release-notes.ps1 -Version $env:TAG.Substring(1) -OutputPath "$env:RUNNER_TEMP/release/notes.md"
       - run: dotnet build Cluewren.slnx -c Release
       - run: dotnet test tests/Cluewren.Tests -c Release --no-build
-      - run: ./eng/package.ps1 -OutputDirectory "$env:RUNNER_TEMP/assets"
+      - run: ./eng/package.ps1 -OutputDirectory "$env:RUNNER_TEMP/release/assets"
+      - name: Check the files for the release job
+        run: |
+          $notes = "$env:RUNNER_TEMP/release/notes.md"
+          if (-not (Test-Path -LiteralPath $notes -PathType Leaf) -or (Get-Item -LiteralPath $notes).Length -eq 0) {
+            throw "$notes is missing or empty"
+          }
+          $assets = "$env:RUNNER_TEMP/release/assets"
+          if (-not (Test-Path -LiteralPath $assets -PathType Container)) {
+            throw "$assets is missing"
+          }
+          $items = @(Get-ChildItem -LiteralPath $assets -Force)
+          if ($items.Count -eq 0 -or @($items | Where-Object PSIsContainer).Count -gt 0) {
+            throw "$assets must hold files only, and at least one"
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 7
+
+  # No checkout and no code of the repository: this job alone holds the write and id-token permissions.
+  release:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      - name: Check the files from the build job
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $notes = "$env:RUNNER_TEMP/release/notes.md"
+          if (-not (Test-Path -LiteralPath $notes -PathType Leaf) -or (Get-Item -LiteralPath $notes).Length -eq 0) {
+            throw "The build job's artifact has no notes.md, or an empty one"
+          }
+          $assets = "$env:RUNNER_TEMP/release/assets"
+          if (-not (Test-Path -LiteralPath $assets -PathType Container)) {
+            throw "The build job's artifact has no assets folder"
+          }
+          $version = $env:TAG.Substring(1)
+          $expected = "cluewren-$version-win-x64.zip", "cluewren-unity-$version.zip", "cluewren-godot-$version.zip",
+            "cluewren-unreal-$version.zip", "cluewren-$version.cdx.json", 'SHA256SUMS.txt'
+          $items = @(Get-ChildItem -LiteralPath $assets -Force)
+          $files = @($items | Where-Object { -not $_.PSIsContainer } | ForEach-Object Name)
+          $missing = @($expected | Where-Object { $files -cnotcontains $_ })
+          $unexpected = @($items | Where-Object { $_.PSIsContainer -or $expected -cnotcontains $_.Name } | ForEach-Object Name)
+          if ($missing.Count -gt 0 -or $unexpected.Count -gt 0) {
+            throw "The build job's assets are not those of $env:TAG (missing: $($missing -join ', '); unexpected: $($unexpected -join ', '))"
+          }
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: ${{ runner.temp }}/assets/*
+          subject-path: ${{ runner.temp }}/release/assets/*
       - name: Create the draft release
         env:
           TAG: ${{ github.ref_name }}
@@ -78,8 +136,8 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             throw "A release for $env:TAG exists already: delete it before running this again"
           }
-          $assets = (Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/assets" -File).FullName
-          gh release create $env:TAG --draft --verify-tag --title "Cluewren $env:TAG" --notes-file "$env:RUNNER_TEMP/notes.md" @assets
+          $assets = (Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/release/assets" -File).FullName
+          gh release create $env:TAG --draft --verify-tag --title "Cluewren $env:TAG" --notes-file "$env:RUNNER_TEMP/release/notes.md" @assets
           if ($LASTEXITCODE -ne 0) {
             throw "gh release create failed"
           }
