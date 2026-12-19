@@ -293,6 +293,8 @@ public class PlaytestRunTests
         using var report = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(run.RunFolder, "report.json")));
         Assert.Equal(PlaytestRun.KitVersion, report.RootElement.GetProperty("kit").GetString());
         Assert.Equal(PlaytestRun.KitVersion, await File.ReadAllTextAsync(kit));
+        Assert.Equal(JsonValueKind.Null, report.RootElement.GetProperty("sandbox").ValueKind);
+        Assert.Equal(JsonValueKind.Null, report.RootElement.GetProperty("sandbox_note").ValueKind);
     }
 
     [Theory]

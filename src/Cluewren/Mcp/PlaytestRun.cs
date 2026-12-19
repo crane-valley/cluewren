@@ -867,6 +867,8 @@ public sealed partial class PlaytestRun : IAsyncDisposable
         report["prompt"] = _request.Request;
         report["seconds"] = Math.Round(Elapsed, 1);
         report["episodes"] = _host.Episodes;
+        report["sandbox"] = _host.Sandbox is "" ? null : _host.Sandbox;
+        report["sandbox_note"] = _host.SandboxNote;
         report["stopped"] = stopped;
         report["client"] = _client;
         report["kit"] = KitVersion;

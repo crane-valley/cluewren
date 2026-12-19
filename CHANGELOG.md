@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Plain-child sandbox downgrade reporting: when harness code runs in a plain child process under `CLUEWREN_SANDBOX` unset or `auto`, the downgrade note is also written as one line once per run to the server's standard error (`cluewren: <run folder>: <note>`), since an agent may not pass the note in tool results on to the user. report.json records `sandbox` (`"appcontainer"`, `"process"`, or null when no harness code ran) and `sandbox_note` (the note, or null). Defaults are unchanged (`auto`; `CLUEWREN_SANDBOX=required` refuses to run harness code without the container).
+
 ### Security
 
 - Unreal remote calls (rc), defense in depth: on UE 5.9 rc refuses the engine's AI tool registry (`ToolsetRegistry`), by its module and by its class name. Its `ExecuteTool` runs any registered tool by name with the editor's rights, the shell, file, Python and console command tools among them; the plugins that register them are enabled by default in 5.9, and the registry's module is a runtime one there (an editor module in 5.8, which rc refused already). `OpenColorIOConfiguration.SetConfigurationFile` is refused as the write to the property it sets is. A function a class inherits, and a property it inherits that is read or written by name, is judged by the class that declares it: a native class of another module does not bring into reach those of a refused or editor module.
