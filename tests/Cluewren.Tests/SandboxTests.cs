@@ -5,8 +5,10 @@ using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Cluewren.Decisions;
 using Cluewren.Kit;
+using Cluewren.Mcp;
 using Cluewren.Sandbox;
 using Cluewren.Tests.Sim;
 
@@ -745,13 +747,7 @@ public sealed class SandboxTests : IDisposable
         if (!OperatingSystem.IsWindows())
             return;
         var run = Directory.CreateDirectory(Path.Combine(_root, "run")).FullName;
-        // Owner Rights takes away the owner's implicit right to change the folder's ACL, which the container's grant needs.
-        var security = new DirectorySecurity();
-        security.SetAccessRuleProtection(true, false);
-        foreach (var who in new[] { WindowsIdentity.GetCurrent().User!, new SecurityIdentifier("S-1-3-4") })
-            security.AddAccessRule(new FileSystemAccessRule(who, FileSystemRights.Modify | FileSystemRights.Synchronize,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-        new DirectoryInfo(run).SetAccessControl(security);
+        NoContainerGrant(run);
         await using var host = new HarnessHost(new HostOptions(_game, run)
         {
             Mode = SandboxStarter.ModeFrom("required")!.Value, Say = _ => { },
@@ -759,6 +755,68 @@ public sealed class SandboxTests : IDisposable
         var refused = await Assert.ThrowsAsync<SandboxException>(() => host.ProbeAsync("Console.WriteLine(\"RAN\");"));
         Assert.Contains("container couldn't be created", refused.Message);
         Assert.False(File.Exists(Path.Combine(run, "sandbox.log")));
+    }
+
+    // Owner Rights takes away the owner's implicit right to change the folder's ACL, which the container's grant needs.
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    static void NoContainerGrant(string folder)
+    {
+        var security = new DirectorySecurity();
+        security.SetAccessRuleProtection(true, false);
+        foreach (var who in new[] { WindowsIdentity.GetCurrent().User!, new SecurityIdentifier("S-1-3-4") })
+            security.AddAccessRule(new FileSystemAccessRule(who, FileSystemRights.Modify | FileSystemRights.Synchronize,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        new DirectoryInfo(folder).SetAccessControl(security);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_run_reports_the_sandbox_its_harness_code_ran_in_and_says_a_downgrade_once_on_stderr(bool noContainer)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        await using var editor = await FakeEditor.StartAsync();
+        await using var run = await PlaytestRun.OpenAsync(editor.Link, new RunRequest("Open the gate", "verify"), new NoJev(), "test",
+            SandboxMode.Auto);
+        if (noContainer)
+            NoContainerGrant(run.RunFolder);
+        var said = new StringWriter();
+        var error = Console.Error;
+        Console.SetError(said);
+        try
+        {
+            foreach (var word in (string[])["first", "second"])
+            {
+                var probed = await run.CallAsync("probe", new JsonObject { ["code"] = $"\"{word}\"" });
+                Assert.Contains(word, probed.Text);
+                Assert.Equal(noContainer, probed.Text.Contains("Note: The sandbox couldn't be used", StringComparison.Ordinal));
+            }
+            await run.CallAsync("report", new JsonObject
+            {
+                ["outcome"] = "INCONCLUSIVE", ["summary"] = "probes only", ["evidence"] = new JsonArray(),
+            });
+        }
+        finally
+        {
+            Console.SetError(error);
+        }
+        Assert.Equal("reported", run.Ended);
+        using var report = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(run.RunFolder, "report.json")));
+        var note = report.RootElement.GetProperty("sandbox_note");
+        var lines = said.ToString().Split('\n');
+        if (noContainer)
+        {
+            Assert.Equal("process", report.RootElement.GetProperty("sandbox").GetString());
+            Assert.StartsWith("The sandbox couldn't be used", note.GetString());
+            Assert.Single(lines, line => line.StartsWith("cluewren: ", StringComparison.Ordinal) && line.Contains(note.GetString()!));
+        }
+        else
+        {
+            Assert.Equal("appcontainer", report.RootElement.GetProperty("sandbox").GetString());
+            Assert.Equal(JsonValueKind.Null, note.ValueKind);
+            Assert.DoesNotContain(lines, line => line.Contains("couldn't be used", StringComparison.Ordinal));
+        }
     }
 
     // Before, what harness code left in work could fail the next contained child as it started, and the next revision

@@ -126,7 +126,7 @@ public sealed class HarnessHost : IAsyncDisposable
         if (OperatingSystem.IsWindows() && mode != SandboxMode.Process)
             _claim ??= WindowsContainer.Claim(_runFolder);
         var (process, note, uncapped) = SandboxStarter.Start(spec, mode, keepContained: _contained);
-        _downgrade ??= note;
+        Downgrade(note);
         _uncapped = uncapped;
         SandboxSession session;
         try
@@ -137,13 +137,22 @@ public sealed class HarnessHost : IAsyncDisposable
         // code left behind for it, and that must not buy a child without the container.
         catch (SandboxException e) when (_options.Mode == SandboxMode.Auto && process.Kind != "process" && !_contained)
         {
-            _downgrade = SandboxStarter.Downgraded(e.Message);
+            Downgrade(SandboxStarter.Downgraded(e.Message));
             (var plain, _, _uncapped) = SandboxStarter.Start(spec, SandboxMode.Process);
             session = await Attach(plain, preflight, ct).ConfigureAwait(false);
         }
         Sandbox = session.Kind;
         _contained |= session.Kind != "process";
         return session;
+    }
+
+    // Also on stderr: the tool results carry the note to the agent, which may not pass it on to the user.
+    void Downgrade(string? note)
+    {
+        if (note is null || _downgrade is not null)
+            return;
+        _downgrade = note;
+        Console.Error.WriteLine($"cluewren: {_runFolder}: {note}");
     }
 
     string WithNote(string text) =>
