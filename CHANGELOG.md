@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-22
+
+Install the command and plugin together. After upgrading from 0.3.0, run `cluewren connect claude` or `cluewren connect codex` again only if the command's folder moved. This release uses protocol 2.
+
 ### Added
 
 - Plain-child sandbox downgrade reporting: when harness code runs in a plain child process under `CLUEWREN_SANDBOX` unset or `auto`, the downgrade note is also written as one line once per run to the server's standard error (`cluewren: <run folder>: <note>`), since an agent may not pass the note in tool results on to the user. report.json records `sandbox` (`"appcontainer"`, `"process"`, or null when no harness code ran) and `sandbox_note` (the note, or null). Defaults are unchanged (`auto`; `CLUEWREN_SANDBOX=required` refuses to run harness code without the container).
@@ -314,6 +318,7 @@ gh attestation verify <file> --repo crane-valley/cluewren
 
 Review the CycloneDX SBOM: `cluewren-0.1.0.cdx.json`.
 
+[0.3.1]: https://github.com/crane-valley/cluewren/releases/tag/v0.3.1
 [0.3.0]: https://github.com/crane-valley/cluewren/releases/tag/v0.3.0
 [0.2.0]: https://github.com/crane-valley/cluewren/releases/tag/v0.2.0
 [0.1.2]: https://github.com/crane-valley/cluewren/releases/tag/v0.1.2

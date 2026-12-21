@@ -24,13 +24,13 @@ The plugin connects out to the Cluewren process (the brain) on the same machine 
 
 ## Quick start
 
-1. Download `cluewren-0.3.0-win-x64.zip` and `SHA256SUMS.txt` from the [release page](https://github.com/crane-valley/cluewren/releases/tag/v0.3.0) and check the zip against `SHA256SUMS.txt`:
+1. Download `cluewren-0.3.1-win-x64.zip` and `SHA256SUMS.txt` from the [release page](https://github.com/crane-valley/cluewren/releases/tag/v0.3.1) and check the zip against `SHA256SUMS.txt`:
    ```powershell
-   (Get-FileHash -Algorithm SHA256 .\cluewren-0.3.0-win-x64.zip).Hash.ToLowerInvariant()
+   (Get-FileHash -Algorithm SHA256 .\cluewren-0.3.1-win-x64.zip).Hash.ToLowerInvariant()
    ```
    Compare the hash with the line for that file in `SHA256SUMS.txt`. You can also verify the GitHub build provenance attestation:
    ```bash
-   gh attestation verify cluewren-0.3.0-win-x64.zip --repo crane-valley/cluewren
+   gh attestation verify cluewren-0.3.1-win-x64.zip --repo crane-valley/cluewren
    ```
 
 2. Unzip it to a folder that will stay put.
@@ -81,11 +81,11 @@ This requires the .NET 10 SDK. The binary is `src/Cluewren/bin/Release/net10.0/c
 
 ## Engine plugins
 
-Use the `cluewren` command and engine plugin from the same release (0.3.0 with 0.3.0). Before inviting an editor, the command checks whether the advertised protocol range includes its protocol; it checks the protocol again in the connection handshake. A different release is not necessarily refused solely because its version differs. A 0.1.x plugin writes no advert, so the 0.3.0 cluewren command does not see that editor at all: `start_run` (and `cluewren run`) say "No editor with the Cluewren plugin is open", or, when other editors are open, "No open editor has that project. Open: ...". Right after an upgrade, that means the project still has the 0.1.x plugin, so install the 0.3.0 plugin there. A 0.3.0 plugin is never invited by a 0.1.x cluewren command and does not connect.
+Use the `cluewren` command and engine plugin from the same release (0.3.1 with 0.3.1). Before inviting an editor, the command checks whether the advertised protocol range includes its protocol; it checks the protocol again in the connection handshake. A different release is not necessarily refused solely because its version differs. A 0.1.x plugin writes no advert, so the 0.3.1 cluewren command does not see that editor at all: `start_run` (and `cluewren run`) say "No editor with the Cluewren plugin is open", or, when other editors are open, "No open editor has that project. Open: ...". Right after an upgrade, that means the project still has the 0.1.x plugin, so install the 0.3.1 plugin there. A 0.3.1 plugin is never invited by a 0.1.x cluewren command and does not connect.
 
-- Unity 6000.0+: `cluewren-unity-0.3.0.zip` (package `com.cranevalley.cluewren` 0.3.0); source `plugin/unity/com.cranevalley.cluewren` - [install](https://docs.cluewren.dev/engines/unity/)
-- Godot 4 (tested with 4.7.2): `cluewren-godot-0.3.0.zip` (unzips to `addons/cluewren` in the project root); source `plugin/godot/addons/cluewren` - [install](https://docs.cluewren.dev/engines/godot/)
-- Unreal Engine (Win64 only, beta): 5.8 and 5.9, `cluewren-unreal-0.3.0.zip` (source, requires a C++ toolchain) - [install](https://docs.cluewren.dev/engines/unreal/)
+- Unity 6000.0+: `cluewren-unity-0.3.1.zip` (package `com.cranevalley.cluewren` 0.3.1); source `plugin/unity/com.cranevalley.cluewren` - [install](https://docs.cluewren.dev/engines/unity/)
+- Godot 4 (tested with 4.7.2): `cluewren-godot-0.3.1.zip` (unzips to `addons/cluewren` in the project root); source `plugin/godot/addons/cluewren` - [install](https://docs.cluewren.dev/engines/godot/)
+- Unreal Engine (Win64 only, beta): 5.8 and 5.9, `cluewren-unreal-0.3.1.zip` (source, requires a C++ toolchain) - [install](https://docs.cluewren.dev/engines/unreal/)
 
 ## Privacy
 
@@ -129,11 +129,13 @@ To uninstall, run `cluewren connect claude --remove` or `cluewren connect codex 
 
 ## Upgrade
 
+From 0.3.0, close the editor and any Claude Code or Codex sessions running Cluewren, then replace the command and the engine plugin together. Run `cluewren connect claude` or `cluewren connect codex` again only if the command's folder moved.
+
 From 0.2.0, close the editor and any Claude Code or Codex sessions running Cluewren. Replace the command and the engine plugin together, then run `cluewren connect claude` or `cluewren connect codex` again to update the frame reader instructions.
 
 To upgrade from 0.1.x:
 
-1. 0.3.0 is not compatible with 0.1.x in either direction: install the 0.3.0 command (`cluewren-0.3.0-win-x64.zip`, replace the binary folder's contents or unzip to a new folder) and the 0.3.0 plugin in each project together. Close every Claude Code and Codex session before replacing the binary folder's contents, because Windows cannot replace `cluewren.exe` while a session runs it.
+1. 0.3.1 is not compatible with 0.1.x in either direction: install the 0.3.1 command (`cluewren-0.3.1-win-x64.zip`, replace the binary folder's contents or unzip to a new folder) and the 0.3.1 plugin in each project together. Close every Claude Code and Codex session before replacing the binary folder's contents, because Windows cannot replace `cluewren.exe` while a session runs it.
 
 2. Run `connect` again (`.\cluewren.exe connect claude` or `.\cluewren.exe connect codex`):
    - For Codex, a re-run without `--approve-tools` removes the approval line connect wrote, including the one 0.1.0 wrote:
@@ -161,13 +163,13 @@ To upgrade from 0.1.x:
 
 3. In each Godot project, replace the whole `addons/cluewren` folder, then in Project > Project Settings > Plugins turn Cluewren off and on again, so that the autoload Cluewren is `res://addons/cluewren/game.gd` (it can be checked under the Globals > Autoload tab).
 
-4. Harness code uses the kit names Decision, DecisionRequest, YesNo and IDecider (see [docs/KIT.md](docs/KIT.md)). 0.3.0 does not read or move what 0.1.x kept in the project: to keep the agent's notes.md and lib.cs, copy them from the old run-memory folder into `.cluewren\memory` by hand, and change the old kit names in lib.cs: JevDecision becomes Decision, JevRequest becomes DecisionRequest, and Noul becomes YesNo (YesNo is a yes/no question type; IDecider keeps its name).
+4. Harness code uses the kit names Decision, DecisionRequest, YesNo and IDecider (see [docs/KIT.md](docs/KIT.md)). 0.3.1 does not read or move what 0.1.x kept in the project: to keep the agent's notes.md and lib.cs, copy them from the old run-memory folder into `.cluewren\memory` by hand, and change the old kit names in lib.cs: JevDecision becomes Decision, JevRequest becomes DecisionRequest, and Noul becomes YesNo (YesNo is a yes/no question type; IDecider keeps its name).
 
 5. What older versions left behind that the user may delete: `%LOCALAPPDATA%\Cluewren\brain.json`; in the project the folders `UserSettings/Cluewren` and `Library/CluewrenCodex` (Unity), `.godot/cluewren` and `.godot/cluewren_codex` (Godot; also `user://cluewren_codex`), `Saved/Cluewren`, `Saved/CluewrenCodex` and `Saved/Logs/CluewrenCodexExport.log` (Unreal); a `config.toml.before-cluewren` left by 0.1.0; folders 0.1.0 created directly under `%LOCALAPPDATA%\Cluewren-child` (outside `v2`).
 
 ## Status
 
-Version 0.3.0, Windows 11 x64 only. Linux and macOS are not supported. The Unreal plugin is marked beta. See [Platform support and known limitations](https://docs.cluewren.dev/reference/platform-support/#known-limitations) and [SECURITY.md's residual risks](SECURITY.md#residual-risks) for known limitations.
+Version 0.3.1, Windows 11 x64 only. Linux and macOS are not supported. The Unreal plugin is marked beta. See [Platform support and known limitations](https://docs.cluewren.dev/reference/platform-support/#known-limitations) and [SECURITY.md's residual risks](SECURITY.md#residual-risks) for known limitations.
 
 ## Support
 

@@ -87,7 +87,7 @@ namespace Cluewren.Tests
             Assert.AreEqual(Mine, read["id"]);
             Assert.AreEqual("unity", read["engine"]);
             Assert.AreEqual(UnityEngine.Application.unityVersion, read["engine_version"]);
-            Assert.AreEqual("0.3.0", read["plugin_version"]);
+            Assert.AreEqual("0.3.1", read["plugin_version"]);
             Assert.AreEqual(2.0, read["protocol_min"]);
             Assert.AreEqual(2.0, read["protocol_max"]);
             Assert.AreEqual(@"C:\Games\Foo", read["project_dir"]);
@@ -388,7 +388,7 @@ namespace Cluewren.Tests
             var nonce = Convert.FromBase64String((string)Json.ParseObject(hello)["nonce"]);
             return Json.Write(new Dictionary<string, object>
             {
-                ["type"] = "welcome", ["role"] = "service", ["session"] = session, ["brain_version"] = "0.3.0",
+                ["type"] = "welcome", ["role"] = "service", ["session"] = session, ["brain_version"] = "0.3.1",
                 ["nonce"] = Convert.ToBase64String(Range(64)),
                 ["proof"] = Convert.ToBase64String(Handshake.Prove(Range(0), Handshake.BrainRole, nonce, Range(64))),
             });
