@@ -82,7 +82,7 @@ namespace Cluewren
     public sealed class PlaytestClient
     {
         public const int Protocol = 2;
-        public const string PluginVersion = "0.3.0";
+        public const string PluginVersion = "0.3.1";
         const double MaxBackoff = 30.0;
         const double LookSeconds = 1.0;
         const double HandshakeSeconds = 10.0;

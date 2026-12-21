@@ -150,7 +150,7 @@ bool FCluewrenBindingAdvertTest::RunTest(const FString& Parameters)
 	Advert.Pid = 1234;
 	Advert.Id = Id;
 	Advert.EngineVersion = TEXT("5.8.0");
-	Advert.PluginVersion = TEXT("0.3.0");
+	Advert.PluginVersion = TEXT("0.3.1");
 	Advert.ProjectDir = KnownProject;
 	Advert.bEditor = true;
 	TestEqual(TEXT("the advert's file"), PlaytestBrain::AdvertPath(Folder, 1234), Folder / TEXT("editors") / TEXT("1234.json"));
@@ -172,7 +172,7 @@ bool FCluewrenBindingAdvertTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("id"), Said->GetStringField(TEXT("id")), Id);
 		TestEqual(TEXT("engine"), Said->GetStringField(TEXT("engine")), FString(TEXT("unreal")));
 		TestEqual(TEXT("engine_version"), Said->GetStringField(TEXT("engine_version")), FString(TEXT("5.8.0")));
-		TestEqual(TEXT("plugin_version"), Said->GetStringField(TEXT("plugin_version")), FString(TEXT("0.3.0")));
+		TestEqual(TEXT("plugin_version"), Said->GetStringField(TEXT("plugin_version")), FString(TEXT("0.3.1")));
 		TestEqual(TEXT("protocol_min"), Said->GetNumberField(TEXT("protocol_min")), 2.0);
 		TestEqual(TEXT("protocol_max"), Said->GetNumberField(TEXT("protocol_max")), 2.0);
 		TestEqual(TEXT("project_dir"), Said->GetStringField(TEXT("project_dir")), FString(KnownProject));
