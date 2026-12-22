@@ -3,8 +3,9 @@ Cluewren third-party notices
 The Windows release of Cluewren (cluewren-<version>-win-x64.zip) includes the following third-party
 components. Each is licensed under the MIT License, whose text follows the list.
 
-1. Microsoft.CodeAnalysis.Common 5.9.0 and Microsoft.CodeAnalysis.CSharp 5.9.0
+1. Microsoft.CodeAnalysis.Common and Microsoft.CodeAnalysis.CSharp
    (Microsoft.CodeAnalysis.dll, Microsoft.CodeAnalysis.CSharp.dll)
+   Versions: see the release's SBOM, cluewren-<version>.cdx.json
    https://github.com/dotnet/roslyn
    Copyright (c) .NET Foundation and Contributors All rights reserved.
    License: MIT
