@@ -131,7 +131,7 @@ To uninstall, run `cluewren connect claude --remove` or `cluewren connect codex 
 
 From 0.3.0, close the editor and any Claude Code or Codex sessions running Cluewren, then replace the command and the engine plugin together. Run `cluewren connect claude` or `cluewren connect codex` again only if the command's folder moved.
 
-From 0.2.0, close the editor and any Claude Code or Codex sessions running Cluewren. Replace the command and the engine plugin together, then run `cluewren connect claude` or `cluewren connect codex` again to update the frame reader instructions.
+From 0.2.0, close the editor and any Claude Code or Codex sessions running Cluewren. Replace the command and the engine plugin together, then run `cluewren connect claude` or `cluewren connect codex` again to update the frame-describer subagent's instructions.
 
 To upgrade from 0.1.x:
 
