@@ -38,8 +38,9 @@ won't turn.
 
 Scenes. `game.Restart()` reopens the scene the game started in; `game.Restart(map: "res://scenes/level.tscn")`, or the
 scene file's name, opens another. Autoloads keep their variables across a restart in a running game, as across a game's
-own scene change: read or reset what the verification needs. In the editor a restart is a fresh game process, autoloads
-too. Game time starts at 0 in each scene.
+own scene change: read or reset what the verification needs. In the editor, `game.Request("session", new { action =
+"restart", fresh = true })` starts a new game process, autoloads too; in a build it puts the autoloads' script variables
+back to their first values without running their `_ready` again. Game time starts at 0 in each scene.
 
 Physics. A CharacterBody doesn't step up ledges, so `Movement(game)` has no `Step` and `ReachUp` is the jump's peak
 alone; `floor_max_angle` is `MaxSlope`. Walk speed and jump come from the player script's variables or constants

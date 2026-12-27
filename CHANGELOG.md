@@ -7,9 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-28
+
+Install the command and plugin together. After upgrading from 0.3.0 or 0.3.1, run `cluewren connect claude` or `cluewren connect codex` again only if the command's folder moved. This release uses protocol 2.
+
 ### Security
 
 - Harness code and the game session on Unreal: harness code may ask only for a restart of the session, but it could also stop or start play in the editor (a start refreshes the Blueprint export too) or ask for the status. The brain checked the request's `action` and `map` and passed on every field as sent, and the Unreal plugin reads field names without regard to case, so `{"action": "restart", "Action": "stop"}` was a restart to the brain and a stop to the plugin. The brain took the answer for a restart's as well and marked the episode as begun although the level had not started over. A `Map` got past the brain's check of `map` the same way; the plugin's own check still refused a level under .cluewren. This gave harness code no way to run code outside its sandbox or to reach files. Unity and Godot read field names exactly and were not affected. The brain now writes the arguments itself: `action` as restart, the `map` it checked, and `fresh` when it is true or false. Any other field is dropped without an error.
+
+### Fixed
+
+- Godot harness guide: it said that a restart in the editor starts a new game process. The running game reopens the scene, and autoloads keep their variables; a restart with `fresh` starts a new process.
 
 ## [0.3.1] - 2026-12-22
 
@@ -322,6 +330,7 @@ gh attestation verify <file> --repo crane-valley/cluewren
 
 Review the CycloneDX SBOM: `cluewren-0.1.0.cdx.json`.
 
+[0.3.2]: https://github.com/crane-valley/cluewren/releases/tag/v0.3.2
 [0.3.1]: https://github.com/crane-valley/cluewren/releases/tag/v0.3.1
 [0.3.0]: https://github.com/crane-valley/cluewren/releases/tag/v0.3.0
 [0.2.0]: https://github.com/crane-valley/cluewren/releases/tag/v0.2.0
