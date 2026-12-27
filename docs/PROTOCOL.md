@@ -306,9 +306,11 @@ Operations on the bridge. Operations marked `(harness)` may be sent by harness c
 unmarked operations are sent by the brain only.
 
 Harness code may send `session` only with action "restart" and with no map, or a map that is a string not containing
-".cluewren" (case-insensitive; a map must be one of the project's, see Folders in the project). A harness request for
-any other op gets 403 with error "<op> is refused: harness code may not send it" from the brain without reaching the
-plugin. Brain-only: session (other actions), timestep, detectors, record, capture.
+".cluewren" (case-insensitive; a map must be one of the project's, see Folders in the project). The brain writes the
+arguments of such a restart itself: action, map, and fresh (which Unity and Godot read) when it is true or false. It
+drops any other field without an error. A harness request for any other op gets 403 with error "<op> is refused:
+harness code may not send it" from the brain without reaching the plugin. Brain-only: session (other actions),
+timestep, detectors, record, capture.
 
 ```text
 key        (harness)  {key, mode: tap|hold|release|release_all, value?, rate?, lease?, seconds?} -> {}
@@ -323,7 +325,7 @@ rc         (harness)  {verb: call|property|describe, body}
 context    (harness)  {} -> {world, character, controller, engine, engine_version, project_dir, session_running,
                       paused, game_time, controls[], ...}
 session    (harness: restart only)
-                      {action: status|start|stop|restart, map?} -> {running, export_state?, ...}
+                      {action: status|start|stop|restart, map?, fresh?} -> {running, export_state?, ...}
 levels     (harness)  {} -> {levels[], open, playing}
 pause      (harness)  {paused} -> {paused}
 timestep              {fixed?, fps?} -> {}

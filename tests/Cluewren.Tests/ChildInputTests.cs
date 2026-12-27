@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
+using Cluewren.Bridge;
 using Cluewren.Decisions;
 using Cluewren.Kit;
 using Cluewren.Sandbox;
@@ -688,6 +689,8 @@ public sealed class ChildInputTests : IDisposable
     [InlineData("session", """{"action":"restart","map":"res://.Cluewren/runs/1/work/made.tscn"}""")]
     [InlineData("session", """{"action":"restart","map":["Levels/Main"]}""")]
     [InlineData("session", """{"action":"restart","map":null}""")]
+    [InlineData("session", """{"action":"restart","action":"stop"}""")]
+    [InlineData("session", """{"action":"restart","map":"Levels/Main","map":"res://.cluewren/runs/1/work/made.tscn"}""")]
     [InlineData("Pose", "{}")]
     [InlineData("no_such_op", "{}")]
     public async Task What_harness_code_may_not_ask_is_answered_403_or_dropped_and_the_session_goes_on(string op, string? args)
@@ -715,6 +718,25 @@ public sealed class ChildInputTests : IDisposable
     [InlineData("rc", """{"object":"Main:/Door","property":"open","value":true}""", """{"object":"Main:/Door","property":"open","value":true}""")]
     [InlineData("session", """{"action":"restart"}""", """{"action":"restart"}""")]
     [InlineData("session", """{"action":"restart","map":"Levels/Main"}""", """{"action":"restart","map":"Levels/Main"}""")]
+    [InlineData("session", """{"action":"restart","Action":"stop"}""", """{"action":"restart"}""")]
+    [InlineData("session", """{"action":"restart","Action":"start"}""", """{"action":"restart"}""")]
+    [InlineData("session", """{"action":"restart","Action":"status"}""", """{"action":"restart"}""")]
+    [InlineData("session", """{"action":"restart","ACTION":"stop"}""", """{"action":"restart"}""")]
+    [InlineData("session", """{"action":"restart","ACTION":"start"}""", """{"action":"restart"}""")]
+    [InlineData("session", """{"action":"restart","ACTION":"status"}""", """{"action":"restart"}""")]
+    [InlineData("session", """{"action":"restart","\u0041ction":"stop"}""", """{"action":"restart"}""")]
+    [InlineData("session", """{"action":"restart","action\u0000":"stop"}""", """{"action":"restart"}""")]
+    [InlineData("session", """{"action":"stop","action":"restart"}""", """{"action":"restart"}""")]
+    [InlineData("session", """{"action":"restart","map":"Levels/Main","Map":"res://.cluewren/runs/1/work/made.tscn"}""", """{"action":"restart","map":"Levels/Main"}""")]
+    [InlineData("session", """{"action":"restart","Map":"res://.cluewren/runs/1/work/made.tscn"}""", """{"action":"restart"}""")]
+    [InlineData("session", """{"action":"restart","map":"res://.cluewren/runs/1/work/made.tscn","map":"Levels/Main"}""", """{"action":"restart","map":"Levels/Main"}""")]
+    [InlineData("session", """{"action":"restart","unknown":{"action":"stop"}}""", """{"action":"restart"}""")]
+    [InlineData("session", """{"action":"restart","fresh":true}""", """{"action":"restart","fresh":true}""")]
+    [InlineData("session", """{"action":"restart","fresh":false}""", """{"action":"restart","fresh":false}""")]
+    [InlineData("session", """{"action":"restart","fresh":"true"}""", """{"action":"restart"}""")]
+    [InlineData("session", """{"action":"restart","fresh":1}""", """{"action":"restart"}""")]
+    [InlineData("session", """{"action":"restart","Fresh":true}""", """{"action":"restart"}""")]
+    [InlineData("session", """{"action":"restart","map":"Levels/Main","fresh":true}""", """{"action":"restart","map":"Levels/Main","fresh":true}""")]
     public async Task What_harness_code_may_ask_reaches_the_game_as_a_request_and_as_a_post(string op, string? args, string reached)
     {
         var child = new ScriptedChild();
@@ -730,6 +752,34 @@ public sealed class ChildInputTests : IDisposable
     }
 
     [Fact]
+    public async Task Over_the_bridge_a_restart_reaches_the_plugin_with_only_the_fields_the_brain_checked()
+    {
+        var project = Directory.CreateTempSubdirectory("cluewren-project").FullName;
+        try
+        {
+            var secret = Handshake.NewSecret();
+            await using var server = await BridgeServer.StartAsync(secret, ProjectScope.Related(project));
+            await using var plugin = await FakePlugin.ConnectAsync(server.Url, secret, project);
+            var child = new ScriptedChild();
+            using var session = Start(child, await server.NextLinkAsync());
+            child.Out.Write(Line("req", "session", """{"action":"restart","Action":"stop","map":"Levels/Asked"}""", rid: 5)
+                + Line("post", "session", """{"action":"restart","Action":"stop","map":"Levels/Posted"}"""));
+            var reached = new List<string>();
+            for (var i = 0; i < 2; i++)
+            {
+                using var request = await plugin.ReceiveAsync();
+                reached.Add(request.RootElement.GetProperty("op").GetString() + " " + request.RootElement.GetProperty("args").GetRawText());
+            }
+            Assert.Equal(["""session {"action":"restart","map":"Levels/Asked"}""", """session {"action":"restart","map":"Levels/Posted"}"""],
+                reached.Order(StringComparer.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(project, true);
+        }
+    }
+
+    [Fact]
     public void Every_op_the_kit_sends_for_play_is_allowed_and_what_the_brain_runs_a_run_by_is_not()
     {
         using var none = JsonDocument.Parse("{}");
@@ -738,10 +788,10 @@ public sealed class ChildInputTests : IDisposable
                      "rc", "find", "transforms", "pose", "movement", "view", "watch", "screen", "ui", "ui_act", "key", "input", "move",
                      "pointer", "pause", "context", "levels", "ping",
                  ])
-            Assert.True(ChildOps.Allows(op, none.RootElement), op);
+            Assert.True(ChildOps.Allows(op, none.RootElement, out _), op);
         foreach (var op in (string[])["record", "capture", "detectors", "timestep", "session", "hello", ""])
-            Assert.False(ChildOps.Allows(op, none.RootElement), op);
-        Assert.False(ChildOps.Allows("session", default));
+            Assert.False(ChildOps.Allows(op, none.RootElement, out _), op);
+        Assert.False(ChildOps.Allows("session", default, out _));
     }
 
     const string TwoOptions = """{"pick":{"type":"choice","instructions":"Choose.","criteria":{"a":"go left","b":"go right"}}}""";
