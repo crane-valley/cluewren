@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using Cluewren.Bridge;
 using Cluewren.Decisions;
@@ -28,16 +29,51 @@ public static class ChildOps
         "pointer", "pause", "context", "levels", "ping",
     ];
 
-    public static bool Allows(string op, JsonElement args) =>
-        Allowed.Contains(op)
-        || (op == "session" && args.ValueKind == JsonValueKind.Object && args.TryGetProperty("action", out var action)
-            && action.ValueKind == JsonValueKind.String && action.ValueEquals("restart") && !StartsWhatItWrote(args));
+    public static bool Allows(string op, JsonElement args, [NotNullWhen(true)] out Action<Utf8JsonWriter>? write)
+    {
+        write = op == "session" ? Restart(args) : Allowed.Contains(op) ? json => WriteFields(json, args) : null;
+        return write is not null;
+    }
+
+    static Action<Utf8JsonWriter>? Restart(JsonElement args)
+    {
+        if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty("action", out var action)
+            || action.ValueKind != JsonValueKind.String || !action.ValueEquals("restart"))
+            return null;
+        string? map = null;
+        if (args.TryGetProperty("map", out var level))
+        {
+            if (level.ValueKind != JsonValueKind.String)
+                return null;
+            map = level.GetString()!;
+            if (StartsWhatItWrote(map))
+                return null;
+        }
+        bool? fresh = args.TryGetProperty("fresh", out var flag) && flag.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? flag.GetBoolean()
+            : null;
+        // Unreal reads field names without case: a field passed on unchecked could replace one that was checked.
+        return json =>
+        {
+            json.WriteString("action", "restart");
+            if (map is not null)
+                json.WriteString("map", map);
+            if (fresh is { } value)
+                json.WriteBoolean("fresh", value);
+        };
+    }
 
     // The plugin refuses a map under the folder harness code can write, after resolving what the engine resolves. This
     // is the same refusal by the name alone, for a level that would run outside the container.
-    static bool StartsWhatItWrote(JsonElement args) =>
-        args.TryGetProperty("map", out var map)
-        && (map.ValueKind != JsonValueKind.String || map.GetString()!.Contains(".cluewren", StringComparison.OrdinalIgnoreCase));
+    static bool StartsWhatItWrote(string map) => map.Contains(".cluewren", StringComparison.OrdinalIgnoreCase);
+
+    static void WriteFields(Utf8JsonWriter json, JsonElement fields)
+    {
+        if (fields.ValueKind != JsonValueKind.Object)
+            return;
+        foreach (var field in fields.EnumerateObject())
+            field.WriteTo(json);
+    }
 }
 
 public sealed class SandboxSession : IDisposable
@@ -359,7 +395,7 @@ public sealed class SandboxSession : IDisposable
             {
                 var rid = root.GetProperty("rid").GetInt64();
                 var op = Text(root, "op");
-                if (!ChildOps.Allows(op, root.TryGetProperty("args", out var asked) ? asked : default))
+                if (!ChildOps.Allows(op, root.TryGetProperty("args", out var asked) ? asked : default, out var args))
                 {
                     _out.Write((rid, op), static (json, s) =>
                     {
@@ -373,23 +409,22 @@ public sealed class SandboxSession : IDisposable
                 }
                 if (!Admit(line))
                     break;
-                _ = Serve(ServeRequest(rid, op, root), line);
+                _ = Serve(ServeRequest(rid, op, args, root.TryGetProperty("timeout", out var limit) ? limit : null), line);
                 return;
             }
             case "post":
             {
                 var op = Text(root, "op");
-                var args = root.TryGetProperty("args", out var posted) ? posted : default;
-                if (!ChildOps.Allows(op, args))
+                if (!ChildOps.Allows(op, root.TryGetProperty("args", out var posted) ? posted : default, out var args))
                     break;
                 var taken = true;
                 lock (_gate)
                     if (!_ended)
                     {
                         if (_link is BridgeLink bridge)
-                            taken = bridge.TryPost(op, json => WriteFields(json, args));
+                            taken = bridge.TryPost(op, args);
                         else
-                            _link.Post(op, json => WriteFields(json, args));
+                            _link.Post(op, args);
                     }
                 if (!taken && _link.Closed is null)
                     throw new FormatException("the game isn't taking what the harness posts");
@@ -477,23 +512,14 @@ public sealed class SandboxSession : IDisposable
         }
     }
 
-    static void WriteFields(Utf8JsonWriter json, JsonElement fields)
-    {
-        if (fields.ValueKind != JsonValueKind.Object)
-            return;
-        foreach (var field in fields.EnumerateObject())
-            field.WriteTo(json);
-    }
-
-    async Task ServeRequest(long rid, string op, JsonElement root)
+    async Task ServeRequest(long rid, string op, Action<Utf8JsonWriter> args, JsonElement? limit)
     {
         try
         {
-            var args = root.TryGetProperty("args", out var given) ? given : default;
-            TimeSpan? timeout = root.TryGetProperty("timeout", out var limit) ? TimeSpan.FromSeconds(limit.GetDouble()) : null;
+            TimeSpan? timeout = limit is { } seconds ? TimeSpan.FromSeconds(seconds.GetDouble()) : null;
             using var answer = await (_link is BridgeLink bridge
-                ? bridge.RequestWithinAsync(op, json => WriteFields(json, args), timeout, _closing.Token)
-                : _link.RequestAsync(op, json => WriteFields(json, args), timeout, _closing.Token).AsTask()).ConfigureAwait(false);
+                ? bridge.RequestWithinAsync(op, args, timeout, _closing.Token)
+                : _link.RequestAsync(op, args, timeout, _closing.Token).AsTask()).ConfigureAwait(false);
             Restarted(op);
             _out.Write((rid, answer, Link: _link), static (json, s) =>
             {
