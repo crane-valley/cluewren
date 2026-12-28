@@ -59,11 +59,11 @@ namespace Cluewren.Editor
                     EnterPlayModeOptions.DisableSceneReload)) == 0), "profile_unavailable");
         }
 
-        internal static void CheckEdit()
+        internal static void CheckEdit(bool beforeRefresh = false)
         {
             CheckSettings();
             Require(!EditorApplication.isPlayingOrWillChangePlaymode && !EditorApplication.isCompiling &&
-                !EditorApplication.isUpdating && !EditorUtility.scriptCompilationFailed, "profile_unavailable");
+                !EditorApplication.isUpdating && (beforeRefresh || !EditorUtility.scriptCompilationFailed), "profile_unavailable");
             for (var i = 0; i < EditorSceneManager.sceneCount; i++)
                 Require(!EditorSceneManager.GetSceneAt(i).isDirty, "profile_unavailable");
             var stage = PrefabStageUtility.GetCurrentPrefabStage();
@@ -78,15 +78,26 @@ namespace Cluewren.Editor
         {
             var data = new SortedDictionary<string, string>(StringComparer.Ordinal);
             foreach (var path in new[] { "Packages/manifest.json", "Packages/packages-lock.json" }
-                .Concat(Directory.GetFiles("ProjectSettings", "*", SearchOption.AllDirectories)))
+                .Concat(SettingsFiles("ProjectSettings")))
                 data.Add(path.Replace('\\', '/'), FileDigest(path));
             return Digest(Json.Write(data.ToDictionary(p => p.Key, p => (object)p.Value)));
+        }
+
+        static IEnumerable<string> SettingsFiles(string directory)
+        {
+            CheckPath(directory);
+            foreach (var path in Directory.EnumerateFileSystemEntries(directory))
+            {
+                if (!Directory.Exists(path)) yield return path;
+                else foreach (var file in SettingsFiles(path)) yield return file;
+            }
         }
 
         static string Hex(byte[] bytes) => BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
 
         static string FileDigest(string path)
         {
+            CheckPath(path);
             using (var hash = SHA256.Create())
             using (var input = File.OpenRead(path))
                 return Hex(hash.ComputeHash(input));
@@ -127,7 +138,6 @@ namespace Cluewren.Editor
             {
                 if (path == "Resources/unity_builtin_extra" || path == "Library/unity default resources") continue;
                 string physical = Physical(path);
-                CheckPath(physical);
                 entries["file:" + path] = FileDigest(physical);
                 entries["meta:" + path] = FileDigest(physical + ".meta");
                 if (path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)) continue;
@@ -180,6 +190,7 @@ namespace Cluewren.Editor
                 if (!targets.Contains(name) && assembly != profile.GetType().Assembly &&
                     (string.IsNullOrEmpty(path) || !path.Replace('\\', '/').StartsWith(
                         EditorHost.Instance.ProjectDir.Replace('\\', '/') + "/", StringComparison.OrdinalIgnoreCase))) continue;
+                Require(!result.ContainsKey(name), "baseline_changed");
                 result.Add(name, assembly.ManifestModule.ModuleVersionId.ToString("N"));
             }
             Require(result.ContainsKey(profile.GetType().Assembly.GetName().Name), "baseline_changed");
@@ -233,9 +244,11 @@ namespace Cluewren.Editor
         internal string Persistence(string trial)
         {
             Require(profile.Stateless, "profile_unavailable");
+            Require(!string.IsNullOrWhiteSpace(Application.persistentDataPath), "profile_unavailable");
             var original = Path.GetFullPath(Application.persistentDataPath).TrimEnd('\\', '/');
             var given = profile.SaveRoot(trial);
-            Require(!string.IsNullOrWhiteSpace(given) && Path.IsPathRooted(given), "profile_unavailable");
+            Require(!string.IsNullOrWhiteSpace(given) && given.Length > 3 && given[1] == ':' &&
+                (given[2] == '\\' || given[2] == '/') && Path.IsPathRooted(given), "profile_unavailable");
             var save = Path.GetFullPath(given).TrimEnd('\\', '/');
             Require(!save.Contains("~") && !original.Contains("~") &&
                 !save.StartsWith(@"\\", StringComparison.Ordinal) && !original.StartsWith(@"\\", StringComparison.Ordinal) &&
@@ -306,7 +319,11 @@ namespace Cluewren.Editor
                 values["pref:" + parent.Name + "\\" + name] = kind + ":" + Digest(text);
             }
             foreach (string name in parent.GetSubKeyNames())
-                using (var sub = parent.OpenSubKey(name)) Preferences(values, sub, false);
+                using (var sub = parent.OpenSubKey(name))
+                {
+                    Require(sub != null, "persistence_error");
+                    Preferences(values, sub, false);
+                }
         }
     }
 }

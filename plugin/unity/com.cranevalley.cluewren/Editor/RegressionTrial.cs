@@ -87,7 +87,8 @@ namespace Cluewren.Editor
         long? releaseFrame, completed;
         int last;
         string failure;
-        bool frozen, released;
+        bool frozen, released, reported;
+        internal string Failure => reported ? null : failure ?? commands.Failure;
         RegressionInput input;
         long appliedFrame, releaseAt;
         long pendingId;
@@ -204,9 +205,8 @@ namespace Cluewren.Editor
                         return;
                     }
                     if (now < releaseAt) return;
-                    var held = input;
+                    Require(profile.Release(input), "apply_failed");
                     input = null;
-                    Require(profile.Release(held), "apply_failed");
                     Check();
                     completed = frame;
                     reply = new Map
@@ -220,26 +220,29 @@ namespace Cluewren.Editor
             catch (Exception e)
             {
                 pending = null;
-                client.RespondError(pendingId, e is RegressionFailure ? e.Message : "invalid_result");
+                var reason = e is RegressionFailure ? e.Message : "invalid_result";
+                reported = reason == Failure;
+                client.RespondError(pendingId, reason);
             }
         }
 
         internal bool Freeze()
         {
-            if (frozen) return released;
-            frozen = true;
-            commands.Close();
-            pending = null;
-            SceneManager.sceneLoaded -= Loaded;
-            SceneManager.sceneUnloaded -= Unloaded;
-            SceneManager.activeSceneChanged -= Changed;
-            bool up = false;
-            try { up = input == null || profile.Release(input); }
-            finally
+            if (released) return true;
+            if (!frozen)
             {
-                input = null;
-                released = profile.Freeze() && up;
+                frozen = true;
+                commands.Close();
+                pending = null;
+                SceneManager.sceneLoaded -= Loaded;
+                SceneManager.sceneUnloaded -= Unloaded;
+                SceneManager.activeSceneChanged -= Changed;
             }
+            try
+            {
+                if (input != null && profile.Release(input)) input = null;
+            }
+            finally { released = profile.Freeze() && input == null; }
             return released;
         }
     }

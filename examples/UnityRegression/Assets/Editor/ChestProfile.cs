@@ -53,16 +53,20 @@ namespace DoorExample.Editor
 
         public override bool Release(RegressionInput input)
         {
-            Game.Release();
-            return !Game.KeyDown;
+            var game = Game;
+            if (game == null) return false;
+            game.Release();
+            return !game.KeyDown;
         }
 
         public override bool Freeze()
         {
-            Game.Freeze();
             ChestGame.BeforeCommand = null;
             ChestGame.Completed = null;
-            return Game.Held && !Game.KeyDown;
+            var game = Game;
+            if (game == null) return false;
+            game.Freeze();
+            return game.Held && !game.KeyDown;
         }
     }
 

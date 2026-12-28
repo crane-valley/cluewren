@@ -34,11 +34,11 @@ namespace Cluewren.Editor
         internal static bool Requested => PlaytestClient.Flag("CluewrenRegression") ||
             PlaytestClient.Flag("CluewrenLaunchId") || PlaytestClient.Flag("CluewrenReadyDir");
 
-        static void RestartRequired()
+        static void RestartRequired(string reason = "The baseline changed.")
         {
             if (SessionState.GetBool(Restart, false)) return;
             SessionState.SetBool(Restart, true);
-            Debug.LogError("[Cluewren] The baseline changed. Close and restart this dedicated editor.");
+            Debug.LogError("[Cluewren] " + reason + " Close and restart this dedicated editor.");
         }
 
         readonly string root = Path.Combine(Discovery.Folder(), "regression-v1");
@@ -53,7 +53,7 @@ namespace Cluewren.Editor
         RegressionTrial trial;
         Invite invited;
         string invitedRun, advertised;
-        long invitedBorn, nextCheck, lastBeat, pulse;
+        long invitedBorn, nextCheck, nextStopCheck, lastBeat, pulse;
         int expired;
         volatile string activeRun;
         bool connected, quitting;
@@ -99,8 +99,10 @@ namespace Cluewren.Editor
         {
             if (launch.Length == 0 && readyDirectory.Length == 0)
                 return !PlaytestClient.Flag("CluewrenLaunchId") && !PlaytestClient.Flag("CluewrenReadyDir");
-            if (!Guid.TryParseExact(launch, "D", out var id) || id == Guid.Empty || readyDirectory.Length < 3 ||
-                readyDirectory[1] != ':' || !Path.IsPathRooted(readyDirectory) || !Directory.Exists(readyDirectory) ||
+            if (!Guid.TryParseExact(launch, "D", out var id) || id == Guid.Empty || readyDirectory.Length < 4 ||
+                readyDirectory[1] != ':' || (readyDirectory[2] != '\\' && readyDirectory[2] != '/') ||
+                !Path.IsPathRooted(readyDirectory) || !Directory.Exists(readyDirectory) ||
+                new DriveInfo(Path.GetPathRoot(readyDirectory)).DriveType != DriveType.Fixed ||
                 !Native.OwnedByCurrentUser(readyDirectory)) return false;
             for (var dir = new DirectoryInfo(readyDirectory); dir != null; dir = dir.Parent)
                 if ((dir.Attributes & FileAttributes.ReparsePoint) != 0) return false;
@@ -122,11 +124,11 @@ namespace Cluewren.Editor
             EditorApplication.quitting += Quit;
             AssemblyReloadEvents.beforeAssemblyReload += Reload;
             Subscribe();
-            if (state.run.Length == 0) return;
-            if (state.phase == "recovering" || Now >= state.until || !Alive(state.parent, state.parentBorn) ||
+            if (state.run.Length == 0 || state.phase == "recovering" || state.phase == "blocked") return;
+            if (Now >= state.until ||
                 !(state.phase == "starting" || state.phase == "stopping" || state.phase == "refreshing"))
             {
-                Recover();
+                recoverOnUpdate = true;
                 return;
             }
             state.stable = 0;
@@ -154,14 +156,32 @@ namespace Cluewren.Editor
             Persist();
         }
 
+        bool TryQuit()
+        {
+            if (readyDirectory.Length == 0 || Now < nextStopCheck ||
+                (state.run.Length > 0 && state.phase != "blocked")) return false;
+            nextStopCheck = Now + 250;
+            string done = Path.Combine(readyDirectory, "stop-" + launch);
+            if (!File.Exists(done) || !Native.OwnedByCurrentUser(done) ||
+                EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isPlaying) return false;
+            EditorApplication.Exit(0);
+            return true;
+        }
+
         void Quit()
         {
             quitting = true;
-            trial?.Freeze();
-            EditorHost.RestoreStartScene();
-            client?.Shutdown();
-            var path = Discovery.AdvertPath(root, pid);
-            if (File.Exists(path) && Native.OwnedByCurrentUser(path)) File.Delete(path);
+            try { trial?.Freeze(); }
+            finally
+            {
+                try { EditorHost.RestoreStartScene(); }
+                finally
+                {
+                    Disconnect();
+                    var path = Discovery.AdvertPath(root, pid);
+                    if (File.Exists(path) && Native.OwnedByCurrentUser(path)) File.Delete(path);
+                }
+            }
         }
 
         static void Publish(string path, Map data, bool replace)
@@ -223,10 +243,17 @@ namespace Cluewren.Editor
             advertised = status;
         }
 
-        bool ReadInvite()
+        bool ReadInvite(bool confirm = false)
         {
-            var path = Discovery.InvitePath(root, pid);
-            if (!File.Exists(path) || !Native.OwnedByCurrentUser(Path.GetDirectoryName(path)) ||
+            try { return ParseInvite(Discovery.InvitePath(root, pid), confirm); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException ||
+                e is FormatException || e is ArgumentException || e is InvalidDataException) { return false; }
+        }
+
+        bool ParseInvite(string path, bool confirm)
+        {
+            if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
+                !Native.OwnedByCurrentUser(Path.GetDirectoryName(path)) ||
                 !Native.OwnedByCurrentUser(path)) return false;
             Map data;
             using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
@@ -245,6 +272,8 @@ namespace Cluewren.Editor
             if (state.run.Length > 0 && (state.run != run || parent != state.parent || birth != state.parentBorn)) return false;
             var secret = Convert.FromBase64String(Json.Str(data, "secret"));
             if (secret.Length != 32) return false;
+            if (confirm) return invitedRun == run && invitedBorn == birth && invited.Pid == parent &&
+                invited.Url == uri && invited.Secret.SequenceEqual(secret);
             invited = new Invite { Url = uri, Pid = parent, Secret = secret };
             invitedBorn = birth;
             invitedRun = run;
@@ -293,18 +322,14 @@ namespace Cluewren.Editor
                 else if (Now >= nextCheck)
                 {
                     nextCheck = Now + 250;
-                    if (readyDirectory.Length > 0 && state.run.Length == 0)
-                    {
-                        string done = Path.Combine(readyDirectory, "stop-" + launch);
-                        if (File.Exists(done) && Native.OwnedByCurrentUser(done) && !EditorApplication.isPlayingOrWillChangePlaymode)
-                        {
-                            EditorApplication.Exit(0);
-                            return;
-                        }
-                    }
-                    if (!SessionState.GetBool(Restart, false)) Connect();
+                    if (state.run.Length > 0 || !SessionState.GetBool(Restart, false)) Connect();
                 }
                 return;
+            }
+            if (!connected && state.run.Length == 0 && Now >= nextCheck)
+            {
+                nextCheck = Now + 250;
+                if (!ReadInvite(confirm: true)) { Reset(); return; }
             }
             if (!EditorApplication.isPlaying || EditorApplication.isPaused) client.Tick();
             if (client.Connected)
@@ -342,6 +367,11 @@ namespace Cluewren.Editor
             trial = null;
             baseline = null;
             nextCheck = Now + 500;
+            startup = 3;
+            startupSettings = lastError = null;
+            targets = null;
+            Volatile.Write(ref refreshing, false);
+            Interlocked.Exchange(ref importErrors, 0);
             Interlocked.Exchange(ref pulse, 0);
             Interlocked.Exchange(ref expired, 0);
             Persist();
