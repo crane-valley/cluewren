@@ -131,6 +131,9 @@ func _run() -> void:
 	scenes_opened_later()
 	files_named_in_text()
 	members_set_by_name()
+	objects_made_from_json()
+	properties_kept_for_a_node()
+	code_in_a_visual_shader()
 	into_a_property()
 	c3_network()
 	c4_code()
@@ -364,6 +367,12 @@ func refuses_the_member(cell: String, member: String, answers: Array) -> void:
 		expect(cell, "%s by the member" % member, str(r[1]).begins_with(member + " is refused: rc doesn't reach files"), r)
 
 
+func refuses_the_class(cell: String, cls: String, answers: Array) -> void:
+	for r in answers:
+		refuses(cell, cls, r)
+		expect(cell, "%s by its class" % cls, str(r[1]).begins_with(cls + " is refused: "), r)
+
+
 func files_named_in_text() -> void:
 	var probe = root.get_node("Probe")
 	# (its second group has no name: "" is then in the property list, and ":text" passes for a property's name)
@@ -477,6 +486,130 @@ func members_set_by_name() -> void:
 	expect("C4", "a scene is as it was", scene._bundled == bundled, scene._bundled)
 	said = read(scene.resource_path, "_bundled:names")
 	expect("ok", "a scene's names read", said[0] and said[1]["_bundled:names"] == Array(bundled.names), said)
+	probe.bag = {}
+
+
+func objects_made_from_json() -> void:
+	var counted := GDScript.new()
+	counted.source_code = "extends Resource\nstatic var made := 0\nfunc _init() -> void:\n\tmade += 1\n"
+	counted.reload()
+	counted.take_over_path("res://tests/counted.gd")
+	var data := JSON.new()
+	data.take_over_path("res://tests/data.json")
+	var asked := {"type": "Resource", "props": ["script", "s:" + counted.resource_path]}
+	for given in [{"json": asked, "allow_objects": true}, {"json": asked, "allow_objects": false}, {"json": asked}, [asked, true]]:
+		refuses_the_member("C4", "JSON.to_native", [call_rc(data.resource_path, "to_native", given)])
+	expect("C4", "no object is made from JSON", counted.get("made") == 0, counted.get("made"))
+	var said := call_rc(data.resource_path, "parse_string", {"json_string": "{\"a\": [1]}"})
+	expect("ok", "JSON.parse_string", said[0] and said[1].ReturnValue == {"a": [1.0]}, said)
+	said = call_rc(data.resource_path, "stringify", {"data": {"a": [true]}})
+	expect("ok", "JSON.stringify", said[0] and said[1].ReturnValue == "{\"a\":[true]}", said)
+
+
+func properties_kept_for_a_node() -> void:
+	var probe = root.get_node("Probe")
+	var button := LinkButton.new()
+	var link := PackedScene.new()
+	link.pack(button)
+	button.free()
+	link.take_over_path("res://tests/link.tscn")
+	button = link.instantiate()
+	button.name = "Later"
+	button.text = "kept"
+	button.set_scene_instance_load_placeholder(true)
+	var level := Node.new()
+	level.add_child(button)
+	button.owner = level
+	var scene := PackedScene.new()
+	scene.pack(level)
+	level.free()
+	level = scene.instantiate()
+	level.name = "Level"
+	root.add_child(level)
+	var later: InstancePlaceholder = level.get_node("Later")
+	probe.bag = {"it": later}
+	for prop in ["uri", "Process", "metadata/m"]:
+		refuses_the_member("C4", "InstancePlaceholder." + prop, writes("/root/Level/Later", prop, "planted"))
+	expect("C4", "a placeholder keeps what it kept", later.get_stored_values() == {"text": "kept"} and
+		later.get_meta_list().is_empty(), [later.get_stored_values(), later.get_meta_list()])
+	allows("ok", "a placeholder's process_mode write", write("/root/Level/Later", "process_mode", Node.PROCESS_MODE_ALWAYS))
+	expect("ok", "a placeholder's process_mode written", later.process_mode == Node.PROCESS_MODE_ALWAYS, later.process_mode)
+	allows("ok", "a placeholder's name write", write("/root/Probe", "bag:it:name", "Renamed"))
+	expect("ok", "a placeholder's name written", later.name == "Renamed", later.name)
+	expect("ok", "a placeholder keeps neither for its node", later.get_stored_values() == {"text": "kept"}, later.get_stored_values())
+	allows("ok", "a placeholder's node made", call_rc("/root/Level/Renamed", "create_instance"))
+	var made := level.get_children().filter(func(n): return n is LinkButton)
+	expect("C4", "a placeholder's node has what the scene gave it", made.size() == 1 and made[0].text == "kept" and
+		made[0].uri == "" and made[0].get_meta_list().is_empty(), made.map(func(n): return [n.text, n.uri, n.get_meta_list()]))
+	probe.bag = {}
+	level.free()
+
+
+func code_in_a_visual_shader() -> void:
+	var probe = root.get_node("Probe")
+	var stage := VisualShader.TYPE_FRAGMENT
+	var file := "res://tests/visual.tres"
+	var formula := VisualShaderNodeExpression.new()
+	formula.add_output_port(0, VisualShaderNode.PORT_TYPE_SCALAR, "a")
+	formula.expression = "a = 0.25;"
+	formula.take_over_path(file + "::VisualShaderNodeExpression_abcde")
+	var tint := VisualShaderNodeColorParameter.new()
+	tint.parameter_name = "tint"
+	tint.take_over_path(file + "::VisualShaderNodeColorParameter_fghij")
+	var common := VisualShaderNodeGlobalExpression.new()
+	common.expression = "// kept"
+	var foreign := VisualShaderNodeGlobalExpression.new()
+	foreign.expression = "// planted"
+	foreign.take_over_path("res://tests/other.tres::VisualShaderNodeGlobalExpression_klmno")
+	var shader := VisualShader.new()
+	shader.add_node(stage, formula, Vector2.ZERO, 2)
+	shader.add_node(stage, tint, Vector2.ZERO, 3)
+	shader.add_node(stage, common, Vector2.ZERO, 4)
+	shader.connect_nodes(stage, 3, 0, 0, 0)
+	shader.connect_nodes(stage, 2, 0, 0, 1)
+	shader.take_over_path(file)
+	var code := shader.code
+	expect("C4", "a visual shader with its nodes' text in its code", code.contains("0.25") and code.contains("tint") and
+		code.contains("// kept"), code)
+	probe.bag = {"it": shader}
+	for asked in [["nodes/fragment/2/node:", formula, "expression", "a = 0.75;"],
+			["nodes/fragment/3/node:", tint, "parameter_name", "planted"]]:
+		var path: String = asked[0] + asked[2]
+		var own: String = asked[1].resource_path
+		refuses_the_class("C4", asked[1].get_class(), writes(file, path, asked[3]) + [read(file, path),
+			read("/root/Probe", "bag:it:" + path), write(own, asked[2], asked[3]), read(own, asked[2]), read(own),
+			call_rc(own, "set_" + asked[2], [asked[3]]), call_rc(own, "get_" + asked[2])])
+	refuses_the_class("C4", foreign.get_class(), [call_rc(file, "add_node",
+		{"type": stage, "node": foreign.resource_path, "position": {"x": 0, "y": 0}, "id": 7})])
+	for asked in [["nodes/fragment/2/expression", "a = 0.75;"], ["nodes/fragment/4/expression", "// planted"],
+			["nodes/fragment/2/input_ports", "0,0,planted;"], ["nodes/fragment/2/node", foreign.resource_path],
+			["varyings/planted", "0,0"], ["varyings/a; planted", "0,0"], ["varyings/planted/type", "0,0"]]:
+		refuses_the_member("C4", "VisualShader." + asked[0], writes(file, asked[0], asked[1]))
+	# (an error logged fails the run, and the engine logs one for the varying's name)
+	Engine.print_error_messages = false
+	allows("ok", "VisualShader.add_varying", call_rc(file, "add_varying", {"name": "a; planted",
+		"mode": VisualShader.VARYING_MODE_VERTEX_TO_FRAG_LIGHT, "type": VisualShader.VARYING_TYPE_FLOAT}))
+	Engine.print_error_messages = true
+	refuses_the_member("C4", "VisualShader.replace_node", [call_rc(file, "replace_node",
+		{"type": stage, "id": 2, "new_class": "VisualShaderNodeFloatConstant"})])
+	expect("C4", "a visual shader's nodes are as they were", shader.get_node_list(stage) == PackedInt32Array([0, 2, 3, 4]) and
+		shader.get_node(stage, 2) == formula and shader.get_node(stage, 3) == tint and shader.get_node(stage, 4) == common,
+		shader.get_node_list(stage))
+	expect("C4", "a visual shader's nodes have the text they had", formula.expression == "a = 0.25;" and formula.get_inputs() == "" and
+		tint.parameter_name == "tint" and common.expression == "// kept",
+		[formula.expression, formula.get_inputs(), tint.parameter_name, common.expression])
+	expect("C4", "a visual shader's code is as it was", shader.code == code, shader.code)
+	for asked in [["mode", "Spatial"], ["nodes/fragment/2/expression", "a = 0.25;"]]:
+		var said := read(file, asked[0])
+		expect("ok", "a visual shader's %s read" % asked[0], said[0] and said[1][asked[0]] == asked[1], said)
+	var look := ShaderMaterial.new()
+	look.take_over_path("res://tests/look.tres")
+	refuses_the_class("C4", foreign.get_class(), [write(look.resource_path, "shader", foreign.resource_path)])
+	allows("ok", "a visual shader given to a material", write(look.resource_path, "shader", file))
+	expect("ok", "and the material's", look.shader == shader, look.shader)
+	allows("ok", "a visual shader's parameter write", call_rc(look.resource_path, "set_shader_parameter",
+		{"param": "tint", "value": {"r": 1, "g": 0, "b": 0, "a": 1}}))
+	expect("ok", "a visual shader's parameter written", look.get_shader_parameter("tint") == Color.RED, look.get_shader_parameter("tint"))
 	probe.bag = {}
 
 

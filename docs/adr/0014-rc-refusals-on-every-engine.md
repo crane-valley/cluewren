@@ -60,7 +60,12 @@ The categories, with the rule on each engine as shipped:
   the deferred and thread-safe forms), writing `script`, a Script object's own members but what the script declares,
   Expression, GDExtension, Thread, ScriptLanguage, ClassDB, Marshalls, Engine's singleton and script-language members,
   shader code, and the data by which the engine writes, calls or evaluates later: an Animation's track paths and its value
-  and method keys, a state machine transition's advance_expression, PackedScene's _bundled. Unreal:
+  and method keys, a state machine transition's advance_expression, PackedScene's _bundled, and each property of an
+  InstancePlaceholder that has no setter in ClassDB, as it keeps those and sets them by name on the node it makes. Of a
+  visual shader, whose text goes into shader code: VisualShaderNode and its heirs whole, writes to VisualShader's
+  properties under nodes/, which set a node's text without its object, and under varyings/, and replace_node, which makes
+  an object of the class it is given by name. JSON.to_native, which makes objects and loads scripts by path: refused
+  whole, with allow_objects false too, as these rules name members, not the values a member may be called with. Unreal:
   KismetSystemLibrary's Set*PropertyByName family and timers by function name, a bound delegate in any converted value,
   Python.
 - C5 editor scripting. Unity: the assemblies the editor alone compiles (UnityEditor, a game's Editor folders, editor
@@ -98,8 +103,12 @@ Abilities upstream had that rc no longer has: on Unity, OpenURL, UnityWebRequest
 by name, a game's Editor-folder code and editor packages; on Godot, the singletons beyond the table, OS, ProjectSettings
 and DisplayServer beyond their getters, calls and writes by name, a script's source, a RichTextLabel's text (clear and
 add_text still set plain text), Translation objects (TranslationServer.translate stays), an animation's track paths and
-its value and method keys, a transition's expression, a scene's data; on Unreal, editor objects (Play settings reads
-included), console commands, OpenLevel, save-game slots, timers and property writes by name, config default writes.
+its value and method keys, a transition's expression, a scene's data, what an InstancePlaceholder keeps for its node
+(create_instance stays), JSON.to_native (parse_string, stringify and from_native stay), a visual shader's nodes,
+writes to its nodes/ and varyings/ properties, and replace_node (reading those properties, the shader's methods that
+move, connect and remove nodes, assigning it to a material and set_shader_parameter stay); on Unreal, editor objects
+(Play settings reads included), console commands, OpenLevel, save-game slots, timers and property writes by name, config
+default writes.
 
 Residual routes, not refused:
 
