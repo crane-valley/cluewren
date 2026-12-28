@@ -15,7 +15,7 @@ public sealed record TestItem(string Id, string Role, int[] Reads, string? Inter
     public static TestItem Expect(string id, string? key, params int[] reads) => new(id, "expectation", reads, key);
 }
 
-public sealed record TestDefinition(TestRead[] Reads, TestItem[] Items);
+public sealed record TestDefinition(TestRead[] Reads, TestItem[] Items, bool UseNavigation = false);
 public sealed record TestDescription(string StartMap, TestDefinition Definition);
 
 public sealed record TestInput(string Kind, string Control, string? InteractionKey, int X, int Y, int HoldMs)
@@ -36,8 +36,11 @@ public enum CheckState { Pending, Met, Mismatch, Unknown }
 
 public sealed record TestOutcome(int OperationId, long ResponseFrame, string ResultCode);
 
+public sealed record TestPose(double X, double Y, double Z, double YawDegrees);
+public sealed record TestNavigation(string Context, TestPose? Pose);
+
 public sealed record TestSample(Guid TrialId, long FrameNumber, long? GateReleaseFrame,
-    int? LastAppliedOperationId, long? LastCompletedFrame,
+    int? LastAppliedOperationId, long? LastAppliedFrame,
     Dictionary<string, JsonElement> Values, Dictionary<string, TestOutcome> Outcomes)
 {
     public bool? Bool(string id) => Values[id].ValueKind == JsonValueKind.Null ? null : Values[id].GetBoolean();
@@ -51,5 +54,7 @@ public abstract class RegressionHarness : Harness
     public abstract TestDefinition Describe();
     public abstract CheckState Check(string item, TestSample sample);
     public virtual IReadOnlyList<TestInput> Options(string item, TestSample sample) => [];
+    public virtual IReadOnlyList<TestInput> Options(string item, TestSample sample, TestNavigation? navigation) =>
+        Options(item, sample);
     public virtual void Teardown() { }
 }

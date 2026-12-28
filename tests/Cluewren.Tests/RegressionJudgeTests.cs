@@ -107,6 +107,29 @@ public sealed class RegressionJudgeTests
     }
 
     [Fact]
+    public void Navigation_needs_opt_in_a_released_gate_and_no_outstanding_interaction()
+    {
+        var hint = new TestNavigation("corridor", new(1, 2, 3, 90));
+        Play();
+        Assert.Throws<TestError>(() => _judge.Pin(Sample(4, 3), hint));
+        var description = Description with { Definition = Description.Definition with { UseNavigation = true } };
+        var judge = new TrialJudge(Trial, description, [Scene]);
+        Assert.Throws<TestError>(() => judge.Pin(Sample(), hint));
+        judge.Pin(Sample());
+        judge.Notify("initialChecked", new("ready", "met", 1, null));
+        judge.Release(new(Trial.Id, 3));
+        Assert.Throws<TestError>(() => judge.Pin(Sample(4, 3), hint with { Context = "../room" }));
+        Assert.Throws<TestError>(() => judge.Pin(Sample(4, 3), hint with { Pose = new(1, 2, double.NaN, 90) }));
+        var observed = judge.Pin(Sample(4, 3), hint);
+        Assert.Equal(hint, observed.Navigation);
+        judge.Discard(observed.SampleId);
+        judge.Begin(TestInput.Key("e", "chest"));
+        judge.Applied(new(Trial.Id, 1, 5, 6));
+        Assert.Throws<TestError>(() => judge.Pin(Sample(7, 3, 1, 6), hint));
+        Assert.True(judge.Pin(Sample(7, 3, 1, 6)).AwaitingOutcome);
+    }
+
+    [Fact]
     public void A_pinned_sample_cannot_change_beneath_the_judge()
     {
         var sample = Sample();

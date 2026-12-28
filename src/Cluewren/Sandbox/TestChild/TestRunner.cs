@@ -116,7 +116,8 @@ sealed class TestRunner(JsonElement init, LineReader input, LineWriter output)
                 {
                     state = waiting ? CheckState.Pending : _harness!.Check(item.Id, sample);
                     options = !waiting && state == CheckState.Pending && _permission == 2
-                        ? _harness!.Options(item.Id, sample).Take(2).ToArray() : [];
+                        ? _harness!.Options(item.Id, sample, response.GetProperty("navigation")
+                            .Deserialize<TestNavigation>(Format)).Take(2).ToArray() : [];
                     if (!Enum.IsDefined(state) || options.Any(o => o?.Kind == null || o.Control == null))
                         throw new InvalidOperationException();
                 }

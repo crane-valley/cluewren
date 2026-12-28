@@ -54,6 +54,7 @@ public static class Definitions
         var match = scenes.SingleOrDefault(s => s.Path == description.StartMap);
         Require(ScenePath(description.StartMap) && match != null, Reason.InvalidScene);
         var definition = description.Definition;
+        Require(!definition.UseNavigation || match!.ChecksTargets, Reason.DefinitionMismatch);
         var reads = definition.Reads;
         Require(reads.Length <= 64 && reads.All(Read) && reads.DistinctBy(r => r.Id).Count() == reads.Length &&
             reads.All(r => match!.Reads.Contains(r)), Reason.InvalidReadId);
@@ -98,7 +99,8 @@ public sealed record GateReleased(Guid TrialId, long GateReleaseFrame);
 public sealed record ItemReport(string Id, string State, int? SampleId, int? OperationId);
 public sealed record TerminalReport(string EndKind, string ReasonCode, ItemReport? Item);
 public sealed record ItemEvidence(ItemReport Item, TestSample? Sample);
-public sealed record Observation(int SampleId, TestSample Sample, bool AwaitingOutcome);
+public sealed record EditorObservation(TestSample Sample, TestNavigation? Navigation);
+public sealed record Observation(int SampleId, TestSample Sample, bool AwaitingOutcome, TestNavigation? Navigation = null);
 public sealed record FailedPreparation(string ReasonCode);
 public sealed record SampleDiscard(int SampleId);
 public sealed record EmptyRequest;

@@ -9,6 +9,21 @@ namespace Cluewren.Tests
 {
     public sealed class RegressionTests
     {
+        [Test]
+        public void Navigation_exposes_only_the_context_and_optional_world_pose()
+        {
+            var context = new RegressionNavigation("corridor").Describe();
+            Assert.AreEqual("corridor", context["context"]);
+            Assert.IsNull(context["pose"]);
+            var location = new RegressionNavigation("room", new UnityEngine.Vector3(1, 2, 3), 90).Describe();
+            var pose = (Dictionary<string, object>)location["pose"];
+            Assert.AreEqual(4, pose.Count);
+            Assert.AreEqual(1f, pose["x"]);
+            Assert.AreEqual(2f, pose["y"]);
+            Assert.AreEqual(3f, pose["z"]);
+            Assert.AreEqual(90f, pose["yawDegrees"]);
+        }
+
         static RegressionCommands Commands()
         {
             var scene = new RegressionScene("Assets/Test.unity", Guid.NewGuid().ToString("N"));

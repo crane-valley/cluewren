@@ -17,7 +17,7 @@ public interface ITestEditor : IAsyncDisposable
     Task Start(Guid id, TestDescription definition, CancellationToken ct);
     Task<GateReleased> Release(Guid id, CancellationToken ct);
     Task<Applied> Apply(ApplyInput operation, CancellationToken ct);
-    Task<TestSample> Sample(Guid id, long minFrame, CancellationToken ct);
+    Task<EditorObservation> Sample(Guid id, long minFrame, CancellationToken ct);
     Task Freeze(Guid id, CancellationToken ct);
     Task Stop(Guid id, CancellationToken ct);
     Task Verify(Guid id, CancellationToken ct);
@@ -320,8 +320,8 @@ public sealed class UnityTestEditor : ITestEditor
 
     public Task<GateReleased> Release(Guid id, CancellationToken ct) => Request<GateReleased>("release", new { id }, ct);
     public Task<Applied> Apply(ApplyInput operation, CancellationToken ct) => Request<Applied>("apply", operation, ct);
-    public Task<TestSample> Sample(Guid id, long minFrame, CancellationToken ct) =>
-        Request<TestSample>("sample", new { id, minFrame }, ct);
+    public Task<EditorObservation> Sample(Guid id, long minFrame, CancellationToken ct) =>
+        Request<EditorObservation>("sample", new { id, minFrame }, ct);
 
     public async Task Freeze(Guid id, CancellationToken ct)
     {

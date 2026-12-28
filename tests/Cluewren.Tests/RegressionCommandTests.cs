@@ -88,6 +88,23 @@ public sealed class RegressionCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Navigation_is_available_for_choosing_inputs_but_not_for_evidence()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        var source = RegressionChildTests.Source
+            .Replace("0)]);", "0)], UseNavigation: true);")
+            .Replace("Options(string item, TestSample sample) =>",
+                "Options(string item, TestSample sample, TestNavigation? navigation) => " +
+                "navigation is not { Context: \"corridor\", Pose.YawDegrees: 90 } ? throw new System.Exception() :");
+        File.WriteAllText(Harness, source);
+        Assert.Equal(0, await Invoke());
+        var report = Report().GetRawText();
+        Assert.Contains("lastAppliedFrame", report);
+        Assert.DoesNotContain("corridor", report);
+        Assert.DoesNotContain("yawDegrees", report);
+    }
+
+    [Fact]
     public async Task Repeating_does_not_erase_a_failure_or_reload_the_harness()
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
@@ -319,7 +336,7 @@ public sealed class RegressionCommandTests : IDisposable
         public string Mode = "success";
         long? _release;
         Applied? _last;
-        bool _state;
+        bool _state, _navigation;
         readonly Dictionary<string, TestOutcome> _outcomes = [];
 
         public Task<TestBaseline> Initialize(CancellationToken ct)
@@ -348,6 +365,7 @@ public sealed class RegressionCommandTests : IDisposable
             _last = null;
             _release = null;
             _state = Mode == "initial";
+            _navigation = definition.Definition.UseNavigation;
             _outcomes.Clear();
             Change?.Invoke();
             return Task.CompletedTask;
@@ -369,7 +387,7 @@ public sealed class RegressionCommandTests : IDisposable
             return Task.FromResult(_last);
         }
 
-        public Task<TestSample> Sample(Guid id, long minFrame, CancellationToken ct)
+        public Task<EditorObservation> Sample(Guid id, long minFrame, CancellationToken ct)
         {
             if (Mode == "disconnect") throw new GameDisconnectedException("closed");
             if (Mode == "cancel")
@@ -377,8 +395,10 @@ public sealed class RegressionCommandTests : IDisposable
                 Cancel.Cancel();
                 ct.ThrowIfCancellationRequested();
             }
-            return Task.FromResult(new TestSample(id, minFrame, _release, _last?.OperationId,
-                _last?.CompletedFrame, new() { ["state"] = JsonSerializer.SerializeToElement(_state) }, new(_outcomes)));
+            var sample = new TestSample(id, minFrame, _release, _last?.OperationId,
+                _last?.CompletedFrame, new() { ["state"] = JsonSerializer.SerializeToElement(_state) }, new(_outcomes));
+            var hint = _navigation && _release != null ? new TestNavigation("corridor", new(1, 2, 3, 90)) : null;
+            return Task.FromResult(new EditorObservation(sample, hint));
         }
 
         public Task Freeze(Guid id, CancellationToken ct) { Frozen++; return Task.CompletedTask; }

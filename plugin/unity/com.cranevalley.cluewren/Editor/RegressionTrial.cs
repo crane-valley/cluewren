@@ -82,6 +82,7 @@ namespace Cluewren.Editor
         readonly string id;
         readonly Dictionary<string, RegressionRead> reads = new Dictionary<string, RegressionRead>();
         readonly RegressionCommands commands;
+        readonly bool useNavigation;
         readonly Scene original;
         long frame = -1;
         long? releaseFrame, completed;
@@ -100,6 +101,8 @@ namespace Cluewren.Editor
             this.profile = profile;
             this.scene = scene;
             commands = new RegressionCommands(scene);
+            useNavigation = Json.Bool(definition, "useNavigation", false);
+            Require(!useNavigation || scene.ChecksTargets, "registry_mismatch");
             id = trialId;
             var active = SceneManager.GetActiveScene();
             Require(active.path == scene.Path && SceneManager.sceneCount == 1, "scene_changed");
@@ -171,17 +174,22 @@ namespace Cluewren.Editor
                 {
                     if (frame < Json.Num(pending, "minFrame", 0)) return;
                     var values = new Map();
+                    Map navigation = null;
                     try
                     {
                         foreach (var pair in reads) values.Add(pair.Key, pair.Value.Get());
+                        if (useNavigation && releaseFrame.HasValue && !commands.Waiting)
+                            navigation = profile.Navigation()?.Describe();
                     }
                     catch (Exception) { throw new RegressionFailure("getter_error"); }
-                    reply = new Map
+                    Check();
+                    var sample = new Map
                     {
                         ["trialId"] = id, ["frameNumber"] = frame, ["gateReleaseFrame"] = releaseFrame,
                         ["lastAppliedOperationId"] = last == 0 ? (object)null : last,
-                        ["lastCompletedFrame"] = completed, ["values"] = values, ["outcomes"] = commands.Outcomes
+                        ["lastAppliedFrame"] = completed, ["values"] = values, ["outcomes"] = commands.Outcomes
                     };
+                    reply = new Map { ["sample"] = sample, ["navigation"] = navigation };
                 }
                 else
                 {

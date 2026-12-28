@@ -179,7 +179,8 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
                 case "sample":
                     message.Body<EmptyRequest>();
                     judge.CanSample();
-                    answer = judge.Pin(await editor.Sample(id, judge.NextFrame, ct));
+                    var observed = await editor.Sample(id, judge.NextFrame, ct);
+                    answer = judge.Pin(observed.Sample, observed.Navigation);
                     break;
                 case "discard":
                     judge.Discard(message.Body<SampleDiscard>().SampleId);

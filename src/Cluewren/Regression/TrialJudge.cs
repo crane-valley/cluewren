@@ -68,12 +68,12 @@ public sealed class TrialJudge
     public void CanSample() =>
         Require(Phase is TestPhase.Initial or TestPhase.Playing && _pinned == null && _applying == null);
 
-    public Observation Pin(TestSample sample)
+    public Observation Pin(TestSample sample, TestNavigation? navigation = null)
     {
         CanSample();
         Require(sample.TrialId == _id && sample.FrameNumber >= NextFrame && sample.FrameNumber < long.MaxValue &&
             sample.GateReleaseFrame == _released && sample.LastAppliedOperationId == _last?.OperationId &&
-            sample.LastCompletedFrame == _last?.CompletedFrame && sample.Values.Count == _definition.Reads.Length);
+            sample.LastAppliedFrame == _last?.CompletedFrame && sample.Values.Count == _definition.Reads.Length);
         foreach (var read in _definition.Reads)
             Require(sample.Values.TryGetValue(read.Id, out var value) && (value.ValueKind == JsonValueKind.Null ||
                 (read.Type == "bool" ? value.ValueKind is JsonValueKind.True or JsonValueKind.False :
@@ -86,13 +86,21 @@ public sealed class TrialJudge
                 outcome.ResponseFrame >= op.AppliedFrame && outcome.ResponseFrame <= sample.FrameNumber &&
                 _scene.Interactions.Any(i => i.Key == key && i.Results.Contains(outcome.ResultCode)));
         }
+        if (navigation != null)
+        {
+            Require(Phase == TestPhase.Playing && _definition.UseNavigation && _scene.ChecksTargets &&
+                sample.Outcomes.Count == _applied.Count && TestSuite.Id(navigation.Context));
+            if (navigation.Pose is { } pose)
+                Require(double.IsFinite(pose.X) && double.IsFinite(pose.Y) && double.IsFinite(pose.Z) &&
+                    double.IsFinite(pose.YawDegrees));
+        }
         foreach (var (key, outcome) in sample.Outcomes)
             _outcomes[key] = outcome;
         _sampleFrame = sample.FrameNumber;
         var saved = sample with { Values = sample.Values.ToDictionary(p => p.Key, p => p.Value.Clone()),
             Outcomes = new(sample.Outcomes) };
         _pinned = new(checked(++_serial), saved, Waiting);
-        return _pinned with { Sample = sample };
+        return _pinned with { Sample = sample, Navigation = navigation };
     }
 
     public void Discard(int sampleId)

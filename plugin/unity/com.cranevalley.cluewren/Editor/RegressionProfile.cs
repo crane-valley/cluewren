@@ -18,6 +18,7 @@ namespace Cluewren.Editor
         public abstract bool ReadyAndHeld { get; }
         public abstract void Attach(RegressionEvents events);
         public abstract bool ReleaseGate();
+        public virtual RegressionNavigation Navigation() => null;
         public abstract bool Press(RegressionInput input);
         public abstract bool Release(RegressionInput input);
         public abstract bool Freeze();
@@ -91,6 +92,33 @@ namespace Cluewren.Editor
             Command = command;
             Results = results;
         }
+    }
+
+    public sealed class RegressionNavigation
+    {
+        readonly string context;
+        readonly Vector3? position;
+        readonly float yawDegrees;
+
+        public RegressionNavigation(string context)
+        {
+            this.context = context;
+        }
+
+        public RegressionNavigation(string context, Vector3 position, float yawDegrees) : this(context)
+        {
+            this.position = position;
+            this.yawDegrees = yawDegrees;
+        }
+
+        internal Map Describe() => new Map
+        {
+            ["context"] = context,
+            ["pose"] = position is Vector3 point ? new Map
+            {
+                ["x"] = point.x, ["y"] = point.y, ["z"] = point.z, ["yawDegrees"] = yawDegrees
+            } : null
+        };
     }
 
     public sealed class RegressionInput
