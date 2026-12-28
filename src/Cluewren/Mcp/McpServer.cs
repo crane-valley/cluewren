@@ -450,9 +450,10 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
     public static string NoEditorText(ProjectScope scope, string why) =>
         $"The run didn't start: {why.TrimEnd('.')}. This run takes an editor or a built game whose project is {scope.Described}"
         + (scope.Exact ? ". " : " (start_run's project names one exactly). ")
-        + "Tell the user to open the game's project in its editor with the Cluewren plugin, or to start a Unity build made with "
-        + "the scripting define CLUEWREN_PLAYTEST with the flag -CluewrenConnect (and -CluewrenProject=<project folder> if the "
-        + "project has moved since the build), then call start_run again.";
+        + "Tell the user to open the game's project in its editor with the Cluewren plugin, or to start a built game: a Unity "
+        + "build made with the scripting define CLUEWREN_PLAYTEST with the flag -CluewrenConnect (and "
+        + "-CluewrenProject=<project folder> if the project has moved since the build), or a debug export of a Godot game with the "
+        + "flags -- --cluewren-connect --cluewren-project=<project folder>. Then call start_run again.";
 
     public static string NotConnectedText(BridgeServer bridge, EditorAdvert editor, double seconds)
     {

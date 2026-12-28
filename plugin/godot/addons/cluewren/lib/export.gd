@@ -11,6 +11,7 @@ const EXTENSIONS := ["gd", "cs", "tscn", "scn", "tres", "gdshader"]
 const SCENE_EXTENSIONS := ["tscn", "scn"]
 const HOME := "res://.cluewren"
 const SUMMARY := HOME + "/export/summary.txt"
+const Discovery = preload("discovery.gd")
 const Keys = preload("keys.gd")
 
 const DATA_FOLDERS := [".cluewren", ".godot"]
@@ -35,8 +36,9 @@ static func walk(dir: String, rel: String, out: Array) -> void:
 	if files.has(".gdignore"):
 		return
 	for f in files:
-		if f.get_extension().to_lower() in EXTENSIONS:
-			out.append(rel + f)
+		var name := f.trim_suffix(".remap")  # (an export lists a file it converted as <name>.remap)
+		if name.get_extension().to_lower() in EXTENSIONS:
+			out.append(rel + name)
 	for sub in d.get_directories():
 		if skipped_dir(sub):
 			continue
@@ -124,7 +126,7 @@ static func find_scene(name: String) -> String:
 		var id := ResourceUID.text_to_id(name)
 		res = ResourceUID.get_id_path(id) if ResourceUID.has_id(id) else ""
 	if name.begins_with("res://") or name.begins_with("uid://"):
-		return res if plain_res(res) and not data_path(res) and ResourceLoader.exists(res) else ""
+		return res if plain_res(res) and not data_path(res) and in_pack(res) and ResourceLoader.exists(res) else ""
 	if "/" in name or "\\" in name or ":" in name:
 		return ""
 	var want := name.to_lower()
@@ -147,6 +149,25 @@ static func plain_res(path: String) -> bool:
 		if part == "" or part == "." or part == ".." or "\\" in part or ":" in part:
 			return false
 	return true
+
+
+## Whether an exported game loads a plain res:// file from its pack. What the pack doesn't hold, Godot takes from the
+## working directory, a <name>.remap or <name>.import that leads a file of the pack elsewhere included; a folder's
+## listing alone is the pack's.
+static func in_pack(file: String) -> bool:
+	if not Discovery.exported():
+		return true
+	var path := file.get_slice("::", 0)
+	var folder := DirAccess.open(path.get_base_dir())
+	if folder == null:
+		return false
+	var held := folder.file_exists(path.get_file())
+	for end in [".remap", ".import"]:
+		if folder.file_exists(path.get_file() + end):
+			held = true
+		elif FileAccess.file_exists(path + end):
+			return false
+	return held
 
 
 ## Write the project summary; returns why it couldn't be written, or "".

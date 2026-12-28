@@ -1,6 +1,6 @@
 # 0023 The data folder is refused by its name
 
-Status: accepted
+Status: accepted, how rc knows the Godot addon's own scripts amended by 0024
 Date: 2026-11-16
 Amends: 0014, 0019
 

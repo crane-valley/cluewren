@@ -53,13 +53,17 @@ The plugin connects out to the Cluewren process (the brain) on the same machine 
    Use Cluewren to verify that the door opens with the red key.
    ```
 
-### Play a built Unity game
+### Play a built game
 
-A run can play a built game in place of the editor. This is tested with Unity builds that use the Mono scripting backend. Unity IL2CPP builds and built Godot and Unreal games are untested.
+A run can play a built Unity or Godot game in place of the editor. This is tested with Unity builds that use the Mono scripting backend and with debug exports of a GDScript project from Godot 4.7.2. Unity IL2CPP builds, exports of Godot C# projects and built Unreal games are untested.
 
-1. With the plugin installed in the project, add `CLUEWREN_PLAYTEST` to Scripting Define Symbols in Project Settings > Player, then build the game for Windows. It does not have to be a Development build. A build without the define contains none of the plugin's runtime, and the flags below do nothing in it. The build holds the project's local folder path, so remove the define before you build a game you give to others.
+1. Build the game for Windows with the plugin installed in its project.
+   - Unity: first add `CLUEWREN_PLAYTEST` to Scripting Define Symbols in Project Settings > Player. It does not have to be a Development build. A build without the define contains none of the plugin's runtime, and the flags below do nothing in it. The build holds the project's local folder path, so remove the define before you build a game you give to others.
+   - Godot: export the project with Export With Debug on. In a release export the flags below do nothing.
 2. Close the project's editor. While the editor and the game are both open, a run takes the one that announced itself last.
-3. Start the game with the connect flag:
+3. Start the game with the connect flag.
+
+   Unity:
    ```powershell
    .\MyGame.exe -CluewrenConnect -CluewrenConnectTimeout=0
    ```
@@ -67,6 +71,15 @@ A run can play a built game in place of the editor. This is tested with Unity bu
    - `-CluewrenConnectTimeout=<seconds>` is how long the game waits for a run before it exits (default 120; 0 waits without limit).
    - `-CluewrenMap=<scene>` starts the game in that scene of the build (a name, path or build index) instead of the first one. A restart reopens the scene the game was started in.
    - `-CluewrenProject=<folder>` is the full path of the game's project folder. Pass it when the project is not where it was when the game was built (the build was made on another machine, or the project was moved).
+
+   Godot, with the flags after `--`:
+   ```powershell
+   .\MyGame.exe -- --cluewren-connect --cluewren-project="D:\Games\My Game" --cluewren-connect-timeout=600
+   ```
+   - `--cluewren-connect` lets a run take the game. Without it the game never connects.
+   - `--cluewren-project=<folder>` is the full path of the folder that holds the game's `project.godot`. An exported game does not know it: without this flag it exits with code 1.
+   - `--cluewren-connect-timeout=<seconds>` is how long the game waits for a run before it exits (default 120).
+   - `--cluewren-map=<scene>` starts the game in that scene (its file name or `res://` path) instead of the main one. A restart reopens the scene the game was started in.
 4. Ask your agent as in step 6 above, in the project's folder, or use `cluewren run` (see [Commands](#commands)).
 
 The project folder has to be on the same machine: the agent reads the game's code there, and the run keeps its files in the project's `.cluewren` folder. A built game does not write the project as text (`.cluewren\export`); the run uses what the editor last wrote there, if anything.

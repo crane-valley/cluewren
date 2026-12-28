@@ -63,6 +63,7 @@ var _summary_task := -1
 
 var cli_connect := false
 var cli_map := ""  # --cluewren-map: the scene to start in (a res:// path or a scene file's name)
+var cli_project := ""  # --cluewren-project: the project folder of an exported game
 var cli_connect_timeout := 120.0  # --cluewren-connect-timeout: seconds to wait for the welcome
 var _cli_deadline := 0.0
 var _exiting := false
@@ -79,6 +80,11 @@ func _ready() -> void:
 	if EngineDebugger.is_active():
 		EngineDebugger.register_message_capture(CAPTURE, _on_editor_message)
 	if cli_connect:
+		# Before rc is made: it tells the addon's own files by the project's folder.
+		var no_project := Discovery.give_project(cli_project)
+		if no_project != "":
+			_exit_failed(no_project)
+			return
 		_begin()
 		link = Link.new()
 		link.hello_fields = _hello
@@ -156,6 +162,8 @@ func _parse_command_line() -> void:
 				cli_connect = true
 			"--cluewren-map":
 				cli_map = value
+			"--cluewren-project":
+				cli_project = value
 			"--cluewren-connect-timeout":
 				if value.is_valid_float() and float(value) > 0.0:
 					cli_connect_timeout = float(value)
@@ -407,6 +415,9 @@ func _on_brain_frame(frame: Dictionary, _text: String) -> void:
 
 ## The agent reads this with its own tools, so it is there before the agent is told about the run.
 func _write_summary() -> void:
+	# An export has no scene as text: its summary would replace the editor's with one that has no scenes.
+	if Discovery.exported():
+		return
 	if _summary_task >= 0:
 		if not WorkerThreadPool.is_task_completed(_summary_task):
 			return
@@ -524,7 +535,7 @@ func session(id, args: Dictionary):
 	var action := str(args.get("action", "status"))
 	var map := str(args.get("map", ""))
 	if action != "restart" and (action != "start" or map == ""):
-		return [true, {"running": get_tree().current_scene != null}]
+		return [true, _running(get_tree().current_scene != null)]
 	var target := ""
 	var refused := Export.refused_scene(map)
 	if refused != "":
@@ -541,7 +552,7 @@ func session(id, args: Dictionary):
 			if get_tree().current_scene != null:
 				var current := _scene_path()
 				if current != "" and Export.resolved(current) == Export.resolved(target):
-					respond(id, {"running": true})
+					respond(id, _running(true))
 				else:
 					var playing := current if current != "" else "a scene without a file"
 					var message := "The game is running %s." % playing
@@ -581,6 +592,14 @@ func session(id, args: Dictionary):
 			return true
 		return false})
 	return null
+
+
+## The brain waits for the summary of a game that doesn't say whether there is one.
+func _running(running: bool) -> Dictionary:
+	var answer := {"running": running}
+	if Discovery.exported():
+		answer.export_state = "ready" if FileAccess.file_exists(Discovery.in_given_project(Export.SUMMARY)) else "unavailable"
+	return answer
 
 
 ## Put the game's autoloads' script variables back to the values a fresh instance starts with (session restart with

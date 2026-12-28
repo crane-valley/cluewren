@@ -102,7 +102,8 @@ an invite passes validation, because the flag is the user's own request:
 - Unity built game: makes its client, turns Run In Background on (as the welcome would), writes the advert, loads the
   map flag's scene.
 - Godot game: sets up its log capture and UI tracking, sizes a headless viewport and caps the frame rate, writes the
-  advert, changes to the map flag's scene. Godot acts on --cluewren-map only together with --cluewren-connect.
+  advert, changes to the map flag's scene. Godot acts on --cluewren-map only together with --cluewren-connect. An
+  exported game first takes its project's folder from --cluewren-project, and exits with code 1 without one.
 - Unreal: writes the advert, attaches its log capture, opens the map flag's level once the first world plays.
 Each opens its socket only after its invite has passed its checks, and makes no input devices before a verified welcome;
 each exits with code 1 when no welcome comes within the connect timeout (default 120 s). What waits for a verified
@@ -432,13 +433,14 @@ different map may refuse the start; the caller can stop and start again with the
 
 Unreal reports `export_state` on session start and status. The brain polls while the state is `pending`. It uses the
 export when the editor reports `ready` and the summary exists. On `unavailable` or timeout it proceeds without the
-export. A standalone Unreal game reports `unavailable`.
+export. A standalone Unreal game reports `unavailable`. An exported Godot game reports it too and writes no export, as
+its scenes are compiled: `ready` when the project's folder holds a summary, which the editor wrote, else `unavailable`.
 
-Without `export_state` (Unity, Godot, and Unreal plugins that send none) the brain takes a summary.txt that is there and
-otherwise waits up to 90 s for it. On Unreal one that was there before the session start counts only if it was written
-again since; else the run goes on without it. The brain does not wait for a Unity or Unreal game that runs without the
-editor (host "game" in the hello), as only the editor writes the export there. It waits for a Godot game, which writes
-the summary itself after the welcome.
+Without `export_state` (Unity, Godot run from its project's folder, and Unreal plugins that send none) the brain takes a
+summary.txt that is there and otherwise waits up to 90 s for it. On Unreal one that was there before the session start
+counts only if it was written again since; else the run goes on without it. The brain does not wait for a Unity or
+Unreal game that runs without the editor (host "game" in the hello), as only the editor writes the export there. It
+waits for a Godot game run from its project's folder, which writes the summary itself after the welcome.
 
 Failure statuses:
 
@@ -487,9 +489,9 @@ and, if it holds '%', percent-decoded once; an engine path is turned into text f
 (Godot uid://, Unreal package names) and the rule checked on both. No path is opened, listed or resolved, and no root
 is compared. Links into the folder from outside (junctions, symbolic links, subst drives, hard links) are not followed.
 A session start or restart with a map under .cluewren is answered 403 before anything changes. Godot also refuses
-res://.godot/, and rc refuses the addon's own scripts by path text under every spelling and a Script object by the source
-it already holds in memory, reading no file to judge a string argument (with "<what> is refused: the Cluewren addon's
-own scripts are out of rc's reach").
+res://.godot/, and rc refuses the addon's own scripts by path text, the name of their folder under any root, and a Script
+object by the source it already holds in memory or, loaded compiled, by the hash of its file. It reads no file to judge a
+string argument (with "<what> is refused: the Cluewren addon's own scripts are out of rc's reach").
 
 A session's map is harness-chosen text too: a map is a level's name or a path inside the project as the engine names
 it; anything else is answered 404 without any file system or network call. In Unity, a ':' anywhere, a leading
@@ -511,10 +513,13 @@ Unity, Unreal   -CluewrenConnect, -CluewrenConnectTimeout=<s>, -CluewrenMap=<lev
 Unity           -CluewrenEditMode (with -CluewrenConnect: stay in edit mode, do not enter play mode)
 Unity           -CluewrenProject=<folder> (a built game, with -CluewrenConnect: the folder of its project)
 Godot           --cluewren-connect, --cluewren-connect-timeout=<s>, --cluewren-map=<level> (after "--")
+Godot           --cluewren-project=<folder> (an exported game, with --cluewren-connect: the folder of its project)
 ```
 
 A built Unity game advertises the folder its project was in when it was built. When that folder is not on this machine
-it advertises none, and no run takes it. -CluewrenProject gives the folder in its place. It only says which project the
+it advertises none, and no run takes it. -CluewrenProject gives the folder in its place. An exported Godot game knows no
+folder, so --cluewren-project is required: without it, or when the folder holds no project.godot, the game says so and
+exits with code 1. A Godot game run from its project's folder ignores the flag. The flag only says which project the
 game is of: the brain admits the game when that folder is the run's project, as it does any other (see The handshake).
 
 The URL never comes from a flag: only from the invite.

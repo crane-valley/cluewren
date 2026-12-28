@@ -1,6 +1,6 @@
 # 0022 A build has the bridge only when asked
 
-Status: accepted
+Status: accepted, what an exported Godot game needs with the connect flag amended by 0024
 Date: 2026-11-16
 
 ## Context

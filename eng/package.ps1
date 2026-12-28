@@ -28,6 +28,7 @@ function Get-Version {
         'plugin/unity/com.cranevalley.cluewren/package.json'              = Find-Text 'plugin/unity/com.cranevalley.cluewren/package.json' '"version"\s*:\s*"([^"]*)"'
         'plugin/unity/com.cranevalley.cluewren/Runtime/PlaytestClient.cs' = Find-Text 'plugin/unity/com.cranevalley.cluewren/Runtime/PlaytestClient.cs' 'PluginVersion\s*=\s*"([^"]*)"'
         'plugin/godot/addons/cluewren/plugin.cfg'                         = Find-Text 'plugin/godot/addons/cluewren/plugin.cfg' '(?m)^version\s*=\s*"([^"]*)"'
+        'plugin/godot/addons/cluewren/lib/discovery.gd'                   = Find-Text 'plugin/godot/addons/cluewren/lib/discovery.gd' 'var version := "([^"]*)"'
         'plugin/unreal/Cluewren/Cluewren.uplugin'                         = Find-Text 'plugin/unreal/Cluewren/Cluewren.uplugin' '"VersionName"\s*:\s*"([^"]*)"'
     }
     $wrong = @($plugins.GetEnumerator() | Where-Object { $_.Value -ne $version } | ForEach-Object { "$($_.Key) says '$($_.Value)'" })
