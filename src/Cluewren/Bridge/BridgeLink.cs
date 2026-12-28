@@ -36,44 +36,55 @@ public sealed class BridgeLink : IGameLink
     long _droppedThrough;
     long _gameTime = BitConverter.DoubleToInt64Bits(double.NaN);
     volatile string? _closed;
-    JsonElement _hello;
-    string[] _features = [];
-    string _engine = "unity";
+    volatile PluginInfo _plugin;
 
     public BridgeLink(string session, JsonElement hello)
     {
         Session = session;
-        Hello = hello;
+        _plugin = new(hello);
     }
 
     public string Session { get; }
 
     public VerifiedFolder? Project { get; internal init; }
 
-    public JsonElement Hello
+    // A link outlives the socket's JSON document. Publish all fields of a resumed greeting together.
+    internal sealed class PluginInfo
     {
-        get => _hello;
-        internal set
+        public JsonElement Hello { get; }
+        public IReadOnlyCollection<string> Features { get; } = [];
+        public string Engine { get; } = "unity";
+        public bool WithoutEditor { get; }
+
+        public PluginInfo(JsonElement value)
         {
-            _hello = value;
+            Hello = value.ValueKind == JsonValueKind.Undefined ? default : value.Clone();
             if (value.ValueKind != JsonValueKind.Object)
                 return;
             if (value.TryGetProperty("features", out var features) && features.ValueKind == JsonValueKind.Array)
-                _features = features.EnumerateArray().Select(feature => feature.GetString() ?? "").ToArray();
+                Features = Array.AsReadOnly(features.EnumerateArray().Select(feature => feature.GetString() ?? "").ToArray());
             if (value.TryGetProperty("engine", out var engine) && engine.GetString() is { Length: > 0 } name)
-                _engine = name.ToLowerInvariant();
+                Engine = name.ToLowerInvariant();
             WithoutEditor = value.TryGetProperty("host", out var host) && host.ValueKind == JsonValueKind.String
                 && host.ValueEquals(EditorAdvert.GameHost);
         }
     }
 
-    public bool WithoutEditor { get; private set; }
+    internal PluginInfo Plugin => _plugin;
+
+    public JsonElement Hello
+    {
+        get => _plugin.Hello;
+        internal set => _plugin = new(value);
+    }
+
+    public bool WithoutEditor => _plugin.WithoutEditor;
 
     public string? Closed => _closed;
 
-    public IReadOnlyCollection<string> Features => _features;
+    public IReadOnlyCollection<string> Features => _plugin.Features;
 
-    public string Engine => _engine;
+    public string Engine => _plugin.Engine;
 
     public double? GameTime
     {

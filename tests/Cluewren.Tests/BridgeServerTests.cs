@@ -374,6 +374,7 @@ public sealed class BridgeServerTests : IDisposable
         await using var server = await StartAsync();
         var first = await FakePlugin.ConnectAsync(server.Url, Secret, _project);
         var link = await server.NextLinkAsync();
+        var original = link.Hello;
         await first.Socket.CloseOutputAsync((WebSocketCloseStatus)1012, "reload", default);
         await first.DisposeAsync();
 
@@ -383,6 +384,8 @@ public sealed class BridgeServerTests : IDisposable
         await second.AnswerNextAsync(new { yaw = 1 });
         using var answer = await asked;
         Assert.Equal(1, answer.Result.GetProperty("yaw").GetInt32());
+        Assert.Equal(JsonValueKind.Null, original.GetProperty("resume").ValueKind);
+        Assert.Equal(first.Session, link.Hello.GetProperty("resume").GetString());
     }
 
     [Fact]

@@ -86,10 +86,11 @@ public sealed class UnityTestEditor : ITestEditor
     void Validate()
     {
         _lease.Verify();
-        var hello = _link.Hello;
+        var plugin = _link.Plugin;
+        var hello = plugin.Hello;
         bool Match(string name, string value) => hello.ValueKind == JsonValueKind.Object &&
             hello.TryGetProperty(name, out var field) && field.ValueKind == JsonValueKind.String && field.ValueEquals(value);
-        Require(_link.Engine == "unity" && !_link.WithoutEditor && _link.Features.Contains("regression-v1") &&
+        Require(plugin.Engine == "unity" && !plugin.WithoutEditor && plugin.Features.Contains("regression-v1") &&
             Match("regression_editor", _lease.Editor.EditorId) &&
             Match("regression_run", _lease.RunId.ToString()) &&
             Match("plugin_version", _lease.Editor.PluginVersion) &&
