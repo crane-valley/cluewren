@@ -27,11 +27,13 @@ public sealed class RegressionLeaseTests : IDisposable
         return editor;
     }
 
-    [Fact]
-    public async Task A_regression_invite_is_exclusive_and_invisible_to_normal_runs()
+    [Theory]
+    [InlineData("ready")]
+    [InlineData("refreshRequired")]
+    public async Task A_regression_invite_is_exclusive_and_invisible_to_normal_runs(string availability)
     {
         if (!OperatingSystem.IsWindows()) return;
-        MakeAdvert();
+        MakeAdvert(availability);
         using var scope = ProjectScope.ExactlyAt(_root);
         using var cts = new CancellationTokenSource(5000);
         Task<TestLease> Get() => TestLease.Acquire(_root, scope, Guid.NewGuid(), "ws://127.0.0.1:51234",
@@ -238,6 +240,8 @@ public sealed class RegressionLeaseTests : IDisposable
         Assert.Equal(Reason.EditorBusy, restart.Reason);
         Assert.Contains("restart", restart.Message);
         MakeAdvert("recovering");
+        Assert.Equal(Reason.EditorBusy, (await Assert.ThrowsAsync<TestError>(Get)).Reason);
+        MakeAdvert("unknown");
         Assert.Equal(Reason.EditorBusy, (await Assert.ThrowsAsync<TestError>(Get)).Reason);
         MakeAdvert();
         File.WriteAllText(Invite, "{");

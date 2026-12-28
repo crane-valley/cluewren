@@ -13,6 +13,21 @@ namespace Cluewren.Tests
 {
     public sealed class RegressionTests
     {
+        [TestCase(false, false, true, "ready")]
+        [TestCase(true, false, true, "ready")]
+        [TestCase(true, true, true, "refreshRequired")]
+        [TestCase(false, true, true, null)]
+        [TestCase(false, false, false, null)]
+        [TestCase(true, false, false, null)]
+        [TestCase(true, true, false, null)]
+        public void Only_an_editor_that_was_ready_can_take_a_repair_refresh(bool initialized, bool compilationFailed,
+            bool registered, string expected)
+        {
+            if (expected == null)
+                Assert.Throws<RegressionFailure>(() => RegressionHost.Availability(initialized, compilationFailed, registered));
+            else Assert.AreEqual(expected, RegressionHost.Availability(initialized, compilationFailed, registered));
+        }
+
         [TestCase("refreshing", true, true)]
         [TestCase("completed", true, true)]
         [TestCase("completed", false, false)]

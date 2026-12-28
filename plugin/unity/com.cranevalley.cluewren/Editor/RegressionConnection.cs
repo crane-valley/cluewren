@@ -59,7 +59,7 @@ namespace Cluewren.Editor
         int expired;
         readonly object heartbeat = new object();
         volatile string activeRun;
-        bool connected, quitting;
+        bool connected, quitting, launchLost;
         int startup;
 
         [DllImport("kernel32.dll")]
@@ -91,10 +91,22 @@ namespace Cluewren.Editor
                 return;
             }
             var instance = new RegressionHost();
-            if (!instance.ValidLaunch())
+            bool valid;
+            try { valid = instance.ValidLaunch(); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException)
             {
-                Debug.LogError("[Cluewren] Supply a new -CluewrenLaunchId and an empty, local -CluewrenReadyDir together.");
-                return;
+                valid = false;
+            }
+            if (!valid)
+            {
+                if (!SessionState.GetBool(Ready, false))
+                {
+                    Debug.LogError("[Cluewren] Supply a new -CluewrenLaunchId and an empty, local -CluewrenReadyDir together.");
+                    return;
+                }
+                // Losing the job folder must not disable restoration across a domain reload.
+                instance.launchLost = true;
+                RestartRequired("The launch directory is no longer available.");
             }
             instance.Enable();
         }
@@ -126,8 +138,6 @@ namespace Cluewren.Editor
             !string.IsNullOrEmpty(failure) ? failure : importFailed ? "refresh_failed" :
             restartRequired ? "baseline_changed" : "";
 
-        bool Finishing => state.phase == "finishing" || state.phase == "finishingRefresh";
-
         void Enable()
         {
             SessionState.SetInt(Domain, generation);
@@ -144,7 +154,7 @@ namespace Cluewren.Editor
             AssemblyReloadEvents.beforeAssemblyReload += Reload;
             Subscribe();
             if (state.run.Length == 0 || state.phase == "recovering" || state.phase == "blocked") return;
-            if (state.releasePending || state.releaseFailed || Now >= RecoveryDeadline ||
+            if (launchLost || state.releasePending || state.releaseFailed || Now >= RecoveryDeadline ||
                 !ResumesAfterReload(state.phase))
             {
                 recoverOnUpdate = true;
@@ -190,7 +200,7 @@ namespace Cluewren.Editor
 
         bool TryQuit()
         {
-            if (readyDirectory.Length == 0 || Now < nextStopCheck ||
+            if (launchLost || readyDirectory.Length == 0 || Now < nextStopCheck ||
                 (state.run.Length > 0 && state.phase != "blocked")) return false;
             nextStopCheck = Now + 250;
             string done = Path.Combine(readyDirectory, "stop-" + launch);
@@ -251,8 +261,10 @@ namespace Cluewren.Editor
 
         void Advertise(string status)
         {
-            if (status == "ready" && SessionState.GetBool(Restart, false)) status = "restartRequired";
+            if ((status == "ready" || status == "refreshRequired") && SessionState.GetBool(Restart, false))
+                status = "restartRequired";
             if (advertised == status) return;
+            advertised = null;
             var message = new Map
             {
                 ["version"] = 1, ["pid"] = pid, ["born"] = born, ["editorId"] = state.editor,
@@ -264,10 +276,18 @@ namespace Cluewren.Editor
             {
                 if (readyDirectory.Length > 0)
                 {
-                    Publish(Path.Combine(readyDirectory, "ready.json"), new Map
+                    try
                     {
-                        ["launchId"] = launch, ["pid"] = pid, ["born"] = born, ["ready"] = true
-                    }, false);
+                        Publish(Path.Combine(readyDirectory, "ready.json"), new Map
+                        {
+                            ["launchId"] = launch, ["pid"] = pid, ["born"] = born, ["ready"] = true
+                        }, false);
+                    }
+                    catch
+                    {
+                        Advertise("recovering");
+                        throw;
+                    }
                 }
                 SessionState.SetBool(Ready, true);
                 Debug.Log("[Cluewren] Ready for regression tests.");
@@ -378,6 +398,7 @@ namespace Cluewren.Editor
                 if (!ReadInvite(confirm: true)) { Reset(); return; }
             }
             if (!EditorApplication.isPlaying || EditorApplication.isPaused) client.Tick();
+            if (!client.WantConnected) { Recover(); return; }
             if (client.Connected)
             {
                 if (!connected)
@@ -389,10 +410,7 @@ namespace Cluewren.Editor
                 if (Volatile.Read(ref expired) != 0) Recover();
             }
             else if (connected || !Alive(invited.Pid, invitedBorn) || (state.run.Length > 0 && Now >= RecoveryDeadline))
-            {
-                if (Finishing || state.run.Length == 0) Reset();
-                else Recover();
-            }
+                Recover();
         }
 
         public string Disconnected()
@@ -417,7 +435,7 @@ namespace Cluewren.Editor
             trial = null;
             baseline = null;
             nextCheck = Now + 500;
-            startup = Idle && !EditorApplication.isPlayingOrWillChangePlaymode ? 3 : 0;
+            startup = 0;
             startupSettings = lastError = null;
             nextRecovery = 0;
             targets = null;
@@ -426,8 +444,7 @@ namespace Cluewren.Editor
             Interlocked.Exchange(ref pulse, 0);
             Interlocked.Exchange(ref expired, 0);
             Persist();
-            try { Advertise(startup == 3 ? "ready" : "recovering"); }
-            catch { startup = 0; throw; }
+            Advertise(SessionState.GetBool(Restart, false) ? "restartRequired" : "recovering");
         }
     }
 }

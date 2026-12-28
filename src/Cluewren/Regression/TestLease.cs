@@ -107,7 +107,7 @@ public sealed class TestLease : IDisposable
         {
             Require(found.Version == 1 && found.PluginVersion == Mcp.PlaytestRun.KitVersion &&
                 found.EngineVersion?.StartsWith("6000.", StringComparison.Ordinal) == true, Reason.IncompatiblePlugin);
-            Require(found.State == "ready", Reason.EditorBusy, found.State == "restartRequired"
+            Require(found.State is "ready" or "refreshRequired", Reason.EditorBusy, found.State == "restartRequired"
                 ? "The dedicated editor could not verify its state. Inspect the saved project and restart the editor."
                 : "The dedicated editor is busy or recovering.");
         }

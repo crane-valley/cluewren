@@ -94,8 +94,13 @@ namespace Cluewren.Editor
                     Advertise("restartRequired");
                     return;
                 }
+                if (state.run.Length == 0 && startup == 3 &&
+                    (!Idle || EditorApplication.isPlayingOrWillChangePlaymode ||
+                        EditorUtility.scriptCompilationFailed != (advertised == "refreshRequired")))
+                    startup = 0;
                 if (state.run.Length == 0 && startup < 3)
                 {
+                    if (SessionState.GetBool(Ready, false)) Advertise("recovering");
                     if (!Idle || EditorApplication.isPlayingOrWillChangePlaymode)
                     {
                         startup = 0;
@@ -119,14 +124,13 @@ namespace Cluewren.Editor
                         startup = 0;
                         return;
                     }
-                    ++startup;
-                    if (EditorUtility.scriptCompilationFailed ||
-                        !UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages().Any(p => p.name == "com.cranevalley.cluewren"))
-                        throw new RegressionFailure("profile_unavailable");
+                    var status = Availability(SessionState.GetBool(Ready, false), EditorUtility.scriptCompilationFailed,
+                        UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages().Any(p => p.name == "com.cranevalley.cluewren"));
                     if (state.settings.Length == 0) state.settings = startupSettings;
                     ValidateSettings();
                     Persist();
-                    Advertise("ready");
+                    Advertise(status);
+                    startup = 3;
                 }
                 // A connected owner may still be reading its finish reply. CheckConnection
                 // enforces the resume deadline when disconnected and the heartbeat while connected.
@@ -179,13 +183,20 @@ namespace Cluewren.Editor
                 }
                 if ((state.phase == "held" || state.phase == "playing") && client != null)
                     trial?.FailPending(client, problem);
-                if (state.run.Length == 0 && advertised != "ready") startup = 0;
+                if (state.run.Length == 0) startup = 0;
                 if (lastError != e.Message)
                 {
                     lastError = e.Message;
                     Debug.LogError("[Cluewren] Regression editor: " + e);
                 }
             }
+        }
+
+        internal static string Availability(bool initialized, bool compilationFailed, bool registered)
+        {
+            // Only an editor that already completed startup can import a fix for a broken script.
+            Require(registered && (initialized || !compilationFailed), "profile_unavailable");
+            return compilationFailed ? "refreshRequired" : "ready";
         }
 
         void ValidateSettings()
@@ -325,7 +336,7 @@ namespace Cluewren.Editor
         void Recover()
         {
             if (state.phase == "recovering" || state.phase == "blocked") return;
-            if (state.run.Length == 0 || Finishing) { Reset(); return; }
+            if (state.run.Length == 0) { Reset(); return; }
             state.until = state.phase == "refreshing" ? Math.Max(state.until, Now + 30000) : Now + 30000;
             state.phase = "recovering";
             try { state.releaseFailed |= !ReleaseInputs(); }
@@ -385,6 +396,7 @@ namespace Cluewren.Editor
 
         public void Handle(long request, string op, Map args)
         {
+            bool verifying = false;
             try
             {
                 Require(client.Connected && Json.Str(args, "runId") == invitedRun && Volatile.Read(ref expired) == 0,
@@ -409,6 +421,7 @@ namespace Cluewren.Editor
                 if (op != "regression.acquire")
                     Require(state.run == invitedRun && state.session == client.SessionId &&
                         Alive(state.parent, state.parentBorn), "editor_busy");
+                verifying = op == "regression.verify";
                 var response = Dispatch(request, op, data);
                 if (response != null) client.Respond(request, response);
                 // Send the input acknowledgement before serializing the registered assets.
@@ -416,7 +429,7 @@ namespace Cluewren.Editor
             }
             catch (Exception e)
             {
-                if (op == "regression.verify")
+                if (verifying)
                 {
                     state.verificationFailed = true;
                     Persist();
@@ -542,12 +555,15 @@ namespace Cluewren.Editor
                         !state.playRequested && !state.releasePending && Guid.TryParseExact(id, "D", out _))
                     {
                         ValidateBaseline();
+                        baseline.Persistence(id, state.store);
+                        Require(!SessionState.GetBool(Restart, false), "baseline_changed");
                         return new Map { ["baselineHash"] = state.baseline };
                     }
                     Require((state.phase == "restored" || state.phase == "prepared") && id == state.trial, "invalid_result");
                     Require(!state.verificationFailed, "baseline_changed");
                     ValidateBaseline();
                     Require(state.saves == baseline.Persistence(id, state.store), "persistence_error");
+                    Require(!SessionState.GetBool(Restart, false), "baseline_changed");
                     trial = null;
                     state.trial = state.saves = state.definition = state.failure = "";
                     state.phase = "ready";

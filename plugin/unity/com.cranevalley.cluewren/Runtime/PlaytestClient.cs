@@ -482,7 +482,16 @@ namespace Cluewren
         internal InviteWatch TestInvites;
 
         // A test never takes, or refuses, this process's own invite.
-        InviteWatch Invites => TestInvites ?? (TestWire == null ? Discovery.Invites : null);
+        InviteWatch Invites
+        {
+            get
+            {
+#if UNITY_EDITOR
+                if (Regression != null) return null;
+#endif
+                return TestInvites ?? (TestWire == null ? Discovery.Invites : null);
+            }
+        }
 
         internal void TestConnected(bool connected) => SetConnected(connected);
 
