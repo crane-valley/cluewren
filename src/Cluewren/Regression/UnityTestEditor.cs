@@ -12,7 +12,7 @@ public sealed record TestBaseline(string Project, string EngineVersion, string P
 public interface ITestEditor : IAsyncDisposable
 {
     CancellationToken Lost { get; }
-    Task<TestBaseline> Initialize(CancellationToken ct);
+    Task<TestBaseline> Initialize(CancellationToken acquisition, CancellationToken ct);
     Task Before(Guid id, CancellationToken ct);
     Task Start(Guid id, TestDescription definition, CancellationToken ct);
     Task<GateReleased> Release(Guid id, CancellationToken ct);
@@ -289,15 +289,11 @@ public sealed class UnityTestEditor : ITestEditor
         }
     }
 
-    public async Task<TestBaseline> Initialize(CancellationToken ct)
+    public async Task<TestBaseline> Initialize(CancellationToken acquisition, CancellationToken ct)
     {
-        using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct))
-        {
-            deadline.CancelAfter(TimeSpan.FromSeconds(60));
-            var check = await Request<Status>("acquire", new { }, deadline.Token);
-            Require(check.State == "ready" && check.Id == _lease.RunId.ToString(), Reason.ProfileUnavailable);
-            _acquired = true;
-        }
+        var check = await Request<Status>("acquire", new { }, acquisition);
+        Require(check.State == "ready" && check.Id == _lease.RunId.ToString(), Reason.ProfileUnavailable);
+        _acquired = true;
         await Change("refresh", Guid.NewGuid(), new { }, "completed", 180, ct);
         using var baseline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         baseline.CancelAfter(TimeSpan.FromSeconds(60));

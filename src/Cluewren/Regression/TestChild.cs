@@ -12,6 +12,7 @@ public sealed class TestChild : IDisposable
     readonly WindowsContainer _process;
     readonly string _folder;
     readonly FileStream _claim;
+    readonly FileStream _log;
     readonly Guid _trial;
     readonly LineReader _lines;
     readonly MessageOrder _order;
@@ -31,7 +32,8 @@ public sealed class TestChild : IDisposable
         _trial = trial;
         _lines = new LineReader(process.Output, 65536);
         _order = new MessageOrder(trial, requestId);
-        _diagnostics = Task.Run(() => DrainErrors(log));
+        _log = log;
+        _diagnostics = Task.Run(DrainErrors);
     }
 
     public static void RetireLeftovers(LocalFolder runs)
@@ -73,7 +75,7 @@ public sealed class TestChild : IDisposable
             TestAccess.Verify(process, spec, project, junit, ct);
             using var work = new LocalFolder(trial.Child("work"));
             FileStream log;
-            try { log = work.Create("compiler.log"); }
+            try { log = work.Create("compiler.log", privateReport: true); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 throw new TestError(Reason.OutputError, "Cannot create compiler diagnostics.", e);
@@ -100,9 +102,8 @@ public sealed class TestChild : IDisposable
         }
     }
 
-    void DrainErrors(FileStream stream)
+    void DrainErrors()
     {
-        using var log = stream;
         var buffer = new byte[4096];
         int remaining = 65536;
         int length;
@@ -111,7 +112,7 @@ public sealed class TestChild : IDisposable
         {
             if (remaining == 0 || failure != null) continue;
             var count = Math.Min(remaining, length);
-            try { log.Write(buffer, 0, count); }
+            try { _log.Write(buffer, 0, count); }
             catch (IOException e) { failure = e; }
             remaining -= count;
         }
@@ -204,11 +205,20 @@ public sealed class TestChild : IDisposable
         _disposed = true;
         _process.Kill();
         Task[] tasks = [_diagnostics, _read ?? Task.CompletedTask, _write ?? Task.CompletedTask];
-        bool stopped;
+        bool stopped, retired;
         try { stopped = Task.WaitAll(tasks, 1500); }
         catch (AggregateException) { stopped = tasks.All(t => t.IsCompleted); }
-        finally { _process.Dispose(); }
-        if (!WindowsContainer.TryRelease(_claim, _folder) || !stopped)
+        finally
+        {
+            // Closing stderr early must not release the exclusive log handle while the harness is alive.
+            try { _process.Dispose(); }
+            finally
+            {
+                try { _log.Dispose(); }
+                finally { retired = WindowsContainer.TryRelease(_claim, _folder); }
+            }
+        }
+        if (!retired || !stopped)
             throw new TestError(Reason.CleanupError, "Could not retire the test container.");
     }
 }

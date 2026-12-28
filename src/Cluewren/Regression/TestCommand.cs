@@ -86,6 +86,7 @@ public static class TestCommand
         TestJournal? journal = null;
         LocalFolder? aggregate = null;
         Reason? fatal = null, cleanup = null;
+        CancellationToken suiteDeadline = default;
         var ioFailure = Reason.OutputError;
         var interrupted = false;
         var stopReason = Reason.None;
@@ -101,6 +102,7 @@ public static class TestCommand
             var plan = files.Suite.Select(options.Case, options.Repeat, options.Timeout);
             long deadline = Environment.TickCount64 + plan.Seconds * 1000L;
             using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(plan.Seconds));
+            suiteDeadline = budget.Token;
             using var suite = CancellationTokenSource.CreateLinkedTokenSource(cancellation, budget.Token);
             using var home = new LocalFolder(project.Child(".cluewren", true));
             if (!File.Exists(Path.Combine(home.Root, ".gitignore")))
@@ -138,7 +140,7 @@ public static class TestCommand
             }
             try
             {
-                try { journal.Baseline = await editor.Initialize(suite.Token); }
+                try { journal.Baseline = await editor.Initialize(access.Token, suite.Token); }
                 catch (OperationCanceledException) when (!suite.IsCancellationRequested)
                 {
                     throw new TestError(Reason.PreparationTimeout);
@@ -184,7 +186,7 @@ public static class TestCommand
             if (stopReason != Reason.Cancelled && (budget.IsCancellationRequested || Environment.TickCount64 >= deadline))
                 throw new TestError(Reason.SuiteTimeout);
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !suiteDeadline.IsCancellationRequested)
         {
             interrupted = true;
         }

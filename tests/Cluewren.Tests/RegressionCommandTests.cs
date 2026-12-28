@@ -29,8 +29,9 @@ public sealed class RegressionCommandTests : IDisposable
     public void Dispose() => Directory.Delete(_root, true);
 
     Task<int> Invoke(params string[] flags) => TestCommand.Run(["--project", Project, .. flags], _output, _error,
-        _editor.Cancel.Token, (_, _, _) =>
+        _editor.Cancel.Token, (_, _, access) =>
         {
+            _editor.ConnectionDeadline = access;
             _editor.Connections++;
             return Task.FromResult<ITestEditor>(_editor);
         });
@@ -273,7 +274,7 @@ public sealed class RegressionCommandTests : IDisposable
         using var folder = project.NewDirectory(attempt.Id);
         var expiry = new CancellationToken(canceled: true);
         _editor.Mode = "before-timeout";
-        var runner = new TrialRunner(_editor, await _editor.Initialize(default), Project, null, files);
+        var runner = new TrialRunner(_editor, await _editor.Initialize(default, _editor.Cancel.Token), Project, null, files);
         var outcome = await runner.Run(attempt, folder, 1, expiry, expiry);
         Assert.Equal(Reason.SuiteTimeout, outcome.Result.Primary);
         Assert.Equal(Verdict.Error, outcome.Result.Verdict);
@@ -418,6 +419,7 @@ public sealed class RegressionCommandTests : IDisposable
     {
         public readonly CancellationTokenSource Cancel = new();
         public CancellationToken Lost => CancellationToken.None;
+        public CancellationToken ConnectionDeadline;
         public int Connections, Starts, Frozen, Restored, Verified;
         public Action? Change;
         public bool FailFirst, Disposed, InterruptedBefore;
@@ -427,8 +429,10 @@ public sealed class RegressionCommandTests : IDisposable
         bool _state, _navigation;
         readonly Dictionary<string, TestOutcome> _outcomes = [];
 
-        public Task<TestBaseline> Initialize(CancellationToken ct)
+        public Task<TestBaseline> Initialize(CancellationToken acquisition, CancellationToken ct)
         {
+            Assert.Equal(ConnectionDeadline, acquisition);
+            Assert.NotEqual(acquisition, ct);
             if (Mode == "initialize-error") throw new IOException("Editor disconnected.");
             if (Mode == "initialize-timeout") throw new OperationCanceledException();
             if (Mode == "initialize-cancel")

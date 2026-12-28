@@ -108,6 +108,23 @@ public sealed record ChildMessage(int Version, string TrialId, int RequestId, in
     int PermissionGeneration, JsonElement Payload)
 {
     public T Body<T>() => TestJson.Read<T>(TestJson.Utf8.GetBytes(Payload.GetRawText()));
+
+    public TestDescription? Preparation(out Reason failure)
+    {
+        if (Kind == "prepareFailed")
+        {
+            failure = Body<FailedPreparation>().ReasonCode switch
+            {
+                "compile_error" => Reason.CompileError,
+                "describe_exception" => Reason.DescribeException,
+                _ => throw new TestError(Reason.InvalidResult),
+            };
+            return null;
+        }
+        Require(Kind == "describe");
+        failure = Reason.None;
+        return Body<TestDescription>();
+    }
 }
 
 public sealed class MessageOrder(Guid trial, int requestId)

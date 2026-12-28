@@ -49,15 +49,7 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
                     throw new TestError(Reason.IsolationError, "Failed to start a contained test.", e);
                 }
                 var message = await child.Receive(compile.Token);
-                if (message.Kind == "prepareFailed")
-                    throw new TestError(message.Body<FailedPreparation>().ReasonCode switch
-                    {
-                        "compile_error" => Reason.CompileError,
-                        "describe_exception" => Reason.DescribeException,
-                        _ => Reason.InvalidResult,
-                    });
-                TestError.Require(message.Kind == "describe");
-                var description = message.Body<TestDescription>();
+                var description = message.Preparation(out var failure) ?? throw new TestError(failure);
                 judge = new TrialJudge(attempt, description, baseline.Scenes);
                 result = judge.Result;
                 scene = description.StartMap;
@@ -108,10 +100,22 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
                     if (!child.AwaitingReply)
                     {
                         var late = await child.Receive(finishing.Token);
-                        if (observing && judge != null && judge.Phase != TestPhase.Closed)
-                            judge.ValidateLate(late);
-                        else if (late.Kind is not ("describe" or "prepareFailed"))
-                            throw new TestError(Reason.InvalidResult);
+                        try
+                        {
+                            if (observing && judge != null && judge.Phase != TestPhase.Closed)
+                                judge.ValidateLate(late);
+                            else
+                            {
+                                TestError.Require(!observing && judge == null);
+                                if (late.Preparation(out _) is { } pending)
+                                    Definitions.Match(attempt.Test, pending, baseline.Scenes);
+                            }
+                        }
+                        catch (TestError e)
+                        {
+                            // A complete envelope still has an acknowledgement slot for the stop signal.
+                            result.Record(e.Reason);
+                        }
                     }
                     cleanup = await child.Finish(finishing.Token);
                     result.Cleanup(cleanup);

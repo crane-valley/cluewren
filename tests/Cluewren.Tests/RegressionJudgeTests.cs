@@ -189,6 +189,17 @@ public sealed class RegressionJudgeTests
         Assert.Throws<TestError>(() => Definitions.Input(TestInput.Key("e", "exit", 30001)));
     }
 
+    [Theory]
+    [InlineData("describe", "{}")]
+    [InlineData("prepareFailed", "{}")]
+    [InlineData("prepareFailed", "{\"reasonCode\":\"bogus\"}")]
+    [InlineData("terminal", "{}")]
+    public void A_late_preparation_envelope_still_needs_a_valid_body(string kind, string payload)
+    {
+        var message = new ChildMessage(1, Trial.Id.ToString("D"), 1, 1, kind, 0, JsonSerializer.Deserialize<JsonElement>(payload));
+        Assert.Equal(Reason.InvalidResult, Assert.Throws<TestError>(() => message.Preparation(out _)).Reason);
+    }
+
     [Fact]
     public void All_message_kinds_share_a_single_sequence()
     {
