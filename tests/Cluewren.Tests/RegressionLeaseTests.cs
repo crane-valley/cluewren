@@ -116,6 +116,7 @@ public sealed class RegressionLeaseTests : IDisposable
         MakeAdvert();
         var stale = Path.Combine(Rendezvous.EditorsFolder(Folder), "2147483647.json");
         File.WriteAllText(stale, "{");
+        File.WriteAllText(Path.Combine(Rendezvous.EditorsFolder(Folder), "0.json"), "{");
         using var scope = ProjectScope.ExactlyAt(_root);
         using var timeout = new CancellationTokenSource(5000);
         Task<TestLease> Get() => TestLease.Acquire(_root, scope, Guid.NewGuid(), "ws://127.0.0.1:51234",

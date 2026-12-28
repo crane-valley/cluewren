@@ -89,7 +89,11 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
             if (observing)
             {
                 using var release = Limit(closing.Token, 5000);
-                try { await editor.Freeze(attempt.Id, release.Token); }
+                try
+                {
+                    if (await editor.Freeze(attempt.Id, release.Token) is { } failure)
+                        result.Record(failure);
+                }
                 catch (Exception e) { RecoveryFailure(result, e); }
             }
             if (child != null)

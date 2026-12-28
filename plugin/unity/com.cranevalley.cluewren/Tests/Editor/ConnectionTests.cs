@@ -93,6 +93,12 @@ namespace Cluewren.Tests
             public Invite Invitation() => null;
             public void Hello(Dictionary<string, object> hello) { }
             public void Welcomed(string session) => Session = session;
+            public string Disconnected()
+            {
+                var previous = Session;
+                Session = null;
+                return previous;
+            }
             public bool Heartbeat(string text) => false;
             public void Handle(long id, string op, Dictionary<string, object> args) { }
         }
@@ -122,6 +128,44 @@ namespace Cluewren.Tests
                     ["proof"] = Convert.ToBase64String(Handshake.Prove(Range(0), Handshake.BrainRole, nonce, Range(64)))
                 }));
                 Assert.IsTrue(ready);
+            }
+            finally { client.Shutdown(); }
+        }
+
+        [Test]
+        public void ACloseImmediatelyAfterTheWelcomeKeepsTheExpectedSession()
+        {
+            var channel = new RegressionChannel();
+            var sent = new List<string>();
+            var client = new PlaytestClient(new Host()) { Regression = channel, TestWire = sent.Add };
+            try
+            {
+                client.Resume("resume-me", false, received: 7);
+                void Welcome(string session)
+                {
+                    client.TestOpen(Range(0));
+                    var nonce = Convert.FromBase64String((string)Json.ParseObject(sent.Last())["nonce"]);
+                    client.TestReceive(Json.Write(new Dictionary<string, object>
+                    {
+                        ["type"] = "welcome", ["session"] = session,
+                        ["nonce"] = Convert.ToBase64String(Range(64)),
+                        ["proof"] = Convert.ToBase64String(Handshake.Prove(Range(0), Handshake.BrainRole, nonce, Range(64)))
+                    }));
+                }
+
+                Welcome("resume-me");
+                Assert.IsTrue(client.Connected);
+                client.Closed(1006, "lost before proof arrived");
+                Welcome("new-session");
+                Assert.IsFalse(client.Connected);
+                Assert.AreEqual(3, sent.Count);
+                Assert.IsNull(channel.Session);
+                var retry = Json.ParseObject(sent.Last());
+                Assert.AreEqual("resume-me", retry["resume"]);
+                Assert.AreEqual(7.0, retry["received"]);
+                Welcome("resume-me");
+                Assert.IsTrue(client.Connected);
+                Assert.AreEqual("resume-me", channel.Session);
             }
             finally { client.Shutdown(); }
         }

@@ -288,12 +288,12 @@ namespace Cluewren.Editor
             ValidateSettings();
         }
 
-        bool ReleaseInputs()
+        bool ReleaseInputs(bool checkAssets = true)
         {
             if (!state.releasePending) return true;
             if (trial != null ? !trial.Freeze() : baseline == null || !baseline.Profile.Freeze()) return false;
             state.releasePending = false;
-            CheckOriginalAssets();
+            if (checkAssets) CheckOriginalAssets();
             return true;
         }
 
@@ -394,6 +394,8 @@ namespace Cluewren.Editor
                         Alive(state.parent, state.parentBorn), "editor_busy");
                 var response = Dispatch(request, op, data);
                 if (response != null) client.Respond(request, response);
+                // Send the input acknowledgement before serializing the registered assets.
+                if (op == "regression.freeze") CheckOriginalAssets();
             }
             catch (Exception e)
             {
@@ -498,12 +500,14 @@ namespace Cluewren.Editor
                 case "regression.freeze":
                     Require((state.phase == "held" || state.phase == "playing" || state.phase == "frozen") &&
                         id == state.trial && id.Length > 0 && trial != null, "invalid_result");
-                    Require(ReleaseInputs(), "gate_error");
+                    Require(ReleaseInputs(checkAssets: false), "gate_error");
                     state.phase = "frozen";
                     Persist();
-                    if (state.failure.Length > 0) throw new RegressionFailure(state.failure);
-                    if (!string.IsNullOrEmpty(trial.Failure)) throw new RegressionFailure(trial.Failure);
-                    return Status(id, "frozen");
+                    return new Map
+                    {
+                        ["id"] = id, ["state"] = "frozen",
+                        ["failure"] = state.failure.Length > 0 ? state.failure : trial.Failure ?? ""
+                    };
                 case "regression.stop":
                     Require(id.Length > 0 && id == state.trial, "invalid_result");
                     if (state.phase == "stopping" || state.phase == "restored") return Status(id, "accepted");

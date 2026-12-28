@@ -376,9 +376,15 @@ namespace Cluewren.Editor
             }
         }
 
-        void Disconnect()
+        public string Disconnected()
         {
             lock (heartbeat) activeRun = null;
+            return state.run.Length > 0 ? state.session : null;
+        }
+
+        void Disconnect()
+        {
+            Disconnected();
             client?.Shutdown();
             client = null;
             connected = false;

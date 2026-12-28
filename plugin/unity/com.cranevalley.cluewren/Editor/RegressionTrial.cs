@@ -104,10 +104,8 @@ namespace Cluewren.Editor
         long? releaseFrame, completed;
         int last;
         string failure;
-        string reported;
         bool frozen, released;
-        internal string Failure => failure != null && failure != reported ? failure :
-            commands.Failure != reported ? commands.Failure : null;
+        internal string Failure => commands.Failure ?? failure;
         RegressionInput input;
         long appliedFrame, releaseAt;
         long pendingId;
@@ -263,7 +261,8 @@ namespace Cluewren.Editor
         {
             if (pending == null) return;
             pending = null;
-            if (reason == Failure) reported = reason;
+            // A response sent after the caller's deadline may be discarded. Freeze confirms the fault.
+            failure ??= reason;
             client.RespondError(pendingId, reason);
         }
 

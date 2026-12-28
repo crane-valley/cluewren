@@ -185,6 +185,8 @@ public sealed class RegressionChildTests : IDisposable
         using var runs = new LocalFolder(_root);
         using var report = runs.NewDirectory(Guid.NewGuid());
         using var active = runs.NewDirectory(Guid.NewGuid());
+        using var abandoned = runs.NewDirectory(Guid.NewGuid());
+        abandoned.Create(".container").Dispose();
         string data = Path.Combine(report.Root, "results.json");
         File.WriteAllText(data, "incomplete");
         using var claim = active.Create(".container");
@@ -192,5 +194,6 @@ public sealed class RegressionChildTests : IDisposable
         Assert.Equal("incomplete", File.ReadAllText(data));
         Assert.False(File.Exists(Path.Combine(report.Root, ".container")));
         Assert.True(File.Exists(Path.Combine(active.Root, ".container")));
+        Assert.False(File.Exists(Path.Combine(abandoned.Root, ".container")));
     }
 }

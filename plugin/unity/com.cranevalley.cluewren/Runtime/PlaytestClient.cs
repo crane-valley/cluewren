@@ -85,6 +85,7 @@ namespace Cluewren
         Invite Invitation();
         void Hello(Dictionary<string, object> hello);
         void Welcomed(string session);
+        string Disconnected();
         bool Heartbeat(string text);
         void Handle(long id, string op, Dictionary<string, object> args);
     }
@@ -409,6 +410,9 @@ namespace Cluewren
         {
             if (!WantConnected) return;
             nextReconnect = Now + backoff;
+#if UNITY_EDITOR
+            if (Regression != null) { backoff = 1.0; return; }
+#endif
             backoff = Math.Min(backoff * 2, MaxBackoff);
         }
 
@@ -682,6 +686,7 @@ namespace Cluewren
                     case "open":
                         lastHeartbeat = 0;
 #if UNITY_EDITOR
+                        if (Regression != null && CheckHandshake(Now)) break;
                         if (Regression == null)
 #endif
                             handshakeDeadline = Now + HandshakeSeconds;
@@ -722,13 +727,17 @@ namespace Cluewren
             if (was) Status(status > 0 ? $"Connection closed ({status} {why})" : $"Connection closed ({why})");
             Hands.ReleaseAll();
             Media.Stop();  // (a recording doesn't outlive its connection)
-            // A session ends with its connection, however that was lost: the next hello asks for no resume. Only the
+            // An ordinary play session ends with its connection: the next hello asks for no resume. Only the
             // editor's own close for a script reload (CloseForReload, which doesn't come here) is resumed: an answer
             // on its way when a socket drops is not known to have arrived, and the brain acknowledges none.
             if (was)
             {
                 // Forgotten here, not only left unasked for: a script reload before the next welcome saves what the
                 // client holds, and would ask to resume it.
+#if UNITY_EDITOR
+                // The editor owns the resume record. A close can follow welcome before the proof arrives.
+                if (Regression != null) resumeSession = Regression.Disconnected();
+#endif
                 SessionId = null;
                 SessionEnded?.Invoke();
             }

@@ -218,6 +218,23 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Equal(1, _editor.Restored);
     }
 
+    [Theory]
+    [InlineData("missed-fault", "scenario_timeout,target_mismatch")]
+    [InlineData("received-fault", "target_mismatch")]
+    public async Task Freeze_confirms_a_fault_even_if_the_original_answer_missed_its_deadline(string mode, string reasons)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        _editor.Mode = mode;
+        Assert.Equal(2, await Invoke("--repeat", "2", "--junit", Xml));
+        var attempts = Report().GetProperty("attempts");
+        Assert.Equal("target_mismatch", attempts[0].GetProperty("reason").GetString());
+        Assert.Equal(reasons, string.Join(",", attempts[0].GetProperty("reasons").EnumerateArray().Select(r => r.GetString())));
+        Assert.Equal("notRun", attempts[1].GetProperty("status").GetString());
+        Assert.Equal(1, _editor.Frozen);
+        Assert.Equal(1, _editor.Restored);
+        Assert.Equal(1, _editor.Verified);
+    }
+
     [Fact]
     public async Task A_compiler_failure_reports_a_private_log_and_restores_the_editor_for_the_next_attempt()
     {
@@ -502,6 +519,8 @@ public sealed class RegressionCommandTests : IDisposable
 
         public Task<EditorObservation> Sample(Guid id, long minFrame, CancellationToken ct)
         {
+            if (Mode == "missed-fault") throw new TestError(Reason.ScenarioTimeout);
+            if (Mode == "received-fault") throw new TestError(Reason.TargetMismatch);
             if (Mode == "disconnect") throw new GameDisconnectedException("closed");
             if (Mode == "internal-cancel") throw new OperationCanceledException();
             if (Mode == "cancel")
@@ -516,7 +535,12 @@ public sealed class RegressionCommandTests : IDisposable
             return Task.FromResult(new EditorObservation(sample, hint));
         }
 
-        public Task Freeze(Guid id, CancellationToken ct) { Frozen++; return Task.CompletedTask; }
+        public Task<Reason?> Freeze(Guid id, CancellationToken ct)
+        {
+            Frozen++;
+            return Task.FromResult<Reason?>(Mode is "missed-fault" or "received-fault" ? Reason.TargetMismatch : null);
+        }
+
         public Task Stop(Guid id, CancellationToken ct)
         {
             Restored++;

@@ -79,7 +79,7 @@ public sealed class TestLease : IDisposable
             Require(++count <= 256, Reason.EditorBusy);
             string name = Path.GetFileName(path);
             if (!int.TryParse(Path.GetFileNameWithoutExtension(name), NumberStyles.None,
-                    CultureInfo.InvariantCulture, out var pid) || FileName(pid) != name)
+                    CultureInfo.InvariantCulture, out var pid) || pid <= 0 || FileName(pid) != name)
                 continue;
             TestAdvert? entry;
             try

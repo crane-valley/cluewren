@@ -18,7 +18,7 @@ public interface ITestEditor : IAsyncDisposable
     Task<GateReleased> Release(Guid id, CancellationToken ct);
     Task<Applied> Apply(ApplyInput operation, CancellationToken ct);
     Task<EditorObservation> Sample(Guid id, long minFrame, CancellationToken ct);
-    Task Freeze(Guid id, CancellationToken ct);
+    Task<Reason?> Freeze(Guid id, CancellationToken ct);
     Task Stop(Guid id, CancellationToken ct);
     Task Verify(Guid id, bool interruptedBefore, CancellationToken ct);
 }
@@ -28,6 +28,7 @@ public sealed class UnityTestEditor : ITestEditor
 {
     sealed record Status(string State, string Id);
     sealed record Verified(string BaselineHash);
+    sealed record Frozen(string State, string Id, string Failure);
     readonly BridgeServer _server;
     readonly BridgeLink _link;
     readonly TestLease _lease;
@@ -41,7 +42,7 @@ public sealed class UnityTestEditor : ITestEditor
     int _generation;
     long _pulse;
     string? _baseline;
-    bool _acquired;
+    int _finishSeconds;
     bool _refreshCancelled;
 
     UnityTestEditor(BridgeServer server, BridgeLink link, TestLease lease)
@@ -190,30 +191,31 @@ public sealed class UnityTestEditor : ITestEditor
         }
         catch (GameException e)
         {
-            var reason = e.Message switch
-            {
-                "profile_unavailable" => Reason.ProfileUnavailable,
-                "persistence_error" => Reason.PersistenceError,
-                "scene_changed" => Reason.SceneChanged,
-                "target_mismatch" => Reason.TargetMismatch,
-                "registry_mismatch" => Reason.RegistryMismatch,
-                "getter_error" => Reason.GetterError,
-                "invalid_result" => Reason.InvalidResult,
-                "baseline_changed" => Reason.BaselineChanged,
-                "refresh_failed" => Reason.RefreshFailed,
-                "preparation_timeout" => Reason.PreparationTimeout,
-                "gate_error" => Reason.GateError,
-                "editor_busy" => Reason.EditorBusy,
-                "apply_failed" => Reason.ApplyFailed,
-                _ => Reason.ProtocolError,
-            };
-            throw new TestError(reason, action, e);
+            throw new TestError(EditorError(e.Message), action, e);
         }
         catch (Exception e) when (e is GameDisconnectedException || e is OperationCanceledException && Lost.IsCancellationRequested)
         {
             throw new TestError(Reason.ConnectionError, action, e);
         }
     }
+
+    static Reason EditorError(string? code) => code switch
+    {
+        "profile_unavailable" => Reason.ProfileUnavailable,
+        "persistence_error" => Reason.PersistenceError,
+        "scene_changed" => Reason.SceneChanged,
+        "target_mismatch" => Reason.TargetMismatch,
+        "registry_mismatch" => Reason.RegistryMismatch,
+        "getter_error" => Reason.GetterError,
+        "invalid_result" => Reason.InvalidResult,
+        "baseline_changed" => Reason.BaselineChanged,
+        "refresh_failed" => Reason.RefreshFailed,
+        "preparation_timeout" => Reason.PreparationTimeout,
+        "gate_error" => Reason.GateError,
+        "editor_busy" => Reason.EditorBusy,
+        "apply_failed" => Reason.ApplyFailed,
+        _ => Reason.ProtocolError,
+    };
 
     async Task Change(string action, Guid id, object payload, string expected, int seconds, CancellationToken token)
     {
@@ -292,18 +294,34 @@ public sealed class UnityTestEditor : ITestEditor
 
     public async Task<TestBaseline> Initialize(CancellationToken acquisition, CancellationToken ct)
     {
-        var check = await Request<Status>("acquire", new { }, acquisition);
+        acquisition.ThrowIfCancellationRequested();
+        Status check;
+        try { check = await Request<Status>("acquire", new { }, acquisition); }
+        catch (OperationCanceledException) when (acquisition.IsCancellationRequested)
+        {
+            // Unity may already own the run while its acknowledgement is still in flight.
+            _finishSeconds = 30;
+            throw;
+        }
+        _finishSeconds = 5;
         Require(check.State == "ready" && check.Id == _lease.RunId.ToString(), Reason.ProfileUnavailable);
-        _acquired = true;
         try { await Change("refresh", Guid.NewGuid(), new { }, "completed", 180, ct); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            _finishSeconds = 30;
             _refreshCancelled = true;
             throw;
         }
         using var baseline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         baseline.CancelAfter(TimeSpan.FromSeconds(60));
-        var data = await Request<TestBaseline>("baseline", new { }, baseline.Token);
+        TestBaseline data;
+        try { data = await Request<TestBaseline>("baseline", new { }, baseline.Token); }
+        catch (OperationCanceledException) when (baseline.IsCancellationRequested)
+        {
+            // The editor dispatches finish after the synchronous baseline scan.
+            _finishSeconds = 60;
+            throw;
+        }
         static bool Hash(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
         Require(data.EngineVersion == _lease.Editor.EngineVersion && data.PluginVersion == _lease.Editor.PluginVersion &&
             Hash(data.BaselineHash) && Hash(data.HookHash) && Hash(data.GetterHash) && data.SourceHashes is { Count: > 0 } &&
@@ -327,10 +345,11 @@ public sealed class UnityTestEditor : ITestEditor
     public Task<EditorObservation> Sample(Guid id, long minFrame, CancellationToken ct) =>
         Request<EditorObservation>("sample", new { id, minFrame }, ct);
 
-    public async Task Freeze(Guid id, CancellationToken ct)
+    public async Task<Reason?> Freeze(Guid id, CancellationToken ct)
     {
-        var result = await Request<Status>("freeze", new { id }, ct);
+        var result = await Request<Frozen>("freeze", new { id }, ct);
         Require(result.Id == id.ToString() && result.State == "frozen", Reason.CleanupError);
+        return result.Failure == "" ? null : EditorError(result.Failure);
     }
 
     public Task Stop(Guid id, CancellationToken ct) => Change("stop", id, new { }, "restored", 30, ct);
@@ -346,19 +365,22 @@ public sealed class UnityTestEditor : ITestEditor
     {
         try
         {
-            if (_acquired)
+            if (_finishSeconds > 0)
             {
                 // A cancelled refresh may be inside a domain reload. Keep its bounded resume window.
-                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(_refreshCancelled ? 30 : 5));
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(_finishSeconds));
                 while (true)
                 {
                     try
                     {
-                        var ack = await Request<Status>("finish", new { }, cleanup.Token);
+                        var ack = await Request<Status>("finish", new { }, cleanup.Token,
+                            _refreshCancelled ? 5 : _finishSeconds);
                         Require(ack.State == "finished" && ack.Id == _lease.RunId.ToString(), Reason.CleanupError);
                         break;
                     }
-                    catch (TestError e) when (_refreshCancelled && e.Reason == Reason.EditorBusy)
+                    catch (TestError e) when (_refreshCancelled && !cleanup.IsCancellationRequested &&
+                        _link.Closed == null && !Lost.IsCancellationRequested &&
+                        e.Reason is Reason.EditorBusy or Reason.ConnectionError)
                     {
                         await Task.Delay(100, cleanup.Token);
                     }
