@@ -59,7 +59,12 @@ public sealed class TestJournal(TestPlan plan, SuiteFiles files, string project,
     public Guid Id => runId;
     public TestBaseline? Baseline { get; set; }
     public TrialEntry[] Trials { get; } = plan.Attempts.Select(a => new TrialEntry(a)).ToArray();
-    public List<Reason> Errors { get; } = [];
+    readonly List<Reason> _errors = [];
+    public IReadOnlyList<Reason> Errors => _errors;
+    public void AddError(Reason reason)
+    {
+        if (!_errors.Contains(reason)) _errors.Add(reason);
+    }
     public bool Interrupted { get; set; }
     public string JunitStatus { get; set; } = "notRequested";
     public int Exit => Results.Exit(Trials.Select(t => t.Verdict), Interrupted, Errors.Count > 0);
@@ -114,13 +119,25 @@ static class AtomicReport
             while (true)
             {
                 try { File.Move(temp, file, replace); owned = false; return; }
-                catch (IOException e) when (replace && (e.HResult & 0xffff) == 32 && Environment.TickCount64 < until)
+                // Windows can return ACCESS_DENIED when replacing a report open without FILE_SHARE_DELETE.
+                catch (Exception e) when (replace && e is IOException or UnauthorizedAccessException &&
+                    (e.HResult & 0xffff) is 5 or 32 or 33 && Environment.TickCount64 < until)
                 {
                     Thread.Sleep(25);
                 }
             }
         }
-        finally { if (owned) File.Delete(temp); }
+        finally
+        {
+            if (owned)
+            {
+                try { File.Delete(temp); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // Keep the primary publication error if cleanup also fails.
+                }
+            }
+        }
     }
 }
 
@@ -135,7 +152,8 @@ public sealed class JunitOutput : IDisposable
         path = LocalFolder.Full(path);
         _name = Path.GetFileName(path);
         var key = ProjectScope.KeyOf(project.Root) ?? throw new TestError(Reason.InvalidPath);
-        var parent = Path.GetDirectoryName(path)!;
+        LocalFolder.CheckPart(_name);
+        var parent = Path.GetDirectoryName(path) ?? throw new TestError(Reason.InvalidPath);
         LocalFolder.Full(Path.Combine(parent, new string('x', 32) + ".tmp"));
         _parent = new LocalFolder(parent, key);
         try

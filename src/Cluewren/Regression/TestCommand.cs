@@ -60,8 +60,22 @@ public static class TestCommand
         }
         catch (Exception e)
         {
-            error.WriteLine(e is TestError known ? known.Message : "invalid_path: Could not open the project or report directory.");
+            TryWrite(error, e is TestError known ? known.Message : "invalid_path: Could not open the project or report directory.");
             return 2;
+        }
+    }
+
+    static bool TryWrite(TextWriter writer, string line)
+    {
+        try
+        {
+            writer.WriteLine(line);
+            writer.Flush();
+            return true;
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
@@ -71,7 +85,8 @@ public static class TestCommand
     {
         TestJournal? journal = null;
         LocalFolder? aggregate = null;
-        Reason? fatal = null;
+        Reason? fatal = null, cleanup = null;
+        var ioFailure = Reason.OutputError;
         var interrupted = false;
         var stopReason = Reason.None;
         try
@@ -80,7 +95,7 @@ public static class TestCommand
             if (options.List)
             {
                 foreach (var test in files.Suite.Cases)
-                    output.WriteLine(test.Id);
+                    TestError.Require(TryWrite(output, test.Id), Reason.OutputError);
                 return 0;
             }
             var plan = files.Suite.Select(options.Case, options.Repeat, options.Timeout);
@@ -90,22 +105,29 @@ public static class TestCommand
             using var home = new LocalFolder(project.Child(".cluewren", true));
             if (!File.Exists(Path.Combine(home.Root, ".gitignore")))
             {
-                using var ignore = home.Create(".gitignore");
-                ignore.Write("*\n"u8);
+                try
+                {
+                    using var ignore = home.Create(".gitignore");
+                    ignore.Write("*\n"u8);
+                }
+                catch (IOException e) when ((e.HResult & 0xffff) is 80 or 183 && File.Exists(Path.Combine(home.Root, ".gitignore")))
+                {
+                    // Another command created the project-local ignore file first.
+                }
             }
             using var runs = new LocalFolder(home.Child("runs", true));
-            LocalFolder.Full(Path.Combine(runs.Root, new string('f', 36), "work", "compiler.log"));
+            LocalFolder.Full(Path.Combine(runs.Root, new string('f', 36), new string('f', 32) + ".tmp"));
             TestChild.RetireLeftovers(runs);
             var id = Guid.NewGuid();
             aggregate = runs.NewDirectory(id);
-            output.WriteLine($"CLUEWREN_RUN_ID={id:D}");
-            output.Flush();
             journal = new TestJournal(plan, files, project.Root, id, aggregate)
             {
                 JunitStatus = junit == null ? "notRequested" : "pending",
             };
+            TestError.Require(TryWrite(output, $"CLUEWREN_RUN_ID={id:D}"), Reason.OutputError);
             journal.Save();
 
+            ioFailure = Reason.ConnectionError;
             using var access = CancellationTokenSource.CreateLinkedTokenSource(suite.Token);
             access.CancelAfter(TimeSpan.FromSeconds(60));
             ITestEditor editor;
@@ -114,9 +136,10 @@ public static class TestCommand
             {
                 throw new TestError(Reason.EditorNotFound, "Use a plugin build with regression support and start Unity with -CluewrenConnect -CluewrenRegression.");
             }
-            await using (editor)
+            try
             {
                 journal.Baseline = await editor.Initialize(suite.Token);
+                ioFailure = Reason.OutputError;
                 var runner = new TrialRunner(editor, journal.Baseline, project.Root, junit?.Directory, files);
                 int index = 0;
                 foreach (var entry in journal.Trials)
@@ -131,14 +154,26 @@ public static class TestCommand
                     var execution = await runner.Run(entry.Attempt, folder, ++index, suite.Token);
                     entry.Complete(execution);
                     if (entry.Reason is Reason.CompileError or Reason.DescribeException)
-                        error.WriteLine($"See .cluewren/runs/{entry.Attempt.Id:D}/work/compiler.log for {entry.Attempt.Test.Id}.");
-                    output.WriteLine($"{entry.Attempt.Test.Id} #{entry.Attempt.Number} {Results.Name(entry.Verdict)} ({entry.Reason.Code()})");
+                        TestError.Require(TryWrite(error,
+                            $"See .cluewren/runs/{entry.Attempt.Id:D}/work/compiler.log for {entry.Attempt.Test.Id}."), Reason.OutputError);
+                    TestError.Require(TryWrite(output,
+                        $"{entry.Attempt.Test.Id} #{entry.Attempt.Number} {Results.Name(entry.Verdict)} ({entry.Reason.Code()})"),
+                        Reason.OutputError);
                     journal.Save();
                     if (execution.Result.Stop)
                     {
                         stopReason = execution.Result.Primary;
                         break;
                     }
+                }
+            }
+            finally
+            {
+                try { await editor.DisposeAsync(); }
+                catch (Exception e)
+                {
+                    cleanup = e is TestError problem ? problem.Reason : Reason.CleanupError;
+                    TryWrite(error, $"cleanup_error: Editor shutdown failed ({cleanup.Value.Code()}).");
                 }
             }
             if (Environment.TickCount64 >= deadline)
@@ -154,10 +189,10 @@ public static class TestCommand
             {
                 TestError known => known.Reason,
                 OperationCanceledException => Reason.SuiteTimeout,
-                IOException or UnauthorizedAccessException => Reason.OutputError,
+                IOException or UnauthorizedAccessException => ioFailure,
                 _ => Reason.ProtocolError,
             };
-            error.WriteLine(e is TestError problem ? problem.Message : fatal.Value.Code());
+            TryWrite(error, e is TestError problem ? problem.Message : fatal.Value.Code());
         }
 
         interrupted |= cancellation.IsCancellationRequested;
@@ -167,23 +202,25 @@ public static class TestCommand
             {
                 journal.Interrupted = interrupted;
                 if (fatal.HasValue)
-                    journal.Errors.Add(fatal.Value);
+                    journal.AddError(fatal.Value);
+                if (cleanup.HasValue)
+                    journal.AddError(cleanup.Value);
                 foreach (var entry in journal.Trials)
                 {
                     if (entry.Verdict == Verdict.Running)
                     {
                         var failed = new TrialResult();
-                        failed.Record(fatal ?? Reason.Interrupted);
+                        failed.Record(fatal ?? (interrupted ? Reason.Cancelled : Reason.Interrupted));
                         entry.Complete(new(failed, [], 0, null, null));
                     }
-                    entry.NotRun(fatal ?? (interrupted ? Reason.Cancelled : stopReason));
+                    entry.NotRun(fatal ?? (interrupted ? Reason.Cancelled :
+                        stopReason != Reason.None ? stopReason : cleanup ?? Reason.Interrupted));
                 }
                 try { journal.Save(); }
                 catch (TestError)
                 {
-                    if (!journal.Errors.Contains(Reason.OutputError))
-                        journal.Errors.Add(Reason.OutputError);
-                    error.WriteLine("output_error: Cannot save intermediate results.");
+                    journal.AddError(Reason.OutputError);
+                    TryWrite(error, "output_error: Cannot save intermediate results.");
                 }
             }
             if (junit != null)
@@ -196,23 +233,26 @@ public static class TestCommand
                 }
                 catch (Exception)
                 {
-                    error.WriteLine("output_error: Cannot publish JUnit XML.");
+                    TryWrite(error, "output_error: Cannot publish JUnit XML.");
                     if (journal != null)
                     {
                         journal.JunitStatus = "failed";
-                        journal.Errors.Add(Reason.OutputError);
+                        journal.AddError(Reason.OutputError);
                     }
                 }
             }
             if (journal == null)
                 return 2;
-            output.WriteLine(string.Join(" ", journal.Counts.Select(c => $"{c.Key}={c.Value}")));
-            if (journal.Inconsistent.Length > 0)
-                output.WriteLine("Mixed results for " + string.Join(", ", journal.Inconsistent));
+            if (!TryWrite(output, string.Join(" ", journal.Counts.Select(c => $"{c.Key}={c.Value}"))) ||
+                (journal.Inconsistent.Length > 0 && !TryWrite(output, "Mixed results for " + string.Join(", ", journal.Inconsistent))))
+            {
+                journal.AddError(Reason.OutputError);
+                TryWrite(error, "output_error: Cannot write the run summary.");
+            }
             try { journal.Save(complete: true); }
             catch (TestError)
             {
-                error.WriteLine("output_error: Cannot finalize results.json. Disregard any XML from this run.");
+                TryWrite(error, "output_error: Cannot finalize results.json. Disregard any XML from this run.");
                 return 2;
             }
             return journal.Exit;

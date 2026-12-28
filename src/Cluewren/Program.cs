@@ -45,8 +45,10 @@ switch (args.FirstOrDefault())
         {
             void Cancel(object? sender, ConsoleCancelEventArgs e)
             {
+                if (stop.IsCancellationRequested) return;
                 e.Cancel = true;
-                stop.Cancel();
+                try { stop.Cancel(); }
+                catch (ObjectDisposedException) { }
             }
             Console.CancelKeyPress += Cancel;
             try { return await TestCommand.Run(args[1..], Console.Out, Console.Error, stop.Token); }

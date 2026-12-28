@@ -48,7 +48,8 @@ public sealed class RegressionCommandTests : IDisposable
     [InlineData("--list --case chest")]
     [InlineData("--list --junit anything")]
     [InlineData("--case nobody")]
-    [InlineData("--suite-timeout-seconds 600")]
+    [InlineData("--suite-timeout-seconds 599")]
+    [InlineData("--suite-timeout-seconds 86401")]
     [InlineData("--repeat 1e0")]
     [InlineData("--unsupported")]
     public async Task Invalid_commands_never_connect(string command)
@@ -205,6 +206,61 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.True(Report().GetProperty("complete").GetBoolean());
     }
 
+    [Theory]
+    [InlineData("initialize-error", "connection_error")]
+    [InlineData("initialize-cancel", "cancelled")]
+    public async Task Shutdown_errors_do_not_mask_the_original_reason(string mode, string reason)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        _editor.Mode = mode;
+        Assert.Equal(2, await Invoke("--junit", Xml));
+        var report = Report();
+        Assert.True(report.GetProperty("complete").GetBoolean());
+        Assert.Equal(reason, report.GetProperty("attempts")[0].GetProperty("reason").GetString());
+        Assert.Equal(mode == "initialize-cancel", report.GetProperty("interrupted").GetBoolean());
+        var errors = report.GetProperty("suiteErrors").EnumerateArray().Select(e => e.GetString()).ToArray();
+        Assert.Contains("cleanup_error", errors);
+        if (mode == "initialize-error")
+            Assert.Equal("connection_error", errors[0]);
+    }
+
+    [Fact]
+    public async Task Broken_console_pipes_do_not_prevent_a_final_report()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        _editor.Change = () => { _output.Dispose(); _error.Dispose(); };
+        Assert.Equal(2, await Invoke("--junit", Xml));
+        var report = Report();
+        Assert.True(report.GetProperty("complete").GetBoolean());
+        Assert.Equal(2, report.GetProperty("exitCode").GetInt32());
+        Assert.Equal("output_error", Assert.Single(report.GetProperty("suiteErrors").EnumerateArray()).GetString());
+        Assert.Equal("passed", report.GetProperty("attempts")[0].GetProperty("status").GetString());
+        Assert.Equal("written", report.GetProperty("junit").GetString());
+        Assert.True(_editor.Disposed);
+    }
+
+    [Fact]
+    public async Task A_reader_can_hold_an_intermediate_snapshot_briefly()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        Task? release = null;
+        _editor.Change = () =>
+        {
+            var id = Report().GetProperty("runId").GetGuid();
+            var path = Path.Combine(Project, ".cluewren", "runs", id.ToString(), "results.json");
+            var reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            release = Task.Run(async () =>
+            {
+                using (reader) await Task.Delay(350);
+            });
+        };
+        var exit = await Invoke();
+        if (release != null) await release;
+        Assert.NotNull(release);
+        Assert.Equal(0, exit);
+        Assert.True(Report().GetProperty("complete").GetBoolean());
+    }
+
     sealed class FakeEditor : ITestEditor
     {
         public readonly CancellationTokenSource Cancel = new();
@@ -218,9 +274,17 @@ public sealed class RegressionCommandTests : IDisposable
         bool _state;
         readonly Dictionary<string, TestOutcome> _outcomes = [];
 
-        public Task<TestBaseline> Initialize(CancellationToken ct) =>
-            Task.FromResult(new TestBaseline("game", "6000.7.0f1", "1", "baseline", "hook", "getter", [],
+        public Task<TestBaseline> Initialize(CancellationToken ct)
+        {
+            if (Mode == "initialize-error") throw new IOException("Editor disconnected.");
+            if (Mode == "initialize-cancel")
+            {
+                Cancel.Cancel();
+                ct.ThrowIfCancellationRequested();
+            }
+            return Task.FromResult(new TestBaseline("game", "6000.7.0f1", "1", "baseline", "hook", "getter", [],
                 [RegressionJudgeTests.Scene with { Path = "Assets/Chest.unity" }]));
+        }
 
         public Task Before(Guid id, CancellationToken ct) => Task.CompletedTask;
 
@@ -281,7 +345,7 @@ public sealed class RegressionCommandTests : IDisposable
         {
             Disposed = true;
             Cancel.Dispose();
-            if (Mode == "dispose") throw new TestError(Reason.CleanupError);
+            if (Mode is "dispose" or "initialize-error" or "initialize-cancel") throw new TestError(Reason.CleanupError);
             return ValueTask.CompletedTask;
         }
     }
