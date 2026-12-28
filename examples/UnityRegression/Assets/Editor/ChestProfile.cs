@@ -14,7 +14,7 @@ namespace DoorExample.Editor
         public const string PathInProject = "Assets/Chest.unity";
         static ChestGame Game => ChestGame.Current;
         public override bool Stateless => ChestGame.Stateless;
-        public override string SaveRoot(string trialId) => Path.GetFullPath(Path.Combine("Library", "ExampleSaves", trialId));
+        public override string SaveRoot(string trialId) => Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Library", "ExampleSaves", trialId));
         public override string[] PlayerPrefsKeys => Array.Empty<string>();
         public override bool ReadyAndHeld => Game != null && Game.Held;
 

@@ -20,11 +20,11 @@ public sealed class ChestExit : RegressionHarness
         switch (item)
         {
             case "chest-closed-exit-locked":
-                if (sample.Values.Values.Any(value => value.ValueKind == System.Text.Json.JsonValueKind.Null))
-                    return CheckState.Unknown;
-                return sample.Bool("open") == false && sample.Bool("reward") == false &&
-                    sample.Bool("unlocked") == false && sample.Bool("arrived") == false &&
-                    sample.Bool("travel-done") == false && sample.Int("effects") == 0 && sample.Int("delay") == 3
+                if (sample.Bool("open") is not bool open || sample.Bool("reward") is not bool reward ||
+                    sample.Bool("unlocked") is not bool unlocked || sample.Bool("arrived") is not bool atExit ||
+                    sample.Bool("travel-done") is not bool done || sample.Int("effects") is not int effects ||
+                    sample.Int("delay") is not int delay) return CheckState.Unknown;
+                return !open && !reward && !unlocked && !atExit && !done && effects == 0 && delay == 3
                     ? CheckState.Met : CheckState.Mismatch;
             case "chest-opened":
                 if (sample.Bool("open") is null) return CheckState.Unknown;

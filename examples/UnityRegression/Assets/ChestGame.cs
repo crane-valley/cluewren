@@ -84,6 +84,9 @@ namespace DoorExample
         {
             Held = true;
             KeyDown = pending = false;
+            pressed = rewardCommand = null;
+            rewardFrames = travelFrames = 0;
+            resume = 0;
         }
 
         void Update()

@@ -90,6 +90,7 @@ $session = $null
 $brain = $null
 $code = 2
 $confirmed = $false
+$publish = $false
 try {
     Assert-CluewrenDesktop
     $Project = (Resolve-Path -LiteralPath $Project).Path
@@ -108,31 +109,40 @@ try {
     $readyDir = (New-Item -ItemType Directory -Path (Join-Path $Results 'ready')).FullName
     $launch = [guid]::NewGuid().ToString('D')
     $log = Join-Path $Results 'editor.log'
-    $xml = Join-Path $Results 'junit.xml'
+    $xml = Join-Path $Results 'junit.unverified'
     $signal = Join-Path $readyDir 'ready.json'
 
+    $brain = Start-CluewrenProcess $executable @('test', '--project', $Project, '--list') $true
+    $ids = $brain.StandardOutput.ReadToEndAsync()
+    $errors = $brain.StandardError.ReadToEndAsync()
+    if (!$brain.WaitForExit(60000) -or
+        ![Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($ids, $errors), 10000)) {
+        throw 'Timed out listing the test cases.'
+    }
+    if ($brain.ExitCode -ne 0) { throw "Cannot list test cases. $($errors.Result)" }
+    $selected = @($ids.Result -split '\r?\n' | Where-Object { $_.Length })
+    $brain.Dispose()
+    $brain = $null
     $testArgs = @('test', '--project', $Project, '--repeat', "$Repeat", '--junit', $xml)
-    if ($Case) { $testArgs += @('--case', $Case) }
+    if ($PSBoundParameters.ContainsKey('Case')) {
+        if ($Case -cnotin $selected) { throw 'Choose one exact case ID from test --list.' }
+        $selected = @($Case)
+        $testArgs += @('--case', $Case)
+    }
+    $attempts = $Repeat * $selected.Count
+    if ($attempts -lt 1 -or $attempts -gt 100) { throw 'Select 1 to 100 attempts.' }
     if ($PSBoundParameters.ContainsKey('SuiteTimeoutSeconds')) {
+        # Mirror the v1 budget for a fast error before import. The CLI validates the actual snapshot again.
+        $manifest = Get-Content -LiteralPath (Join-Path $Project 'CluewrenTests/suite.json') -Raw | ConvertFrom-Json -AsHashtable
+        $minimum = 360
+        foreach ($item in $manifest.cases) {
+            if ($item.id -cin $selected) { $minimum += $Repeat * (340 + $item.timeoutSeconds) }
+        }
+        if ($SuiteTimeoutSeconds -lt $minimum) { throw "Allow at least $minimum seconds for the suite." }
         $testArgs += @('--suite-timeout-seconds', "$SuiteTimeoutSeconds")
         $watchdog = $SuiteTimeoutSeconds
     }
     else {
-        $attempts = $Repeat
-        if (!$Case) {
-            $brain = Start-CluewrenProcess $executable @('test', '--project', $Project, '--list') $true
-            $ids = $brain.StandardOutput.ReadToEndAsync()
-            $errors = $brain.StandardError.ReadToEndAsync()
-            if (!$brain.WaitForExit(60000) -or
-                ![Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($ids, $errors), 10000)) {
-                throw 'Timed out listing the test cases.'
-            }
-            if ($brain.ExitCode -ne 0) { throw "Cannot list test cases. $($errors.Result)" }
-            $attempts *= @($ids.Result -split '\r?\n' | Where-Object { $_.Length }).Count
-            if ($attempts -lt 1 -or $attempts -gt 100) { throw 'Select 1 to 100 attempts.' }
-            $brain.Dispose()
-            $brain = $null
-        }
         # The CLI enforces the exact budget. Allow the maximum observation time per selected attempt here.
         $watchdog = 360 + $attempts * 640
     }
@@ -168,7 +178,7 @@ try {
     $timedOut = !$brain.WaitForExit([TimeSpan]::FromSeconds($watchdog + 180))
     if ($timedOut) {
         $brain.Kill($true)
-        [void]$brain.WaitForExit(10000)
+        if (!$brain.WaitForExit(10000)) { throw 'Cannot confirm CLI shutdown.' }
     }
     $drained = [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($out, $err), 10000)
     $stdout = if ($out.IsCompletedSuccessfully) { $out.Result } else { '' }
@@ -184,6 +194,7 @@ try {
     $report = Join-Path $Project ".cluewren/runs/$id/results.json"
     & (Join-Path $PSScriptRoot 'assert-regression-reports.ps1') -Report $report -Xml $xml -RunId $id -ExitCode $brain.ExitCode
     $code = $brain.ExitCode
+    $publish = $true
 }
 catch {
     [Console]::Error.WriteLine($_.Exception.Message)
@@ -192,9 +203,12 @@ catch {
 finally {
     if ($null -ne $brain) {
         try {
-            if (!$brain.HasExited) { $brain.Kill($true); [void]$brain.WaitForExit(10000) }
+            if (!$brain.HasExited) {
+                $brain.Kill($true)
+                if (!$brain.WaitForExit(10000)) { throw 'CLI did not exit.' }
+            }
         }
-        catch { [Console]::Error.WriteLine('Cannot confirm CLI shutdown.'); $code = 2 }
+        catch { [Console]::Error.WriteLine('Cannot confirm CLI shutdown.'); $code = 2; $publish = $false }
         finally { $brain.Dispose() }
     }
     if ($null -ne $session) {
@@ -202,7 +216,7 @@ finally {
             if ($session.HasExited) { throw 'Unity stopped before this job requested shutdown.' }
             if (!$confirmed) {
                 $session.Kill($true)
-                [void]$session.WaitForExit(10000)
+                if (!$session.WaitForExit(10000)) { throw 'Cannot confirm editor shutdown.' }
             }
             else {
                 [IO.File]::WriteAllText((Join-Path $readyDir "stop-$launch"), '')
@@ -211,14 +225,21 @@ finally {
                 }
             }
         }
-        catch { [Console]::Error.WriteLine($_.Exception.Message); $code = 2 }
+        catch { [Console]::Error.WriteLine($_.Exception.Message); $code = 2; $publish = $false }
         finally {
             try {
-                if (!$session.HasExited) { $session.Kill($true); [void]$session.WaitForExit(10000) }
+                if (!$session.HasExited) {
+                    $session.Kill($true)
+                    if (!$session.WaitForExit(10000)) { throw 'Editor did not exit.' }
+                }
             }
-            catch { [Console]::Error.WriteLine('Cannot confirm editor shutdown.'); $code = 2 }
+            catch { [Console]::Error.WriteLine('Cannot confirm editor shutdown.'); $code = 2; $publish = $false }
             finally { $session.Dispose() }
         }
     }
+}
+if ($publish) {
+    try { [IO.File]::Move($xml, (Join-Path $Results 'junit.xml')) }
+    catch { [Console]::Error.WriteLine('Cannot publish the validated JUnit file.'); $code = 2 }
 }
 exit $code
