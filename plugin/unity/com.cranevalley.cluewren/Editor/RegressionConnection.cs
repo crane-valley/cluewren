@@ -113,6 +113,14 @@ namespace Cluewren.Editor
             return SessionState.GetBool(Ready, false) || !Directory.EnumerateFileSystemEntries(readyDirectory).Any();
         }
 
+        internal static bool ResumesAfterReload(string phase) =>
+            phase == "starting" || phase == "stopping" || phase == "refreshing" || phase == "finishingRefresh";
+
+        internal static string FinishPhase(string phase) =>
+            phase == "refreshing" || phase == "completed" || phase == "finishingRefresh" ? "finishingRefresh" : "finishing";
+
+        bool Finishing => state.phase == "finishing" || state.phase == "finishingRefresh";
+
         void Enable()
         {
             SessionState.SetInt(Domain, generation);
@@ -130,7 +138,7 @@ namespace Cluewren.Editor
             Subscribe();
             if (state.run.Length == 0 || state.phase == "recovering" || state.phase == "blocked") return;
             if (state.releasePending || state.releaseFailed || Now >= RecoveryDeadline ||
-                !(state.phase == "starting" || state.phase == "stopping" || state.phase == "refreshing"))
+                !ResumesAfterReload(state.phase))
             {
                 recoverOnUpdate = true;
                 return;
@@ -371,7 +379,7 @@ namespace Cluewren.Editor
             }
             else if (connected || !Alive(invited.Pid, invitedBorn) || (state.run.Length > 0 && Now >= RecoveryDeadline))
             {
-                if (state.phase == "finishing" || state.run.Length == 0) Reset();
+                if (Finishing || state.run.Length == 0) Reset();
                 else Recover();
             }
         }

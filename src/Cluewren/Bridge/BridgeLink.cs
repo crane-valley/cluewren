@@ -317,16 +317,18 @@ public sealed class BridgeLink : IGameLink
         _sent.Clear();
         _sentBytes = 0;
         // The send that was cut off can have arrived all the same: a request the plugin says it has is not sent twice.
-        if (_unsent is { } unsent)
+        void KeepIfMissing((long Id, byte[] Frame) frame)
         {
-            if (unsent.Id > 0 && unsent.Id <= received)
-                Interlocked.Add(ref _queuedBytes, -unsent.Frame.Length);
+            if (frame.Id > 0 && frame.Id <= received)
+                Interlocked.Add(ref _queuedBytes, -frame.Frame.Length);
             else
-                _replay.Enqueue(unsent);
+                _replay.Enqueue(frame);
         }
+        if (_unsent is { } unsent)
+            KeepIfMissing(unsent);
         _unsent = null;
         foreach (var frame in later)
-            _replay.Enqueue(frame);
+            KeepIfMissing(frame);
         _plugin = plugin;
         Interlocked.Increment(ref Generation);
         Suspended = false;

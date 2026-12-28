@@ -183,6 +183,7 @@ public sealed class UnityTestEditor : ITestEditor
     async Task<T> Request<T>(string action, object payload, CancellationToken ct, int seconds = 360)
     {
         Require(!Lost.IsCancellationRequested, Reason.ConnectionError);
+        lock (_state) CheckLink();
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, Lost);
         try
         {
@@ -192,6 +193,8 @@ public sealed class UnityTestEditor : ITestEditor
                 writer.WritePropertyName("payload");
                 JsonSerializer.Serialize(writer, payload, TestJson.Format);
             }, TimeSpan.FromSeconds(seconds), stop.Token);
+            // A complete disconnect and resume can fit between two iterations of Watch.
+            lock (_state) CheckLink();
             return TestJson.Read<T>(TestJson.Utf8.GetBytes(answer.Result.GetRawText()), Reason.ProtocolError);
         }
         catch (GameException e)
@@ -312,6 +315,12 @@ public sealed class UnityTestEditor : ITestEditor
             _finishSeconds = 30;
             throw;
         }
+        catch (TestError e) when (e.Reason == Reason.ProtocolError && e.InnerException is not GameException)
+        {
+            // A malformed success reply cannot tell us whether the editor claimed the run.
+            _finishSeconds = 5;
+            throw;
+        }
         _finishSeconds = 5;
         Require(check.State == "ready" && check.Id == _lease.RunId.ToString(), Reason.ProfileUnavailable);
         await Change("refresh", Guid.NewGuid(), new { }, "completed", 180, ct);
@@ -400,7 +409,6 @@ public sealed class UnityTestEditor : ITestEditor
                     }
                     try
                     {
-                        if (refreshing) lock (_state) CheckLink();
                         var ack = await Finish(refreshing, cleanup.Token);
                         if (ack == null) continue;
                         Require(ack.Id == _lease.RunId.ToString() &&

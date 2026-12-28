@@ -13,6 +13,19 @@ namespace Cluewren.Tests
 {
     public sealed class RegressionTests
     {
+        [TestCase("refreshing", true)]
+        [TestCase("completed", true)]
+        [TestCase("finishingRefresh", true)]
+        [TestCase("acquired", false)]
+        [TestCase("ready", false)]
+        [TestCase("finishing", false)]
+        public void Only_a_finish_during_import_can_resume_after_losing_its_acknowledgement(string phase, bool resumes)
+        {
+            var closing = RegressionHost.FinishPhase(phase);
+            Assert.AreEqual(resumes, RegressionHost.ResumesAfterReload(closing));
+            Assert.AreEqual(closing, RegressionHost.FinishPhase(closing));
+        }
+
         [Test]
         public void Navigation_exposes_only_the_context_and_optional_world_pose()
         {

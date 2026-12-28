@@ -127,7 +127,12 @@ namespace Cluewren.Editor
                     Persist();
                     Advertise("ready");
                 }
-                if (state.run.Length > 0 && !Alive(state.parent, state.parentBorn)) { Recover(); return; }
+                if (state.run.Length > 0 && (!Alive(state.parent, state.parentBorn) ||
+                    state.phase == "finishingRefresh" && Now >= RecoveryDeadline))
+                {
+                    Recover();
+                    return;
+                }
                 CheckConnection();
                 if (client == null || !client.Connected || state.run.Length == 0)
                 {
@@ -318,7 +323,7 @@ namespace Cluewren.Editor
         void Recover()
         {
             if (state.phase == "recovering" || state.phase == "blocked") return;
-            if (state.run.Length == 0 || state.phase == "finishing") { Reset(); return; }
+            if (state.run.Length == 0 || Finishing) { Reset(); return; }
             state.until = state.phase == "refreshing" ? Math.Max(state.until, Now + 30000) : Now + 30000;
             state.phase = "recovering";
             try { state.releaseFailed |= !ReleaseInputs(); }
@@ -556,7 +561,9 @@ namespace Cluewren.Editor
                     RestoreScene();
                     if (state.store.Length > 0)
                         Require(RegressionBaseline.DefaultStore() == state.store, "persistence_error");
-                    state.phase = "finishing";
+                    // A pending import can still reload the domain after the reply is queued.
+                    // Keep its original deadline and session so the same owner can repeat finish.
+                    state.phase = FinishPhase(state.phase);
                     Persist();
                     return Status(state.run, "finished");
                 default:

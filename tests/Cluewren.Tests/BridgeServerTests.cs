@@ -624,8 +624,10 @@ public sealed class BridgeServerTests : IDisposable
 
     // Before: a resume cut off a second time put what was still waiting for replay ahead of what had gone out, so the
     // plugin got requests out of order, and one it had named as received could be sent again.
-    [Fact]
-    public async Task A_resume_cut_off_again_keeps_the_order_and_skips_what_the_plugin_has()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(6)]
+    public async Task A_resume_cut_off_again_keeps_the_order_and_skips_what_the_plugin_has(int received)
     {
         await using var server = await StartAsync();
         var first = await FakePlugin.ConnectAsync(server.Url, Secret, _project);
@@ -643,8 +645,8 @@ public sealed class BridgeServerTests : IDisposable
         second.Socket.Abort();
         await second.DisposeAsync();
 
-        await using var third = await ResumeAsync(server.Url, first.Session, _project, received: 1);
-        for (var id = 2; id <= 8; id++)
+        await using var third = await ResumeAsync(server.Url, first.Session, _project, received);
+        for (var id = received + 1; id <= 8; id++)
             Assert.Equal(id, await NextIdAsync(third));
     }
 

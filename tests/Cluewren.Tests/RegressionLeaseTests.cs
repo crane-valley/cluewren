@@ -54,7 +54,8 @@ public sealed class RegressionLeaseTests : IDisposable
     [InlineData("unclaimed")]
     [InlineData("claimed")]
     [InlineData("reloading")]
-    public async Task Interrupting_initialization_reconciles_ownership_and_a_lost_finish_reply(string phase)
+    [InlineData("malformed")]
+    public async Task Interrupted_or_invalid_initialization_reconciles_ownership_and_a_lost_finish_reply(string phase)
     {
         if (!OperatingSystem.IsWindows()) return;
         var advert = MakeAdvert();
@@ -81,8 +82,16 @@ public sealed class RegressionLeaseTests : IDisposable
                 await Answer(first, acquire, "ready");
                 await Read(first, "refresh");
             }
-            cancel.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => initialize);
+            if (phase == "malformed")
+            {
+                await first.SendAsync(new { type = "response", id = acquire.GetProperty("id").GetInt64(), ok = true, result = 42 });
+                Assert.Equal(Reason.ProtocolError, (await Assert.ThrowsAsync<TestError>(() => initialize)).Reason);
+            }
+            else
+            {
+                cancel.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => initialize);
+            }
             shutdown = editor.DisposeAsync().AsTask();
             var finish = await Read(first, "finish");
             if (phase == "reloading")
@@ -94,6 +103,12 @@ public sealed class RegressionLeaseTests : IDisposable
                 Assert.True(retry.GetProperty("id").GetInt64() > finish.GetProperty("id").GetInt64());
                 await Answer(resumed, retry, "finished");
                 await shutdown.WaitAsync(timeout.Token);
+            }
+            else if (phase == "malformed")
+            {
+                await Answer(first, finish, "notAcquired");
+                var failed = await Assert.ThrowsAsync<TestError>(() => shutdown.WaitAsync(timeout.Token));
+                Assert.Equal(Reason.CleanupError, failed.Reason);
             }
             else
             {
