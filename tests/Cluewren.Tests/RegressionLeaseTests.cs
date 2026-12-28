@@ -54,6 +54,8 @@ public sealed class RegressionLeaseTests : IDisposable
     [InlineData("unclaimed")]
     [InlineData("claimed")]
     [InlineData("reloading")]
+    [InlineData("cancelled-failure")]
+    [InlineData("refresh-failure")]
     [InlineData("malformed")]
     public async Task Interrupted_or_invalid_initialization_reconciles_ownership_and_a_lost_finish_reply(string phase)
     {
@@ -77,12 +79,18 @@ public sealed class RegressionLeaseTests : IDisposable
         {
             var initialize = editor.Initialize(cancel.Token, cancel.Token);
             var acquire = await Read(first, "acquire");
-            if (phase == "reloading")
+            if (phase is "reloading" or "cancelled-failure" or "refresh-failure")
             {
                 await Answer(first, acquire, "ready");
-                await Read(first, "refresh");
+                var refresh = await Read(first, "refresh");
+                if (phase == "refresh-failure")
+                    await Refuse(refresh, "refresh_failed");
             }
-            if (phase == "malformed")
+            if (phase == "refresh-failure")
+            {
+                Assert.Equal(Reason.RefreshFailed, (await Assert.ThrowsAsync<TestError>(() => initialize)).Reason);
+            }
+            else if (phase == "malformed")
             {
                 await first.SendAsync(new { type = "response", id = acquire.GetProperty("id").GetInt64(), ok = true, result = 42 });
                 Assert.Equal(Reason.ProtocolError, (await Assert.ThrowsAsync<TestError>(() => initialize)).Reason);
@@ -94,15 +102,36 @@ public sealed class RegressionLeaseTests : IDisposable
             }
             shutdown = editor.DisposeAsync().AsTask();
             var finish = await Read(first, "finish");
-            if (phase == "reloading")
+            if (phase == "refresh-failure")
+            {
+                await Refuse(finish, "editor_busy");
+                var retry = Read(first, "finish");
+                Assert.Same(retry, await Task.WhenAny(retry, shutdown));
+                await Answer(first, await retry, "finished");
+                await shutdown.WaitAsync(timeout.Token);
+            }
+            else if (phase is "reloading" or "cancelled-failure")
             {
                 // The old domain handled finish, but reloaded before its reply reached the socket.
                 await first.Socket.CloseOutputAsync((WebSocketCloseStatus)1012, "reload", timeout.Token);
                 resumed = await Join(first.Session, finish.GetProperty("id").GetInt64());
                 var retry = await Read(resumed, "finish");
                 Assert.True(retry.GetProperty("id").GetInt64() > finish.GetProperty("id").GetInt64());
-                await Answer(resumed, retry, "finished");
-                await shutdown.WaitAsync(timeout.Token);
+                if (phase == "cancelled-failure")
+                {
+                    await resumed.SendAsync(new
+                    {
+                        type = "response", id = retry.GetProperty("id").GetInt64(), ok = true,
+                        result = new { id, state = "finished", failure = "refresh_failed" },
+                    });
+                    var failure = await Assert.ThrowsAsync<TestError>(() => shutdown.WaitAsync(timeout.Token));
+                    Assert.Equal(Reason.RefreshFailed, failure.Reason);
+                }
+                else
+                {
+                    await Answer(resumed, retry, "finished");
+                    await shutdown.WaitAsync(timeout.Token);
+                }
             }
             else if (phase == "malformed")
             {
@@ -176,6 +205,11 @@ public sealed class RegressionLeaseTests : IDisposable
                 return data.Clone();
             }
         }
+
+        Task Refuse(JsonElement sent, string error) => first.SendAsync(new
+        {
+            type = "response", id = sent.GetProperty("id").GetInt64(), ok = false, error,
+        });
 
         Task Answer(FakePlugin plugin, JsonElement sent, string state) => plugin.SendAsync(new
         {

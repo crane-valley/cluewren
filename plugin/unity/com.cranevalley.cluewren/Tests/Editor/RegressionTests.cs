@@ -26,6 +26,18 @@ namespace Cluewren.Tests
             Assert.AreEqual(closing, RegressionHost.FinishPhase(closing));
         }
 
+        [TestCase("", false, false, "")]
+        [TestCase("", true, false, "refresh_failed")]
+        [TestCase("", false, true, "baseline_changed")]
+        [TestCase("persistence_error", true, true, "persistence_error")]
+        public void Finish_keeps_an_editor_failure_even_if_the_caller_stopped_waiting(string failure, bool importFailed,
+            bool restartRequired, string expected)
+        {
+            var recorded = RegressionHost.FinishFailure(failure, importFailed, restartRequired);
+            Assert.AreEqual(expected, recorded);
+            Assert.AreEqual(expected, RegressionHost.FinishFailure(recorded, false, false));
+        }
+
         [Test]
         public void Navigation_exposes_only_the_context_and_optional_world_pose()
         {

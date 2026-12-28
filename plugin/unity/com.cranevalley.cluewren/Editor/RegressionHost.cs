@@ -469,18 +469,13 @@ namespace Cluewren.Editor
                         ? "running" : state.phase);
                 case "regression.baseline":
                     Require(state.phase == "completed", "invalid_result");
-                    ValidateSettings();
-                    baseline = new RegressionBaseline();
-                    var snapshot = baseline.Snapshot(true, state.settings, state.importStart, state.inputs, state.missingMeta);
-                    state.missingMeta = null;
-                    state.registry = baseline.Registry;
-                    state.baseline = Json.Str(snapshot, "baselineHash");
-                    state.assemblies = baseline.Assemblies();
-                    state.mutable = baseline.MutableAssets();
-                    state.store = RegressionBaseline.DefaultStore();
-                    state.phase = "ready";
-                    Persist();
-                    return snapshot;
+                    try { return CaptureBaseline(); }
+                    catch (Exception e)
+                    {
+                        state.failure = e is RegressionFailure ? e.Message : "invalid_result";
+                        Persist();
+                        throw;
+                    }
                 case "regression.before":
                     Require(state.phase == "ready" && Guid.TryParseExact(id, "D", out _), "invalid_result");
                     ValidateBaseline();
@@ -563,12 +558,33 @@ namespace Cluewren.Editor
                         Require(RegressionBaseline.DefaultStore() == state.store, "persistence_error");
                     // A pending import can still reload the domain after the reply is queued.
                     // Keep its original deadline and session so the same owner can repeat finish.
+                    state.failure = FinishFailure(state.failure, state.phase == "refreshing" && state.refreshIssued &&
+                        (Volatile.Read(ref importErrors) != 0 || EditorUtility.scriptCompilationFailed),
+                        SessionState.GetBool(Restart, false));
                     state.phase = FinishPhase(state.phase);
                     Persist();
-                    return Status(state.run, "finished");
+                    var finished = Status(state.run, "finished");
+                    if (state.failure.Length > 0) finished["failure"] = state.failure;
+                    return finished;
                 default:
                     throw new RegressionFailure("invalid_result");
             }
+        }
+
+        Map CaptureBaseline()
+        {
+            ValidateSettings();
+            baseline = new RegressionBaseline();
+            var snapshot = baseline.Snapshot(true, state.settings, state.importStart, state.inputs, state.missingMeta);
+            state.missingMeta = null;
+            state.registry = baseline.Registry;
+            state.baseline = Json.Str(snapshot, "baselineHash");
+            state.assemblies = baseline.Assemblies();
+            state.mutable = baseline.MutableAssets();
+            state.store = RegressionBaseline.DefaultStore();
+            state.phase = "ready";
+            Persist();
+            return snapshot;
         }
 
         void ValidateBaseline()

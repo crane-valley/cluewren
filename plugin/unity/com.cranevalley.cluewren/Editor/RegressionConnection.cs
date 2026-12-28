@@ -119,6 +119,10 @@ namespace Cluewren.Editor
         internal static string FinishPhase(string phase) =>
             phase == "refreshing" || phase == "completed" || phase == "finishingRefresh" ? "finishingRefresh" : "finishing";
 
+        internal static string FinishFailure(string failure, bool importFailed, bool restartRequired) =>
+            !string.IsNullOrEmpty(failure) ? failure : importFailed ? "refresh_failed" :
+            restartRequired ? "baseline_changed" : "";
+
         bool Finishing => state.phase == "finishing" || state.phase == "finishingRefresh";
 
         void Enable()
@@ -147,6 +151,9 @@ namespace Cluewren.Editor
             if (state.phase == "refreshing" && state.refreshIssued)
             {
                 Volatile.Write(ref refreshing, true);
+                // A compilation callback from the previous domain cannot complete in this one.
+                // Progress still checks the live editor flags, compile errors and stable idle updates.
+                state.compiling = false;
                 state.imported = true;
             }
             Persist();
@@ -406,7 +413,7 @@ namespace Cluewren.Editor
             trial = null;
             baseline = null;
             nextCheck = Now + 500;
-            startup = 3;
+            startup = Idle && !EditorApplication.isPlayingOrWillChangePlaymode ? 3 : 0;
             startupSettings = lastError = null;
             nextRecovery = 0;
             targets = null;
@@ -415,7 +422,7 @@ namespace Cluewren.Editor
             Interlocked.Exchange(ref pulse, 0);
             Interlocked.Exchange(ref expired, 0);
             Persist();
-            try { Advertise("ready"); }
+            try { Advertise(startup == 3 ? "ready" : "recovering"); }
             catch { startup = 0; throw; }
         }
     }

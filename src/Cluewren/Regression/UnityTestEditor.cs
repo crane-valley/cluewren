@@ -27,6 +27,7 @@ public interface ITestEditor : IAsyncDisposable
 public sealed class UnityTestEditor : ITestEditor
 {
     sealed record Status(string State, string Id);
+    sealed record FinishReply(string State, string Id, string? Failure = null);
     sealed record Verified(string BaselineHash);
     sealed record Frozen(string State, string Id, string Failure);
     readonly BridgeServer _server;
@@ -295,8 +296,8 @@ public sealed class UnityTestEditor : ITestEditor
         }
         finally
         {
-            // Cancelling an import does not stop Unity reloading. Finish within the original refresh deadline.
-            if (!complete && action == "refresh" && token.IsCancellationRequested)
+            // Unity can still reload after a failed or cancelled import. Keep the original deadline.
+            if (!complete && action == "refresh")
                 _finishRefreshBy = until;
             else if (!complete)
                 lock (_state) _transitionUntil = Math.Min(_transitionUntil, Environment.TickCount64 + 30000);
@@ -368,16 +369,16 @@ public sealed class UnityTestEditor : ITestEditor
         Validate();
     }
 
-    async Task<Status?> Finish(bool refreshing, CancellationToken ct)
+    async Task<FinishReply?> Finish(bool refreshing, CancellationToken ct)
     {
         if (!refreshing)
-            return await Request<Status>("finish", new { interruptedAcquire = _interruptedAcquire }, ct, _finishSeconds);
+            return await Request<FinishReply>("finish", new { interruptedAcquire = _interruptedAcquire }, ct, _finishSeconds);
 
         // A reload can keep the request id and lose the reply. Retry the same run on the new
         // connection without shortening a slow finish on an uninterrupted connection.
         int generation = Volatile.Read(ref _link.Generation);
         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var reply = Request<Status>("finish", new { }, attempt.Token, 60);
+        var reply = Request<FinishReply>("finish", new { }, attempt.Token, 60);
         while (!reply.IsCompleted && generation == Volatile.Read(ref _link.Generation))
             await Task.WhenAny(reply, Task.Delay(100));
         if (!reply.IsCompleted)
@@ -407,20 +408,21 @@ public sealed class UnityTestEditor : ITestEditor
                         await Task.Delay(100, cleanup.Token);
                         continue;
                     }
-                    try
-                    {
-                        var ack = await Finish(refreshing, cleanup.Token);
-                        if (ack == null) continue;
-                        Require(ack.Id == _lease.RunId.ToString() &&
-                            (ack.State == "finished" || _interruptedAcquire && ack.State == "notAcquired"), Reason.CleanupError);
-                        break;
-                    }
+                    FinishReply? ack;
+                    try { ack = await Finish(refreshing, cleanup.Token); }
                     catch (TestError e) when (refreshing && !cleanup.IsCancellationRequested &&
                         _link.Closed == null && !Lost.IsCancellationRequested &&
                         e.Reason is Reason.EditorBusy or Reason.ConnectionError)
                     {
                         await Task.Delay(100, cleanup.Token);
+                        continue;
                     }
+                    if (ack == null) continue;
+                    Require(ack.Id == _lease.RunId.ToString() &&
+                        (ack.State == "finished" || _interruptedAcquire && ack.State == "notAcquired"), Reason.CleanupError);
+                    if (ack.Failure != null)
+                        throw new TestError(EditorError(ack.Failure));
+                    break;
                 }
             }
         }
