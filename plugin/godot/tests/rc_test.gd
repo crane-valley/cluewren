@@ -129,6 +129,9 @@ func _run() -> void:
 	c2_files()
 	outside_the_project()
 	scenes_opened_later()
+	files_named_in_text()
+	members_set_by_name()
+	into_a_property()
 	c3_network()
 	c4_code()
 	c5_editor()
@@ -347,6 +350,147 @@ func scenes_opened_later() -> void:
 	probe.scene_file_path = ""
 	probe.bag = {}
 	spawner.free()
+
+
+## A write in each spelling a NodePath takes for the property, and one from the object that holds this one.
+func writes(path: String, prop: String, value) -> Array:
+	return [write(path, prop, value), write(path, ":" + prop, value), write(path, prop + ":", value),
+		write("/root/Probe", "bag:it:" + prop, value)]
+
+
+func refuses_the_member(cell: String, member: String, answers: Array) -> void:
+	for r in answers:
+		refuses(cell, member, r)
+		expect(cell, "%s by the member" % member, str(r[1]).begins_with(member + " is refused: rc doesn't reach files"), r)
+
+
+func files_named_in_text() -> void:
+	var probe = root.get_node("Probe")
+	# (its second group has no name: "" is then in the property list, and ":text" passes for a property's name)
+	var grouped := GDScript.new()
+	grouped.source_code = "extends RichTextLabel\n@export_group(\"A\")\n@export var a := 1\n@export_group(\"\")\n@export var bbcode_text_note := \"\"\n"
+	grouped.reload()
+	var label: RichTextLabel = grouped.new()
+	label.name = "Text"
+	label.text = "kept"
+	root.add_child(label)
+	probe.bag = {"it": label}
+	var other := "[b]x[/b]"
+	for on in [false, true]:
+		label.bbcode_enabled = on
+		for m in ["append_text", "parse_bbcode", "set_text"]:
+			refuses_the_member("C2", "RichTextLabel." + m, [call_rc("/root/Text", m, [other])])
+		refuses_the_member("C2", "RichTextLabel.set_use_bbcode", [call_rc("/root/Text", "set_use_bbcode", [not on])])
+		refuses_the_member("C2", "RichTextLabel.text", writes("/root/Text", "text", other))
+		refuses_the_member("C2", "RichTextLabel.bbcode_text", writes("/root/Text", "bbcode_text", other))
+		refuses_the_member("C2", "RichTextLabel.bbcode_enabled", writes("/root/Text", "bbcode_enabled", not on))
+		expect("C2", "a label's text is as it was with BBCode %s" % on, label.text == "kept" and
+			label.get_parsed_text() == "kept" and label.bbcode_enabled == on, [label.text, label.get_parsed_text()])
+	allows("ok", "a label's own property write", write("/root/Text", "bbcode_text_note", other))
+	expect("ok", "a label's own property written", label.get("bbcode_text_note") == other, label.get("bbcode_text_note"))
+	var said := read("/root/Text", "text")
+	expect("ok", "a label's text read", said[0] and said[1].text == "kept", said)
+	allows("ok", "a label cleared", call_rc("/root/Text", "clear"))
+	allows("ok", "plain text added to a label", call_rc("/root/Text", "add_text", {"text": other}))
+	expect("ok", "and shown as it is", label.get_parsed_text() == other, label.get_parsed_text())
+
+	var words := Translation.new()
+	words.locale = "en"
+	words.add_message("rc_greeting", "kept")
+	var packed_words := OptimizedTranslation.new()
+	packed_words.generate(words)
+	for t: Translation in [words, packed_words]:
+		var cls := t.get_class()
+		var file := "res://tests/%s.translation" % cls
+		t.take_over_path(file)
+		probe.bag = {"it": t}
+		for r in [call_rc(file, "add_message", ["rc_greeting", other]), call_rc(file, "get_message", ["rc_greeting"]),
+				write(file, "messages", {"rc_greeting": other}), write(file, "strings", [0]), write(file, "locale", "fr"),
+				write("/root/Probe", "bag:it:messages", {"rc_greeting": other}), write("/root/Probe", "bag:it:strings", [0]),
+				read(file, "locale"), read("/root/Probe", "bag:it:locale"),
+				call_rc("TranslationServer", "add_translation", {"translation": file})]:
+			refuses("C2", cls, r)
+			expect("C2", "%s by its class" % cls, str(r[1]).begins_with(cls + " is refused: "), r)
+		expect("C2", "%s is as it was" % cls, t.locale == "en" and t.get_message("rc_greeting") == "kept", t.locale)
+		expect("C2", "%s is not in use" % cls, not TranslationServer.has_translation(t))
+	allows("ok", "TranslationServer.translate", call_rc("TranslationServer", "translate", {"message": "rc_greeting"}))
+	probe.bag = {}
+	label.free()
+
+
+func members_set_by_name() -> void:
+	var probe = root.get_node("Probe")
+	var walk := Animation.new()
+	walk.add_track(Animation.TYPE_VALUE)
+	walk.track_set_path(0, "Probe:score")
+	walk.track_insert_key(0, 0.0, 3)
+	walk.take_over_path("res://tests/walk.tres")
+	var keys: Dictionary = walk.get("tracks/0/keys")
+	probe.bag = {"it": walk}
+	for asked in [["track_set_path", [0, "Probe:asked"]], ["track_insert_key", [0, 0.5, 9]], ["track_set_key_value", [0, 0, 9]]]:
+		refuses_the_member("C4", "Animation." + asked[0], [call_rc(walk.resource_path, asked[0], asked[1])])
+	refuses_the_member("C4", "Animation.tracks/0/path", writes(walk.resource_path, "tracks/0/path", "Probe:asked"))
+	refuses_the_member("C4", "Animation.tracks/0/keys", writes(walk.resource_path, "tracks/0/keys",
+		{"times": [0.0], "transitions": [1.0], "values": [9], "update": 0}))
+	refuses_the_member("C4", "Animation.tracks/0/keys", writes(walk.resource_path, "tracks/0/keys:values", [9]))
+	refuses_the_member("C4", "Animation.tracks/1/type", [write("/root/Probe", "bag:it:tracks/1/type", "method")])
+	expect("C4", "an animation is as it was", walk.get_track_count() == 1 and str(walk.track_get_path(0)) == "Probe:score" and
+		walk.get("tracks/0/keys") == keys, [walk.track_get_path(0), walk.get("tracks/0/keys")])
+	for asked in [["length", 1.0], ["tracks/0/path", "Probe:score"], ["tracks/0/keys:values", [3]]]:
+		var held := read(walk.resource_path, asked[0])
+		expect("ok", "an animation's %s read" % asked[0], held[0] and held[1][asked[0]] == asked[1], held)
+	var player := AnimationPlayer.new()
+	player.name = "Player"
+	var library := AnimationLibrary.new()
+	library.add_animation("walk", walk)
+	player.add_animation_library("", library)
+	root.add_child(player)
+	allows("ok", "an animation played", call_rc("/root/Player", "play", {"name": "walk"}))
+	expect("ok", "and playing", player.current_animation == "walk", player.current_animation)
+	player.free()
+
+	var step := AnimationNodeStateMachineTransition.new()
+	step.advance_expression = "score == 3"
+	step.take_over_path("res://tests/step.tres")
+	probe.bag = {"it": step}
+	refuses_the_member("C4", "AnimationNodeStateMachineTransition.set_advance_expression",
+		[call_rc(step.resource_path, "set_advance_expression", {"text": "true"})])
+	refuses_the_member("C4", "AnimationNodeStateMachineTransition.advance_expression",
+		writes(step.resource_path, "advance_expression", "true"))
+	expect("C4", "a transition's expression is as it was", step.advance_expression == "score == 3", step.advance_expression)
+	var said := read(step.resource_path, "advance_expression")
+	expect("ok", "a transition's expression read", said[0] and said[1].advance_expression == "score == 3", said)
+
+	var kept := Node.new()
+	kept.name = "Kept"
+	var scene := PackedScene.new()
+	scene.pack(kept)
+	kept.free()
+	scene.take_over_path("res://tests/kept_scene.tscn")
+	var bundled: Dictionary = scene._bundled
+	var changed := bundled.duplicate()
+	changed.names = PackedStringArray(["Other"])
+	probe.bag = {"it": scene}
+	refuses_the_member("C4", "PackedScene._set_bundled_scene", [call_rc(scene.resource_path, "_set_bundled_scene", [changed])])
+	refuses_the_member("C4", "PackedScene._bundled", writes(scene.resource_path, "_bundled", changed))
+	refuses_the_member("C4", "PackedScene._bundled", writes(scene.resource_path, "_bundled:names", ["Other"]))
+	expect("C4", "a scene is as it was", scene._bundled == bundled, scene._bundled)
+	said = read(scene.resource_path, "_bundled:names")
+	expect("ok", "a scene's names read", said[0] and said[1]["_bundled:names"] == Array(bundled.names), said)
+	probe.bag = {}
+
+
+func into_a_property() -> void:
+	var probe = root.get_node("Probe")
+	probe.bag = {"score": 1}
+	probe.set_meta("d", {"in": {"deep": 1}})
+	for asked in [["bag:score", 5], ["position:x", 2.5], ["metadata/d:in:deep", 4], ["script:shared", 2]]:
+		allows("ok", "%s write" % asked[0], write("/root/Probe", asked[0], asked[1]))
+		var held = probe.get_indexed(asked[0])
+		expect("ok", "%s written" % asked[0], held == asked[1], held)
+	probe.position.x = 0.0
+	probe.remove_meta("d")
+	probe.bag = {}
 
 
 func c3_network() -> void:

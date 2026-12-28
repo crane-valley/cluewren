@@ -121,9 +121,9 @@ Through the engine plugin's remote calls (rc), harness code acts inside the edit
 As defense in depth, rather than a security boundary, the engine plugins refuse nine categories of remote calls on all three engines (status 403):
 
 1. Processes and the shell: Process execution, shell launches, and URL opening.
-2. Files by path: File and directory access, resource loading and saving by path, preferences, and file-based captures. On Godot this includes setting a scene path that the engine opens later: the path of the scene a node was made from, and the list of scenes a multiplayer spawner may make.
+2. Files by path: File and directory access, resource loading and saving by path, preferences, and file-based captures. On Godot this includes setting a scene path that the engine opens later: the path of the scene a node was made from, and the list of scenes a multiplayer spawner may make. It also includes setting the text of a label that can show formatted text, as a tag in it can name a file to load, and any access to a translation, which can hold such text. Adding plain text to such a label and looking up a translated text are allowed.
 3. The network: Sockets, HTTP clients, servers, networking subsystems, and multiplayer APIs.
-4. Code: Reflection, interop, calls and property writes by name, script source modification, expressions, threads, and shader code. On Unreal Engine 5.9 this includes the engine's AI tool registry, which runs a registered tool (a shell, files, Python, console commands) by its name.
+4. Code: Reflection, interop, calls and property writes by name, script source modification, expressions, threads, and shader code. On Unreal Engine 5.9 this includes the engine's AI tool registry, which runs a registered tool (a shell, files, Python, console commands) by its name. On Godot this includes changing data by which the engine sets properties or calls methods by name later: what an animation track sets or calls, the condition expressions of an animation tree, and the stored data of a scene. Reading these and playing an animation are allowed.
 5. Editor scripting: Editor-only assemblies, editor APIs, and editor module classes.
 6. Host data: Host environment, clipboard, device identifiers, camera, and audio input.
 7. Consoles and command strings: Console execution, console commands, and cheat scripts.
@@ -138,7 +138,7 @@ The following routes are not refused:
 
 - All engines: The game's own code, scripts, and Blueprints, which stay reachable and may perform any action; engine members that take no path-, URL-, or command-like string; and the game's own scenes and levels opened by restarts.
 - Unity: `Resources` loading and the build's scenes; `UnityEvent.Invoke` reaching the game's registered listeners.
-- Godot: Members of allowed singletons (`AudioServer`, `RenderingServer`, `Engine`); `PackedScene` data; and `emit_signal` reaching the game's connections.
+- Godot: Members of allowed singletons (`AudioServer`, `RenderingServer`, `Engine`), and `emit_signal` reaching the game's connections.
 - Unreal: Native functions in plugins that were not reviewed, outside the refused packages.
 
 Additional residual risks:
