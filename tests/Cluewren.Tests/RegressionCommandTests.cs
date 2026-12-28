@@ -257,6 +257,19 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Equal(0, _editor.Starts);
     }
 
+    [Fact]
+    public async Task A_cancelled_before_request_still_reconciles_the_prepared_editor()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        _editor.Mode = "before-cancel";
+        Assert.Equal(130, await Invoke("--repeat", "2", "--junit", Xml));
+        Assert.Equal(0, _editor.Starts);
+        Assert.Equal(0, _editor.Restored);
+        Assert.Equal(1, _editor.Verified);
+        Assert.True(_editor.InterruptedBefore);
+        Assert.Empty(Report().GetProperty("suiteErrors").EnumerateArray());
+    }
+
     [Theory]
     [InlineData("start-cancel", 130, "cancelled", 0)]
     [InlineData("close-cancel", 130, "passed", 1)]
@@ -384,7 +397,7 @@ public sealed class RegressionCommandTests : IDisposable
         public CancellationToken Lost => CancellationToken.None;
         public int Connections, Starts, Frozen, Restored, Verified;
         public Action? Change;
-        public bool FailFirst, Disposed;
+        public bool FailFirst, Disposed, InterruptedBefore;
         public string Mode = "success";
         long? _release;
         Applied? _last;
@@ -404,8 +417,11 @@ public sealed class RegressionCommandTests : IDisposable
                 [RegressionJudgeTests.Scene with { Path = "Assets/Chest.unity" }]));
         }
 
-        public Task Before(Guid id, CancellationToken ct) =>
-            Mode == "before-timeout" ? Task.FromCanceled(ct) : Task.CompletedTask;
+        public Task Before(Guid id, CancellationToken ct)
+        {
+            if (Mode == "before-cancel") Cancel.Cancel();
+            return ct.IsCancellationRequested ? Task.FromCanceled(ct) : Task.CompletedTask;
+        }
 
         public Task Start(Guid id, TestDescription definition, CancellationToken ct)
         {
@@ -463,7 +479,12 @@ public sealed class RegressionCommandTests : IDisposable
             if (Mode == "close-timeout") throw new OperationCanceledException();
             return Task.CompletedTask;
         }
-        public Task Verify(Guid id, CancellationToken ct) { Verified++; return Task.CompletedTask; }
+        public Task Verify(Guid id, bool interruptedBefore, CancellationToken ct)
+        {
+            InterruptedBefore = interruptedBefore;
+            Verified++;
+            return Task.CompletedTask;
+        }
         public ValueTask DisposeAsync()
         {
             Disposed = true;

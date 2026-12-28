@@ -505,6 +505,13 @@ namespace Cluewren.Editor
                     StartChange(data, "stopping", 30);
                     return Status(id, "accepted");
                 case "regression.verify":
+                    if (Json.Bool(data, "interruptedBefore", false) && state.phase == "ready" &&
+                        state.trial.Length == 0 && state.saves.Length == 0 && !state.verificationFailed &&
+                        !state.playRequested && !state.releasePending && Guid.TryParseExact(id, "D", out _))
+                    {
+                        ValidateBaseline();
+                        return new Map { ["baselineHash"] = state.baseline };
+                    }
                     Require((state.phase == "restored" || state.phase == "prepared") && id == state.trial, "invalid_result");
                     Require(!state.verificationFailed, "baseline_changed");
                     ValidateBaseline();

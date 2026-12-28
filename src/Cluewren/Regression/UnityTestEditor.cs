@@ -20,7 +20,7 @@ public interface ITestEditor : IAsyncDisposable
     Task<EditorObservation> Sample(Guid id, long minFrame, CancellationToken ct);
     Task Freeze(Guid id, CancellationToken ct);
     Task Stop(Guid id, CancellationToken ct);
-    Task Verify(Guid id, CancellationToken ct);
+    Task Verify(Guid id, bool interruptedBefore, CancellationToken ct);
 }
 
 [SupportedOSPlatform("windows")]
@@ -331,9 +331,9 @@ public sealed class UnityTestEditor : ITestEditor
 
     public Task Stop(Guid id, CancellationToken ct) => Change("stop", id, new { }, "restored", 30, ct);
 
-    public async Task Verify(Guid id, CancellationToken ct)
+    public async Task Verify(Guid id, bool interruptedBefore, CancellationToken ct)
     {
-        var state = await Request<Verified>("verify", new { id }, ct);
+        var state = await Request<Verified>("verify", new { id, interruptedBefore }, ct);
         Require(state.BaselineHash == _baseline, Reason.BaselineChanged);
         Validate();
     }

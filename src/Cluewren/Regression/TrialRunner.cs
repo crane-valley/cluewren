@@ -26,7 +26,7 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
         CleanupReport? cleanup = null;
         var result = new TrialResult();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, editor.Lost);
-        bool prepared = false, started = false, observing = false;
+        bool prepared = false, interruptedBefore = false, started = false, observing = false;
         string? scene = null;
         long end = long.MaxValue;
         Reason timeout = Reason.PreparationTimeout;
@@ -74,6 +74,8 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
         }
         catch (OperationCanceledException)
         {
+            // Cancellation can win the reply race after Unity has already recorded a prepared trial.
+            interruptedBefore = !prepared && !editor.Lost.IsCancellationRequested;
             result.Record(editor.Lost.IsCancellationRequested ? Reason.ConnectionError :
                 suiteDeadline.IsCancellationRequested ? Reason.SuiteTimeout :
                 token.IsCancellationRequested ? Reason.Cancelled : timeout);
@@ -116,10 +118,10 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
             }
             if (closing.IsCancellationRequested)
                 result.Record(Reason.CleanupError);
-            if (prepared)
+            if (prepared || interruptedBefore)
             {
                 using var check = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-                try { await editor.Verify(attempt.Id, check.Token); }
+                try { await editor.Verify(attempt.Id, interruptedBefore, check.Token); }
                 catch (Exception e) { RecoveryFailure(result, e); }
             }
         }
