@@ -12,7 +12,8 @@ public sealed class TrialEntry(Attempt attempt)
     public Verdict Verdict { get; private set; } = Verdict.NotRun;
     public Reason Reason { get; private set; } = Reason.None;
     public TrialExecution? Execution { get; private set; }
-    public string? Diagnostics => Execution?.Result.Reasons.Any(r => r is Reason.CompileError or Reason.DescribeException) == true
+    public string? Diagnostics => Execution?.Result.Reasons.Any(r => r is
+        Reason.CompileError or Reason.DescribeException or Reason.KitException or Reason.TeardownError) == true
         ? $".cluewren/runs/{attempt.Id:D}/work/compiler.log" : null;
 
     public void NotRun(Reason reason)
@@ -69,7 +70,7 @@ public sealed class TestJournal(TestPlan plan, SuiteFiles files, string project,
     public bool Interrupted { get; set; }
     public string JunitStatus { get; set; } = "notRequested";
     public int Exit => Results.Exit(Trials.Select(t => t.Verdict), Interrupted, Errors.Count > 0);
-    public string[] Inconsistent => Trials.Where(t => t.Verdict is not (Verdict.NotRun or Verdict.Running))
+    public string[] Inconsistent => Trials.Where(t => t.Verdict is Verdict.Passed or Verdict.Failed or Verdict.Inconclusive)
         .GroupBy(t => t.Attempt.Test.Id).Where(group => group.Select(t => t.Verdict).Distinct().Count() > 1)
         .Select(group => group.Key).ToArray();
 

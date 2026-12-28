@@ -110,8 +110,10 @@ static class TestAccess
     static void Refuse(SafeAccessTokenHandle token, string path, FileSystemRights forbidden, bool optional = false)
     {
         const uint ownerGroupDacl = 7, maximumAllowed = 0x02000000;
-        int result = GetNamedSecurityInfo(path, 1, ownerGroupDacl, 0, 0, 0, 0, out var descriptor);
-        if (optional && result is 2 or 3)
+        // A long path rejected by the native API must not look like an optional file that disappeared.
+        string name = path.Length >= 248 && Path.IsPathFullyQualified(path) && path[1] == ':' ? @"\\?\" + path : path;
+        int result = GetNamedSecurityInfo(name, 1, ownerGroupDacl, 0, 0, 0, 0, out var descriptor);
+        if (optional && result is 2 or 3 && !Path.Exists(path))
             return;
         if (result != 0)
             throw new Win32Exception(result);

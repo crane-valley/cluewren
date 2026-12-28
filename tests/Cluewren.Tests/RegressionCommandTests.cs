@@ -105,6 +105,43 @@ public sealed class RegressionCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task A_cancelled_repeat_does_not_count_as_a_different_game_result()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        _editor.Change = () =>
+        {
+            if (_editor.Starts == 2) _editor.Mode = "cancel";
+        };
+        Assert.Equal(130, await Invoke("--repeat", "2"));
+        var report = Report();
+        Assert.Equal("passed", report.GetProperty("attempts")[0].GetProperty("status").GetString());
+        Assert.Equal("cancelled", report.GetProperty("attempts")[1].GetProperty("status").GetString());
+        Assert.Empty(report.GetProperty("inconsistentCases").EnumerateArray());
+    }
+
+    [Theory]
+    [InlineData("unavailable")]
+    [InlineData("premature")]
+    public async Task Bad_checks_get_a_private_diagnostic_without_stopping_the_next_case(string problem)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        _editor.Mode = problem;
+        if (problem == "premature")
+            File.WriteAllText(Harness, RegressionChildTests.Source.Replace("return CheckState.Pending;", "return CheckState.Met;"));
+        Assert.Equal(2, await Invoke("--repeat", "2", "--junit", Xml));
+        var attempts = Report().GetProperty("attempts").EnumerateArray().ToArray();
+        Assert.All(attempts, entry =>
+        {
+            Assert.Equal("kit_exception", entry.GetProperty("reason").GetString());
+            var log = entry.GetProperty("diagnostics").GetString()!;
+            Assert.Contains("kit_exception:", File.ReadAllText(Path.Combine(Project, log)));
+        });
+        Assert.DoesNotContain("compiler.log", File.ReadAllText(Xml));
+        Assert.Equal(2, _editor.Starts);
+        Assert.Equal(2, _editor.Verified);
+    }
+
+    [Fact]
     public async Task Repeating_does_not_erase_a_failure_or_reload_the_harness()
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
@@ -411,8 +448,9 @@ public sealed class RegressionCommandTests : IDisposable
                 Cancel.Cancel();
                 ct.ThrowIfCancellationRequested();
             }
+            bool? value = Mode == "unavailable" ? null : _state;
             var sample = new TestSample(id, minFrame, _release, _last?.OperationId,
-                _last?.CompletedFrame, new() { ["state"] = JsonSerializer.SerializeToElement(_state) }, new(_outcomes));
+                _last?.CompletedFrame, new() { ["state"] = JsonSerializer.SerializeToElement(value) }, new(_outcomes));
             var hint = _navigation && _release != null ? new TestNavigation("corridor", new(1, 2, 3, 90)) : null;
             return Task.FromResult(new EditorObservation(sample, hint));
         }

@@ -86,7 +86,11 @@ sealed class TestRunner(JsonElement init, LineReader input, LineWriter output)
                 return 2;
             int teardownErrors = 0;
             try { _harness?.Teardown(); }
-            catch (Exception) { teardownErrors++; }
+            catch (Exception e)
+            {
+                teardownErrors++;
+                Console.Error.WriteLine($"teardown_error: {e.GetType().Name}");
+            }
             Send("cleanupCompleted", new
             {
                 observationErrors = _observationErrors, teardownErrors, directWrites = 0, cleanupOk = teardownErrors == 0,
@@ -118,11 +122,18 @@ sealed class TestRunner(JsonElement init, LineReader input, LineWriter output)
                     options = !waiting && state == CheckState.Pending && _permission == 2
                         ? _harness!.Options(item.Id, sample, response.GetProperty("navigation")
                             .Deserialize<TestNavigation>(Format)).Take(2).ToArray() : [];
+                    // A faulty check is local to its case. The parent still verifies every report independently.
+                    if (state is CheckState.Met or CheckState.Mismatch &&
+                        (item.Reads.Any(i => sample.Values[definition.Reads[i].Id].ValueKind == JsonValueKind.Null) ||
+                         item.InteractionKey != null && operationId == null &&
+                         (state == CheckState.Met || item.Role != "precondition" || item.Reads.Length == 0)))
+                        throw new InvalidOperationException();
                     if (!Enum.IsDefined(state) || options.Any(o => o?.Kind == null || o.Control == null))
                         throw new InvalidOperationException();
                 }
-                catch (Exception)
+                catch (Exception e)
                 {
+                    Console.Error.WriteLine($"kit_exception: {item.Id}: {e.GetType().Name}");
                     _observationErrors++;
                     Fault("kit_exception");
                     return;

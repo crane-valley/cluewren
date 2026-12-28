@@ -105,6 +105,7 @@ public sealed class RegressionChildTests : IDisposable
     [SupportedOSPlatform("windows")]
     [Theory]
     [InlineData("Assets", FileSystemRights.WriteData)]
+    [InlineData("Assets/long", FileSystemRights.ReadData)]
     [InlineData("CluewrenTests", FileSystemRights.ReadData)]
     [InlineData(".cluewren/runs", FileSystemRights.DeleteSubdirectoriesAndFiles)]
     [InlineData(".cluewren/memory", FileSystemRights.ReadData)]
@@ -113,6 +114,8 @@ public sealed class RegressionChildTests : IDisposable
     {
         if (!OperatingSystem.IsWindows()) return;
         var path = name == "junit" ? Path.Combine(_root, name) : Path.Combine(_root, "game", name);
+        if (name == "Assets/long")
+            path = Path.Combine(path, new string('x', 150), new string('y', 140));
         var info = Directory.CreateDirectory(path);
         var acl = info.GetAccessControl();
         acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier("S-1-15-2-1"), right, AccessControlType.Allow));

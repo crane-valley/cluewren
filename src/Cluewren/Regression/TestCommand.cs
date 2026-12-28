@@ -179,7 +179,7 @@ public static class TestCommand
                     TryWrite(error, $"{cleanup.Value.Code()}: Editor shutdown failed.");
                 }
             }
-            if (budget.IsCancellationRequested || Environment.TickCount64 >= deadline)
+            if (stopReason != Reason.Cancelled && (budget.IsCancellationRequested || Environment.TickCount64 >= deadline))
                 throw new TestError(Reason.SuiteTimeout);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
