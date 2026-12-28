@@ -42,7 +42,9 @@ The categories, with the rule on each engine as shipped:
   DirAccess, ConfigFile, ZIP, PCKPacker, XMLParser, FileDialog, CryptoKey, X509Certificate, GLTF, resource format loaders,
   savers and importers, TextServer, MovieWriter; Image, texture, font, audio and video loads and saves by path;
   ResourceLoader and ResourceSaver; setting a node's scene_file_path or a MultiplayerSpawner's scenes, which the engine
-  opens later. Unreal: save-game slots (a slot name becomes a file path), render target and texture
+  opens later; a RichTextLabel's text, with BBCode on or off, its BBCode switch, append_text and parse_bbcode, as an
+  [img] tag loads the path it names; Translation and OptimizedTranslation, whose messages such a label shows.
+  Unreal: save-game slots (a slot name becomes a file path), render target and texture
   export and import, data and string table files, media opened from a file or URL, recording to a file, BlueprintPathsLibrary,
   BlueprintFileUtils, Interchange, image and GLTF export, trace files, automation mount points, movie scene capture, and
   writes to the properties that hold such a path or URL (FileMediaSource.FilePath, ImgMediaSource.SequencePath,
@@ -57,8 +59,10 @@ The categories, with the rule on each engine as shipped:
   LoadAdditionalLibrary. Godot: Object's and Node's calls and writes by name (call, callv, set, get, propagate_call, rpc and
   the deferred and thread-safe forms), writing `script`, a Script object's own members but what the script declares,
   Expression, GDExtension, Thread, ScriptLanguage, ClassDB, Marshalls, Engine's singleton and script-language members,
-  shader code. Unreal: KismetSystemLibrary's Set*PropertyByName family and timers by function name, a bound delegate in
-  any converted value, Python.
+  shader code, and the data by which the engine writes, calls or evaluates later: an Animation's track paths and its value
+  and method keys, a state machine transition's advance_expression, PackedScene's _bundled. Unreal:
+  KismetSystemLibrary's Set*PropertyByName family and timers by function name, a bound delegate in any converted value,
+  Python.
 - C5 editor scripting. Unity: the assemblies the editor alone compiles (UnityEditor, a game's Editor folders, editor
   packages) and Unity.* assemblies no player is built with. Godot: classes and singletons of the editor's API. Unreal: a
   class whose nearest native ancestor's package is flagged EditorOnly, Developer or UncookedOnly, which UHT sets for those
@@ -87,21 +91,24 @@ every object an argument converts to (a component a GameObject argument resolves
 after conversion as well as before, so a default argument or a value inside an untyped dictionary counts. A value nested
 deeper than a check goes is refused, not passed. A
 Godot property path is walked as the engine walks it, through objects, dictionaries and arrays, and every object on it is
-asked.
+asked. A write into a value (a dictionary, a vector) counts as a write of the property that holds it, as the engine sets
+that property again; a step to another object counts as a read.
 
 Abilities upstream had that rc no longer has: on Unity, OpenURL, UnityWebRequest, AssetBundle loads, PlayerPrefs, calls
 by name, a game's Editor-folder code and editor packages; on Godot, the singletons beyond the table, OS, ProjectSettings
-and DisplayServer beyond their getters, calls and writes by name, a script's source; on Unreal, editor objects (Play
-settings reads included), console commands, OpenLevel, save-game slots, timers and property writes by name, config
-default writes.
+and DisplayServer beyond their getters, calls and writes by name, a script's source, a RichTextLabel's text (clear and
+add_text still set plain text), Translation objects (TranslationServer.translate stays), an animation's track paths and
+its value and method keys, a transition's expression, a scene's data; on Unreal, editor objects (Play settings reads
+included), console commands, OpenLevel, save-game slots, timers and property writes by name, config default writes.
 
 Residual routes, not refused:
 
 - Every engine: the game's own code, scripts and Blueprints, which may do anything; engine members the census doesn't
   name because they take no path-, URL- or command-like string; the game's own scenes and levels, which a restart opens.
 - Unity: Resources and the build's scenes; UnityEvent.Invoke reaching the game's listeners.
-- Godot: the members of the allowed singletons (AudioServer, RenderingServer, Engine); PackedScene data; emit_signal
-  reaching the game's connections.
+- Godot: the members of the allowed singletons (AudioServer, RenderingServer, Engine); emit_signal reaching the game's
+  connections. PackedScene data was on this list until 2026-12-28. It is refused since, in C4: it had the effect of a
+  write by name, on the nodes the scene makes next, and refusing one member closes it.
 - Unreal: native functions in plugins the census didn't load, outside the refused packages.
 
 Differences that remain, because the engines differ:

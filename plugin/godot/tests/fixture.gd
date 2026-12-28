@@ -2,6 +2,8 @@ extends Node3D
 
 const LIMIT := 5
 
+static var shared := 1
+
 var score := 3
 var bag := {}
 var list := []
