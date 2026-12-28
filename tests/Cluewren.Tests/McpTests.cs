@@ -115,9 +115,10 @@ public class McpServerTests
             using (var related = ProjectScope.Related(folder))
                 Assert.Equal($"The run didn't start: No editor with the Cluewren plugin is open. This run takes an editor or a built game whose "
                     + $"project is {folder}, a folder inside it or one that contains it (start_run's project names one exactly). "
-                    + "Tell the user to open the game's project in its editor with the Cluewren plugin, or to start a Unity build "
-                    + "made with the scripting define CLUEWREN_PLAYTEST with the flag -CluewrenConnect (and -CluewrenProject=<project folder> "
-                    + "if the project has moved since the build), then call start_run again.",
+                    + "Tell the user to open the game's project in its editor with the Cluewren plugin, or to start a built game: a "
+                    + "Unity build made with the scripting define CLUEWREN_PLAYTEST with the flag -CluewrenConnect (and "
+                    + "-CluewrenProject=<project folder> if the project has moved since the build), or a debug export of a Godot game "
+                    + "with the flags -- --cluewren-connect --cluewren-project=<project folder>. Then call start_run again.",
                     McpServer.NoEditorText(related, "No editor with the Cluewren plugin is open"));
             using var exact = ProjectScope.ExactlyAt(folder);
             Assert.StartsWith($"The run didn't start: Pass `project`. This run takes an editor or a built game whose project is {folder} exactly. Tell ",

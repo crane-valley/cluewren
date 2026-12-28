@@ -7,21 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Godot: `--cluewren-project=<folder>` (after `--`, with `--cluewren-connect`) gives an exported game the folder of its project, as `-CluewrenProject` does for a built Unity game. An exported Godot game knows no folder of its own, so it advertised none, no run took it, and it waited for its connect timeout. Without the flag, or with a folder that holds no `project.godot`, it now says so and exits with code 1 at once.
+
+### Security
+
+- Godot rc: a string argument naming one of the addon's own scripts was refused only by the paths that begin with the project's folder as the engine names it. A path that reaches the folder another way (a network share, a junction, a substituted drive, a short name) was passed on to the game's method. The addon's folder is now refused by its name under any root, as `.cluewren` is.
+- Godot rc in an exported game: a copy of one of the addon's scripts was not recognised, as an export holds scripts compiled and without source. One in the export is recognised by its compiled file, and one on disk by its source when it is the version in the given project.
+- Godot rc in an exported game: Godot looks in the working directory for a `res://` file that the export doesn't hold, so rc could load a resource from there, and a level could be opened from there. Only what the export holds is loaded.
+
 ### Fixed
 
-- `start_run` on a built Unity game whose project has no `.cluewren/export` waited 90 s for one before it answered (102 s and about 116 s in two runs). Only the editor writes the export, so the brain no longer waits when the plugin's hello says it is a game running without the editor, on Unity and on Unreal plugins that send no `export_state`. An export the Unity editor left in the project is used as before. A Godot game started with its connect flag writes its summary itself after the welcome, so it is still waited for.
-- Texts that named the editor where the game may be a built one: the opening of a run, the briefing's level section, `start_run`'s answers when nothing connects (which name `-CluewrenConnect` and `CLUEWREN_PLAYTEST` for a Unity build), and the usage text and progress lines of `cluewren run`.
+- An exported Godot game listed none of its scenes and found none by name (`--cluewren-map`, `restart_level`, `game.Restart`), as an export keeps a converted scene under another file name.
+- An exported Godot game could not write `.cluewren/export/summary.txt`, which the brain would have waited 90 s for. It no longer tries, and its `session` answers carry `export_state`, so a run uses the summary the editor wrote, or goes on at once without one.
+- `start_run` on a built Unity game whose project has no `.cluewren/export` waited 90 s for one before it answered (102 s and about 116 s in two runs). Only the editor writes the export, so the brain no longer waits when the plugin's hello says it is a game running without the editor, on Unity and on Unreal plugins that send no `export_state`. An export the Unity editor left in the project is used as before. A Godot game run from its project's folder with the connect flag writes its summary itself after the welcome, so it is still waited for.
+- Texts that named the editor where the game may be a built one: the opening of a run, the briefing's level section, `start_run`'s answers when nothing connects (which name `-CluewrenConnect` and `CLUEWREN_PLAYTEST` for a Unity build and `--cluewren-connect` and `--cluewren-project` for a Godot export), and the usage text and progress lines of `cluewren run`.
 
 ### Documentation
 
-- README.md gives the steps for playing a built Unity game, and says that `cluewren run` writes no `report.json`.
+- README.md gives the steps for playing a built Unity or Godot game, and says that `cluewren run` writes no `report.json`.
 - docs/PROTOCOL.md documents `-CluewrenProject=<folder>`, which built Unity games have read since 0.2.0: the folder of the game's project, for a build whose project is not where it was at build time. Without it such a game advertises no folder and no run takes it.
 
 ### Tested
 
 - A built Unity game against the real `cluewren` command, which 0.2.0 listed as not verified: a 6000.6.12f1 Windows player (Mono, not a Development build, `CLUEWREN_PLAYTEST` defined, started with `-CluewrenConnect`) was played end to end with the released 0.3.2, by `cluewren run` and by an agent through `cluewren mcp` (report.json written, outcome CONFIRMED). The same game built without the define did nothing with the flag: no advert, no connection.
 - `start_run` on a minimal player built the same way, with no `.cluewren/export` in its project: 91.8 s with 0.3.2 and 0.9 s with this change. With the project folder moved after the build, no run took the game without `-CluewrenProject`, and one did with it.
-- Still not verified: IL2CPP builds of Unity games, and built Godot and Unreal games against the real command.
+- An exported Godot game against the real `cluewren mcp`: a debug export for Windows of a minimal GDScript project, made with Godot 4.7.2 and its official export templates. With the released addon no run took it (`start_run` failed after 60 s). With `--cluewren-project` `start_run` took 4.1 s without a summary in the project and 1.5 s with one, `probe`, `snapshot`, `restart_level` to another scene and back and `check_harness` worked, and an episode was played to its end. Its harness had one option, so the decision model was not asked. A release export did nothing with the flags.
+- The Godot addon's test also runs from an exported pack.
+- Still not verified: IL2CPP builds of Unity games, exports of Godot C# projects, an exported Godot game played with the decision model, and built Unreal games against the real command.
 
 ## [0.3.2] - 2026-12-28
 

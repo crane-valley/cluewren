@@ -22,13 +22,7 @@ static func run(t) -> void:
 	urls(t)
 	refusal_texts(t)
 	a_project_at_a_drive_root(t)
-	var saved := OS.get_environment("LOCALAPPDATA")
-	var root := OS.get_environment("TEMP").path_join(_own_name("cluewren-godot-test"))
-	if DirAccess.dir_exists_absolute(root) or FileAccess.file_exists(root):
-		t.expect("binding", "a folder of the test's own", false, root)
-		return
-	OS.set_environment("LOCALAPPDATA", root)
-	if Discovery.folder() == root.path_join("Cluewren"):
+	apart(t, func():
 		the_advert(t)
 		the_editor_attaches_only_for_a_proved_brain(t)
 		a_new_session_gets_no_answer_owed_to_the_one_before(t)
@@ -36,7 +30,19 @@ static func run(t) -> void:
 		a_map_rooted_elsewhere_is_no_scene(t)
 		an_invite_under_a_folder_named_with_a_quote(t)
 		the_invite_is_checked_in_order(t)
-		the_handshake(t)
+		the_handshake(t))
+
+
+## Runs checks with LOCALAPPDATA at a folder of the test's own.
+static func apart(t, checks: Callable) -> void:
+	var saved := OS.get_environment("LOCALAPPDATA")
+	var root := OS.get_environment("TEMP").path_join(_own_name("cluewren-godot-test"))
+	if DirAccess.dir_exists_absolute(root) or FileAccess.file_exists(root):
+		t.expect("binding", "a folder of the test's own", false, root)
+		return
+	OS.set_environment("LOCALAPPDATA", root)
+	if Discovery.folder() == root.path_join("Cluewren"):
+		checks.call()
 	else:
 		t.expect("binding", "the rendezvous moved for the test", false, Discovery.folder())
 	OS.set_environment("LOCALAPPDATA", saved)

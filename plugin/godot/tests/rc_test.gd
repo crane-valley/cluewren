@@ -63,6 +63,10 @@ func _initialize() -> void:
 	OS.add_logger(_errors)
 	_watchdog.start(_time_out)
 	_main.call_deferred()
+	_set_up()
+
+
+func _set_up() -> void:
 	# (loaded here, not preloaded: an addon script that doesn't compile is a failure with a summary, not a silent exit)
 	Rc = load("res://addons/cluewren/lib/rc.gd")
 	Export = load("res://addons/cluewren/lib/export.gd")
@@ -509,7 +513,39 @@ func the_addon_itself() -> void:
 		and not ResourceLoader.has_cached("res://addons/CLUEWREN/lib/discovery.gd"))
 	var loaded: Script = load("res://Addons/cluewren/lib/discovery.gd")
 	expect("addon", "its script loaded under another spelling", rc.refused(loaded, "invite_path", "call") != "", loaded.resource_path)
+	the_addons_paths(ProjectSettings.globalize_path("res://").trim_suffix("/"))
+	a_script_that_cant_be_read()
 	the_addon_reached_elsewhere()
+
+
+## By its folder's name, whatever leads there (docs/adr/0023): nothing is opened to find out.
+func the_addons_paths(folder: String) -> void:
+	var file := "/addons/cluewren/lib/discovery.gd"
+	var here := folder + file
+	for path in ["res:/" + file, file.substr(1), "user:/" + file, here, here.to_upper(), here.to_lower(), here.replace("/", "\\"),
+			folder + "/levels/.." + file, folder + "/addons//cluewren/game.gd", here.insert(2, "/"),
+			"\\\\?\\" + here.replace("/", "\\"), "\\\\localhost\\" + here.replace(":", "$").replace("/", "\\"), "Z:" + file,
+			"C:/PROGRA~1/GAME~1" + file, "C:addons/cluewren/game.gd", "res://addons/cluewren", "res://addons./Cluewren. /game.gd",
+			"res://addons::$INDEX_ALLOCATION/cluewren/game.gd", "res://addons/cluewren::$INDEX_ALLOCATION/game.gd"]:
+		refuses("addon", "its path %s as a string argument" % path, call_rc("/root/Probe", "echo", {"value": path}))
+	for path in ["res://addons/other/x.gd", "res://addons/cluewren_extra/x.gd", "res://my_addons/cluewren/x.gd",
+			"res://addons/x/cluewren.gd", "res://cluewren/addons/x.gd", folder + "/tests/fixture.gd", "cluewren",
+			"the cluewren addon, in addons and cluewren"]:
+		allows("ok", "%s as a string argument" % path, call_rc("/root/Probe", "echo", {"value": path}))
+
+
+## Such a file has no hash, and neither has a script without source: the one must not stand for the other.
+func a_script_that_cant_be_read() -> void:
+	var file := "res://addons/cluewren/rc_unreadable-%d-%08x.gdc" % [OS.get_process_id(), randi()]
+	var f := FileAccess.open(file, FileAccess.WRITE)
+	f.store_string("x")
+	f.close()
+	var out := []
+	OS.execute(OS.get_environment("SystemRoot").path_join("System32/icacls.exe"),
+		[ProjectSettings.globalize_path(file).replace("/", "\\"), "/deny", "*S-1-1-0:(RD)"], out, true)
+	expect("addon", "a file of the addon that can't be read", FileAccess.open(file, FileAccess.READ) == null, out)
+	expect("ok", "a script without source beside it", Rc.new(host).refused(GDScript.new(), "", "argument") == "")
+	DirAccess.remove_absolute(file)
 
 
 ## A junction in the project and a copy of a script reach the addon's scripts under paths of their own. Once loaded as a

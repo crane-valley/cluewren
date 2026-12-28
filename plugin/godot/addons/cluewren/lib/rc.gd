@@ -9,6 +9,7 @@ extends RefCounted
 
 const Values = preload("values.gd")
 const Export = preload("export.gd")
+const Discovery = preload("discovery.gd")
 
 const FULL_SINGLETONS := ["Input", "InputMap", "Engine", "Time", "Performance", "PhysicsServer2D", "PhysicsServer3D",
 	"NavigationServer2D", "NavigationServer3D", "AudioServer", "TranslationServer", "RenderingServer", "Geometry2D",
@@ -55,7 +56,8 @@ const REFUSED_MEMBERS := {
 }
 
 var host: Node  # the autoload: for the tree
-var _own: String  # the addon's folder
+var _own: RegEx  # the addon's folder in a path
+var _own_name: String  # that folder's name
 var _methods := {}  # script or class name -> {method name: info}
 var _properties := {}  # script or class name -> {property name: info}
 var _classes := {}  # class_name -> script path
@@ -64,8 +66,8 @@ var _declared := {}  # script -> {member: true}
 var _verdicts := {}  # "class|member|op" -> why, "" when allowed
 var _class_verdicts := {}  # class -> why the class is refused whole, "" when it isn't
 var _class_properties := {}  # class -> {property name: true}
-var _own_sources := {}  # sha256 of each of the addon's scripts' text -> true
-var _sources := {}  # script -> whether its source is one of the addon's
+var _own_sources := {}  # sha256 of each of the addon's scripts, as text and as compiled -> true
+var _sources := {}  # script -> whether it is one of the addon's
 var _unloaded := ""  # why _object loaded nothing for a value of the request being read, "" when it refused none
 var _absent := ""  # a path among the values of the request being read that names nothing, "" when there is none
 
@@ -73,8 +75,15 @@ var _absent := ""  # a path among the values of the request being read that name
 func _init(owner_node: Node) -> void:
 	host = owner_node
 	var folder := (get_script() as Script).resource_path.get_base_dir().get_base_dir()
-	_own = Export.resolved(folder) + "/"
+	_own_name = folder.get_file()
+	# Each name with the trailing dots and spaces Windows drops and an NTFS stream, the first one after a drive's "C:" too.
+	_own = RegEx.create_from_string("(?i)(^|[/:])\\Q%s\\E[. ]*([/:]|$)" %
+		"\\E[. ]*(:[^/]*)?/\\Q".join(folder.trim_prefix("res://").split("/")))
 	_hash_sources(folder)
+	var given := Discovery.in_given_project(folder)
+	if given != "":  # (an export's pack can hold the scripts compiled alone, without the text a copy is known by)
+		_hash_sources(given)
+	_own_sources.erase("")  # (what get_sha256 gives for a file it can't read, and so for any script without one)
 	for s in Engine.get_singleton_list():
 		var o = Engine.get_singleton(s)
 		if o:
@@ -191,9 +200,11 @@ const OUTSIDE := "%s is refused: rc loads a file of the project by its res:// pa
 const UNREAD := "%s on %s: %s can't be read as %s"
 
 
-## Whether a path names a file of the addon, however it is spelled (Windows opens any case of it).
+## Whether a path names a file of the addon: by the folder's names in it, under any root (docs/adr/0023). Not by
+## Export.resolved: a project kept under another addons/cluewren would have every file of its own refused.
 func addon_file(path: String) -> bool:
-	return path != "" and (Export.resolved(path) + "/").begins_with(_own)
+	var text := _file(path.strip_edges())
+	return text.findn(_own_name) >= 0 and _own.search(text.replace("\\", "/").simplify_path()) != null
 
 
 # A junction or a copy reaches the addon's scripts under a path of its own: once loaded they are known by what they hold.
@@ -202,17 +213,21 @@ func _hash_sources(dir: String) -> void:
 	if d == null:
 		return
 	for f in d.get_files():
-		if f.get_extension() == "gd":
-			_own_sources[FileAccess.get_file_as_string(dir.path_join(f)).sha256_text()] = true
+		match f.get_extension():
+			"gd":
+				_own_sources[FileAccess.get_file_as_string(dir.path_join(f)).sha256_text()] = true
+			"gdc":
+				_own_sources[FileAccess.get_sha256(dir.path_join(f))] = true
 	for sub in d.get_directories():
 		_hash_sources(dir.path_join(sub))
 
 
-## What the script in memory holds: nothing is read for it.
+## By what the script in memory holds. One loaded compiled keeps no text: it is known by the file it was loaded from.
 func _addon_script(script: Script) -> bool:
 	if not _sources.has(script):
 		var text: String = script.source_code
-		_sources[script] = text != "" and _own_sources.has(text.sha256_text())
+		_sources[script] = _own_sources.has(text.sha256_text() if text != ""
+			else FileAccess.get_sha256(script.resource_path.get_basename() + ".gdc"))
 	return _sources[script]
 
 
@@ -312,7 +327,7 @@ func resolve(path: String) -> Object:
 	if _names_file(path):
 		var file := _file(path)
 		# (the file, not the uid: verdicts are kept by text, and the file a uid names can change while the game runs)
-		if _refused_text(file) == "" and _in_project(file) and ResourceLoader.exists(file):
+		if _refused_text(file) == "" and _in_project(file) and Export.in_pack(file) and ResourceLoader.exists(file):
 			return load(file)
 		return null
 	if Engine.has_singleton(path):
@@ -323,9 +338,8 @@ func resolve(path: String) -> Object:
 	if _classes.is_empty():
 		for c in ProjectSettings.get_global_class_list():
 			_classes[str(c.get("class", ""))] = str(c.get("path", ""))
-	if not _classes.has(path) or _refused_text(_classes[path]) != "" or not _in_project(_classes[path]):
-		return null
-	return load(_classes[path])
+	var script: String = _classes.get(path, "")
+	return load(script) if _refused_text(script) == "" and _in_project(script) and Export.in_pack(script) else null
 
 
 ## Why rc loads nothing by a path, "" when it may: one answer for a target and for a path that stands for an object among

@@ -48,8 +48,9 @@ function Write-Text([string] $path, [string] $text) {
     [System.IO.File]::WriteAllText($path, $text, $utf8)
 }
 
-function Invoke-Tool([string] $file, [string] $arguments, [switch] $Quiet) {
+function Invoke-Tool([string] $file, [string] $arguments, [switch] $Quiet, [string] $In = '') {
     $info = [System.Diagnostics.ProcessStartInfo]::new($file, $arguments)
+    $info.WorkingDirectory = $In
     $info.UseShellExecute = $false
     $info.RedirectStandardOutput = $Quiet.IsPresent
     $info.RedirectStandardError = $Quiet.IsPresent
@@ -81,25 +82,18 @@ function New-Result([int] $passed, [int] $failed, [string[]] $problems, [string[
     }
 }
 
-function Test-Godot([string] $folder) {
-    if (-not (Test-Path -LiteralPath $Godot -PathType Leaf)) {
-        throw "no Godot executable at $Godot"
-    }
-    # A copy, so nothing a run writes lands in plugin/godot, which package.ps1 ships.
-    $project = Join-Path $folder 'project'
-    Copy-Source 'plugin/godot' $project
-    $log = Join-Path $folder 'godot.log'
+function Invoke-GodotTest([string] $test, [string] $game, [string] $log, [string] $options = '') {
     $display = if ($Windowed) { '' } else { '--headless ' }
-    $code = Invoke-Tool $Godot "$display--path `"$project`" --log-file `"$log`" -s res://tests/rc_test.gd"
+    $code = Invoke-Tool $Godot "$display$game --log-file `"$log`" -s res://tests/$test$options" -In (Split-Path -Parent $log)
     $lines = if (Test-Path -LiteralPath $log -PathType Leaf) { @(Get-Content -LiteralPath $log) } else { @() }
     $problems = [System.Collections.Generic.List[string]]::new()
     if ($code -ne 0) {
-        $problems.Add("exit code $code")
+        $problems.Add("${test}: exit code $code")
     }
     # A script error stops only the check it is in, and rc_test.gd still exits 0, so it must be counted here.
     $errors = @($lines | Where-Object { $_ -match '^(SCRIPT |USER )?ERROR:' })
     if ($errors.Count -gt 0) {
-        $problems.Add("$($errors.Count) error lines")
+        $problems.Add("${test}: $($errors.Count) error lines")
     }
     $summary = @($lines | Where-Object { $_ -match '^\d+ passed, \d+ failed$' })
     $passed = 0
@@ -109,9 +103,50 @@ function Test-Godot([string] $folder) {
         $failed = [int] $Matches[2]
     }
     else {
-        $problems.Add("$($summary.Count) summary lines, not 1")
+        $problems.Add("${test}: $($summary.Count) summary lines, not 1")
     }
     New-Result $passed $failed $problems @($log)
+}
+
+function Test-Godot([string] $folder) {
+    if (-not (Test-Path -LiteralPath $Godot -PathType Leaf)) {
+        throw "no Godot executable at $Godot"
+    }
+    # A copy, so nothing a run writes lands in plugin/godot, which package.ps1 ships.
+    $project = Join-Path $folder 'project'
+    Copy-Source 'plugin/godot' $project
+    $played = Invoke-GodotTest 'rc_test.gd' "--path `"$project`"" (Join-Path $folder 'godot.log')
+
+    # The same project as an exported game: its pack alone, which needs no export templates.
+    Write-Text (Join-Path $project 'levels/exported_level.tscn') "[gd_scene format=3 uid=`"uid://b3l1l1ljt1efo`"]`n`n[node name=`"Level`" type=`"Node`"]`n"
+    Write-Text (Join-Path $project 'levels/exported_picture.svg') '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>'
+    Write-Text (Join-Path $project 'levels/exported_data.json') '{"from": "the pack"}'
+    Copy-Item -LiteralPath (Join-Path $project 'addons/cluewren/lib/discovery.gd') -Destination (Join-Path $project 'tests/exported_copy.gd')
+    Write-Text (Join-Path $project 'export_presets.cfg') @'
+[preset.0]
+name="Windows Desktop"
+platform="Windows Desktop"
+runnable=true
+export_filter="all_resources"
+include_filter="project.godot"
+exclude_filter=""
+script_export_mode=2
+[preset.0.options]
+binary_format/architecture="x86_64"
+binary_format/embed_pck=false
+'@
+    $pack = Join-Path $folder 'exported.pck'
+    $packLog = Join-Path $folder 'export.log'
+    $code = Invoke-Tool $Godot "--headless --path `"$project`" --log-file `"$packLog`" --export-pack `"Windows Desktop`" `"$pack`"" -Quiet
+    $exported = if ($code -eq 0 -and (Test-Path -LiteralPath $pack -PathType Leaf)) {
+        Invoke-GodotTest 'exported_test.gd' "--main-pack `"$pack`"" (Join-Path $folder 'exported.log') (
+            " -- --cluewren-connect `"--cluewren-project=$project`"")
+    }
+    else {
+        New-Result 0 0 @("the export failed with exit code $code") @()
+    }
+    New-Result ($played.Passed + $exported.Passed) ($played.Failed + $exported.Failed) `
+        @($played.Problems + $exported.Problems) @($played.Files + $packLog + $exported.Files)
 }
 
 function Test-Unity([string] $folder) {

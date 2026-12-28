@@ -16,6 +16,8 @@ const RUN_ENDED := "The run this editor was invited to has ended"
 
 static var _url_shape := RegEx.create_from_string("^ws://(127\\.0\\.0\\.1|\\[::1\\]):[0-9]{1,5}(/[A-Za-z0-9/_-]*)?$")
 
+static var _given_project := ""
+
 var _task := -1
 var _task_key := ""
 var _task_said := ""
@@ -53,13 +55,38 @@ static func process_id() -> String:
 static func plugin_version() -> String:
 	var cfg := ConfigFile.new()
 	var version := "0.3.2"
-	if cfg.load("res://addons/cluewren/plugin.cfg") == OK:
+	# Godot looks in the working directory for a res:// file that an export's pack doesn't hold.
+	if not exported() and cfg.load("res://addons/cluewren/plugin.cfg") == OK:
 		version = str(cfg.get_value("plugin", "version", version))
 	return version
 
 
+## Whether the game runs from an export's pack: res:// is then no folder on this machine.
+static func exported() -> bool:
+	return ProjectSettings.globalize_path("res://") == ""
+
+
 static func project_dir() -> String:
-	return _dir_of(ProjectSettings.globalize_path("res://"))
+	return _dir_of(_given_project if exported() else ProjectSettings.globalize_path("res://"))
+
+
+## The project folder an exported game is given on its command line; returns why it can't be used, or "".
+static func give_project(folder: String) -> String:
+	if not exported():
+		return ""
+	if folder == "":
+		return "An exported game doesn't know its project's folder: start it with --cluewren-project=<folder> too"
+	var dir := DirAccess.open(folder)
+	var found := ProjectSettings.globalize_path(dir.get_current_dir()) if dir != null and dir.file_exists("project.godot") else ""
+	if not found.is_absolute_path():
+		return "--cluewren-project names no folder with a project.godot that can be opened: %s" % folder
+	_given_project = found
+	return ""
+
+
+## Where a res:// path is in the project folder an exported game was given, "" when it was given none.
+static func in_given_project(path: String) -> String:
+	return "" if _given_project == "" else _given_project.path_join(path.trim_prefix("res://"))
 
 
 ## A drive root keeps its separator: "C:" alone is no folder, and the brain refuses it.
