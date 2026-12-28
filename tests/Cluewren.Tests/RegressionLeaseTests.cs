@@ -384,17 +384,15 @@ public sealed class RegressionLeaseTests : IDisposable
         if (!OperatingSystem.IsWindows()) return;
         var editor = MakeAdvert();
         var other = Directory.CreateDirectory(Path.Combine(_root, "other")).FullName;
-        var unrelated = editor with { Born = 0, ProjectDir = other };
-        File.WriteAllBytes(Advert, JsonSerializer.SerializeToUtf8Bytes(unrelated, TestJson.Format));
+        using var process = new OtherProcess();
+        var unrelated = editor with { Pid = process.Pid, Born = 0, EditorId = "invalid", ProjectDir = other };
+        File.WriteAllBytes(Path.Combine(Rendezvous.EditorsFolder(Folder), $"{process.Pid}.json"),
+            JsonSerializer.SerializeToUtf8Bytes(unrelated, TestJson.Format));
         using var scope = ProjectScope.ExactlyAt(_root);
         using var timeout = new CancellationTokenSource(5000);
-        var pending = TestLease.Acquire(_root, scope, Guid.NewGuid(), "ws://127.0.0.1:51234",
+        using var lease = await TestLease.Acquire(_root, scope, Guid.NewGuid(), "ws://127.0.0.1:51234",
             Handshake.NewSecret(), timeout.Token);
-        Assert.False(pending.IsCompleted);
-        Assert.False(File.Exists(Invite));
-        File.WriteAllBytes(Advert + ".new", JsonSerializer.SerializeToUtf8Bytes(editor, TestJson.Format));
-        File.Move(Advert + ".new", Advert, true);
-        using var lease = await pending;
+        Assert.True(Rendezvous.Born(process.Pid) > 0);
         Assert.Equal(editor, lease.Editor);
         lease.Verify();
     }
