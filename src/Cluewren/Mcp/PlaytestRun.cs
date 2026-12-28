@@ -188,8 +188,9 @@ public sealed partial class PlaytestRun : IAsyncDisposable
         var message = $"Request: {_request.Request}\n\nThe game: {_project}. This run's folder: {RunFolder}. Write "
             + $"{Path.Combine(RunFolder, "harness.cs")}, run it, revise, then report.\n\n{Briefing(levels, opening, exportReady)}\n\n{LookingNote()}";
         File.WriteAllText(Path.Combine(RunFolder, "REQUEST.md"), message, Utf8);
+        var where = _link.WithoutEditor ? "running by itself, outside the editor," : "open in the user's editor";
         Opening = $"""
-            Playtest run {RunId} started on {_project}: the game is open in the user's editor and paused between your calls.
+            Playtest run {RunId} started on {_project}: the game is {where} and paused between your calls.
             First read {Path.Combine(RunFolder, "INSTRUCTIONS.md")}, all of it: it is how to work and what
             the kit is. The request and its briefing follow (also in {Path.Combine(RunFolder, "REQUEST.md")}).
 
@@ -204,6 +205,9 @@ public sealed partial class PlaytestRun : IAsyncDisposable
         {
             if (previousSummary is { } timestamp && File.Exists(summary))
                 return File.GetLastWriteTimeUtc(summary) > timestamp;
+            // Only an editor writes the export, except on Godot, whose game writes it in the background once welcomed.
+            if (_link.WithoutEditor && _link.Engine != Godot.Id)
+                return File.Exists(summary);
             return await WaitForSummaryAsync(summary, previousSummary, ExportPatience, ct).ConfigureAwait(false);
         }
 
@@ -303,7 +307,8 @@ public sealed partial class PlaytestRun : IAsyncDisposable
         var playing = answer["playing"].Text ?? answer["open"].Text;
         if (levels.Count == 0 && string.IsNullOrEmpty(playing))
             return null;
-        var own = "the editor's own level (the one its Play button plays)";
+        var own = _link.WithoutEditor ? "the level the game is in now (a restart without `level` opens the one it was started in)"
+            : "the editor's own level (the one its Play button plays)";
         var why = string.IsNullOrEmpty(_request.Level) ? own : "the run was asked to play it";
         var lines = new List<string> { $"This run plays {(string.IsNullOrEmpty(playing) ? own : playing)}: {why}." };
         if (levels.Count > 0)

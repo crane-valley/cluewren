@@ -113,12 +113,14 @@ public class McpServerTests
         try
         {
             using (var related = ProjectScope.Related(folder))
-                Assert.Equal($"The run didn't start: No editor with the Cluewren plugin is open. This run takes an editor whose "
+                Assert.Equal($"The run didn't start: No editor with the Cluewren plugin is open. This run takes an editor or a built game whose "
                     + $"project is {folder}, a folder inside it or one that contains it (start_run's project names one exactly). "
-                    + "Tell the user to open the game's project in its editor with the Cluewren plugin, then call start_run again.",
+                    + "Tell the user to open the game's project in its editor with the Cluewren plugin, or to start a Unity build "
+                    + "made with the scripting define CLUEWREN_PLAYTEST with the flag -CluewrenConnect (and -CluewrenProject=<project folder> "
+                    + "if the project has moved since the build), then call start_run again.",
                     McpServer.NoEditorText(related, "No editor with the Cluewren plugin is open"));
             using var exact = ProjectScope.ExactlyAt(folder);
-            Assert.StartsWith($"The run didn't start: Pass `project`. This run takes an editor whose project is {folder} exactly. Tell ",
+            Assert.StartsWith($"The run didn't start: Pass `project`. This run takes an editor or a built game whose project is {folder} exactly. Tell ",
                 McpServer.NoEditorText(exact, "Pass `project`."));
         }
         finally
@@ -964,7 +966,7 @@ public sealed class McpRunTests : IDisposable
         await using var server = Server(connectSeconds: 1);
         var none = await server.CallAsync("start_run", Request);
         Assert.True(none.Error);
-        Assert.StartsWith("The run didn't start: No editor with the Cluewren plugin is open. This run takes an editor whose project is "
+        Assert.StartsWith("The run didn't start: No editor with the Cluewren plugin is open. This run takes an editor or a built game whose project is "
             + $"{_project}, a folder inside it or one that contains it", none.Text);
 
         var other = Directory.CreateTempSubdirectory("cluewren-other").FullName;
@@ -974,8 +976,7 @@ public sealed class McpRunTests : IDisposable
             var named = await server.CallAsync("start_run", Request);
             Assert.True(named.Error);
             Assert.StartsWith($"The run didn't start: No open editor has that project. Open: godot {other}. This run takes", named.Text);
-            Assert.EndsWith("Tell the user to open the game's project in its editor with the Cluewren plugin, then call start_run again.",
-                named.Text);
+            Assert.Contains(" Tell the user to open the game's project in its editor with the Cluewren plugin, or to start ", named.Text);
 
             var exact = Request;
             exact["project"] = _project;

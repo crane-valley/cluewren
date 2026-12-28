@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `start_run` on a built Unity game whose project has no `.cluewren/export` waited 90 s for one before it answered (102 s and about 116 s in two runs). Only the editor writes the export, so the brain no longer waits when the plugin's hello says it is a game running without the editor, on Unity and on Unreal plugins that send no `export_state`. An export the Unity editor left in the project is used as before. A Godot game started with its connect flag writes its summary itself after the welcome, so it is still waited for.
+- Texts that named the editor where the game may be a built one: the opening of a run, the briefing's level section, `start_run`'s answers when nothing connects (which name `-CluewrenConnect` and `CLUEWREN_PLAYTEST` for a Unity build), and the usage text and progress lines of `cluewren run`.
+
+### Documentation
+
+- README.md gives the steps for playing a built Unity game, and says that `cluewren run` writes no `report.json`.
+- docs/PROTOCOL.md documents `-CluewrenProject=<folder>`, which built Unity games have read since 0.2.0: the folder of the game's project, for a build whose project is not where it was at build time. Without it such a game advertises no folder and no run takes it.
+
+### Tested
+
+- A built Unity game against the real `cluewren` command, which 0.2.0 listed as not verified: a 6000.6.12f1 Windows player (Mono, not a Development build, `CLUEWREN_PLAYTEST` defined, started with `-CluewrenConnect`) was played end to end with the released 0.3.2, by `cluewren run` and by an agent through `cluewren mcp` (report.json written, outcome CONFIRMED). The same game built without the define did nothing with the flag: no advert, no connection.
+- `start_run` on a minimal player built the same way, with no `.cluewren/export` in its project: 91.8 s with 0.3.2 and 0.9 s with this change. With the project folder moved after the build, no run took the game without `-CluewrenProject`, and one did with it.
+- Still not verified: IL2CPP builds of Unity games, and built Godot and Unreal games against the real command.
+
 ## [0.3.2] - 2026-12-28
 
 Install the command and plugin together. After upgrading from 0.3.0 or 0.3.1, run `cluewren connect claude` or `cluewren connect codex` again only if the command's folder moved. This release uses protocol 2.

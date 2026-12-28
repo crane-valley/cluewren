@@ -13,11 +13,16 @@ namespace Cluewren.Bridge;
 public sealed record EditorAdvert(int Pid, string Id, string Engine, string ProjectDir, int ProtocolMin, int ProtocolMax,
     string? EngineVersion = null, string? PluginVersion = null, string? Host = null)
 {
+    public const string GameHost = "game";
+
     [JsonIgnore]
     public DateTime Written { get; init; }
 
     [JsonIgnore]
     public string Described => $"{Engine} {ProjectDir}";
+
+    [JsonIgnore]
+    public string Kind => Host == GameHost ? "game" : "editor";
 }
 
 // Born is the brain process's start time in Unix milliseconds: with the pid it names one process, where a pid alone

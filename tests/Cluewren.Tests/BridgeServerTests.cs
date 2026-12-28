@@ -14,12 +14,13 @@ public sealed class FakePlugin : IAsyncDisposable
     public string Session { get; private set; } = "";
 
     public static Dictionary<string, object?> Hello(byte[] secret, byte[] nonce, string project, string? resume = null,
-        string? engine = null, long received = 0) => new()
+        string? engine = null, long received = 0, string host = "editor") => new()
     {
         ["type"] = "hello",
         ["protocol"] = BridgeServer.Protocol,
         ["nonce"] = Convert.ToBase64String(nonce),
         ["engine"] = engine,
+        ["host"] = host,
         ["project_dir"] = project,
         ["mac"] = Convert.ToBase64String(Handshake.ProveHello(secret, nonce, project)),
         ["resume"] = resume,
@@ -27,12 +28,12 @@ public sealed class FakePlugin : IAsyncDisposable
     };
 
     public static async Task<FakePlugin> ConnectAsync(string url, byte[] secret, string project, string? resume = null,
-        string? engine = null, long received = 0)
+        string? engine = null, long received = 0, string host = "editor")
     {
         var plugin = new FakePlugin();
         await plugin.Socket.ConnectAsync(new Uri(url), default);
         var nonce = Handshake.NewNonce();
-        await plugin.SendAsync(Hello(secret, nonce, project, resume, engine, received));
+        await plugin.SendAsync(Hello(secret, nonce, project, resume, engine, received, host));
         using var welcome = await plugin.ReceiveAsync();
         var root = welcome.RootElement;
         Assert.True("welcome" == root.GetProperty("type").GetString(), root.GetRawText());

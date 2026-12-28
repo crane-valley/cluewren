@@ -53,6 +53,9 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         Assert.Contains($"The editor of {foo} (unity) was invited and didn't connect within 60 s", text);
         Assert.Contains($"{sibling}: another project", text);
         Assert.Contains("Its Cluewren window shows why", text);
+        var game = McpServer.NotConnectedText(server, new EditorAdvert(1, "a", "unity", foo, 2, 2, Host: "game"), 60);
+        Assert.Contains($"The game of {foo} (unity) was invited and didn't connect within 60 s", game);
+        Assert.Contains("Its log shows why", game);
     }
 
     [Fact]

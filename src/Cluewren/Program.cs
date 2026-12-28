@@ -13,7 +13,8 @@ const string Usage = """
       cluewren mcp                               the MCP server your agent starts
       cluewren run <run folder> [seconds] [--project <folder>]
                                                  play <run folder>/harness.cs once, without an agent, in the
-                                                 editor of <folder> (default: this folder, inside or around it)
+                                                 editor or built game of <folder> (default: this folder, inside
+                                                 or around it)
       cluewren --version                         this build's version
     """;
 
@@ -108,13 +109,13 @@ async Task<int> RunHarness()
     Invitation? invitation = null;
     try
     {
-        Console.WriteLine($"Looking for an editor whose project is {scope.Described}");
+        Console.WriteLine($"Looking for an editor or a built game whose project is {scope.Described}");
         var chosen = await Rendezvous.ChooseAsync(Rendezvous.DefaultFolder, scope, BridgeServer.Protocol, Console.WriteLine,
             cancel.Token);
         server.Expect(ProjectScope.ExactlyThe(chosen.Folder));
         var editor = chosen.Editor;
         invitation = Rendezvous.Invite(Rendezvous.DefaultFolder, editor, server.Url, secret, BridgeServer.Protocol);
-        Console.WriteLine($"Invited the editor of {invitation.Editor.ProjectDir} ({invitation.Editor.Engine}) to {server.Url}");
+        Console.WriteLine($"Invited the {invitation.Editor.Kind} of {invitation.Editor.ProjectDir} ({invitation.Editor.Engine}) to {server.Url}");
         var link = await server.NextLinkAsync(cancel.Token);
         return await Cluewren.RunCommand.PlayAsync(link, positional[0], seconds, sandbox, cancel.Token);
     }

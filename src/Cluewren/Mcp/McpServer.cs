@@ -448,16 +448,18 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
     }
 
     public static string NoEditorText(ProjectScope scope, string why) =>
-        $"The run didn't start: {why.TrimEnd('.')}. This run takes an editor whose project is {scope.Described}"
+        $"The run didn't start: {why.TrimEnd('.')}. This run takes an editor or a built game whose project is {scope.Described}"
         + (scope.Exact ? ". " : " (start_run's project names one exactly). ")
-        + "Tell the user to open the game's project in its editor with the Cluewren plugin, then call start_run again.";
+        + "Tell the user to open the game's project in its editor with the Cluewren plugin, or to start a Unity build made with "
+        + "the scripting define CLUEWREN_PLAYTEST with the flag -CluewrenConnect (and -CluewrenProject=<project folder> if the "
+        + "project has moved since the build), then call start_run again.";
 
     public static string NotConnectedText(BridgeServer bridge, EditorAdvert editor, double seconds)
     {
         var refused = bridge.Refused;
-        return $"The editor of {editor.ProjectDir} ({editor.Engine}) was invited and didn't connect within {seconds:0} s. "
+        return $"The {editor.Kind} of {editor.ProjectDir} ({editor.Engine}) was invited and didn't connect within {seconds:0} s. "
             + (refused.Count > 0 ? $"Refused at the handshake: {string.Join("; ", refused)}. " : "")
-            + "Its Cluewren window shows why. Tell the user, then call start_run again.";
+            + $"Its {(editor.Host == EditorAdvert.GameHost ? "log" : "Cluewren window")} shows why. Tell the user, then call start_run again.";
     }
 
     async Task CloseRunAsync(bool remember = false)
