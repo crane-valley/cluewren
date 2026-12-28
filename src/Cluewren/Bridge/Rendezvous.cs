@@ -374,7 +374,7 @@ public static class Rendezvous
     }
 
     [SupportedOSPlatform("windows")]
-    static FileSecurity OwnerOnlyFileSecurity()
+    internal static FileSecurity OwnerOnlyFileSecurity()
     {
         var security = new FileSecurity();
         security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);

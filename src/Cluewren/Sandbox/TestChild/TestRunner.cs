@@ -50,6 +50,19 @@ sealed class TestRunner(JsonElement init, LineReader input, LineWriter output)
 
     public int Run()
     {
+        bool teardownAttempted = false;
+        int Teardown()
+        {
+            if (teardownAttempted || _harness == null) return 0;
+            teardownAttempted = true;
+            try { _harness.Teardown(); return 0; }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine($"teardown_error: {e.GetType().Name}");
+                return 1;
+            }
+        }
+
         try
         {
             TestDescription? description = null;
@@ -67,7 +80,13 @@ sealed class TestRunner(JsonElement init, LineReader input, LineWriter output)
                         definition.Reads.Any(r => r?.Id == null || r.Type == null) ||
                         definition.Items.Any(i => i?.Id == null || i.Role == null || i.Reads == null))
                         throw new InvalidDataException();
-                    description = new(map ?? "", definition);
+                    var proposed = new TestDescription(map ?? "", definition);
+                    // Keep malformed definitions on the preparation path so the parent can request cleanup.
+                    if (definition.Reads.Length > 64 || definition.Items.Length > 33 ||
+                        definition.Items.Any(i => i.Reads.Length > 64) ||
+                        JsonSerializer.SerializeToUtf8Bytes(proposed, Format).Length > 65536 - 256)
+                        throw new InvalidDataException();
+                    description = proposed;
                 }
             }
             catch (Exception e)
@@ -84,13 +103,7 @@ sealed class TestRunner(JsonElement init, LineReader input, LineWriter output)
             }
             if (!_stop)
                 return 2;
-            int teardownErrors = 0;
-            try { _harness?.Teardown(); }
-            catch (Exception e)
-            {
-                teardownErrors++;
-                Console.Error.WriteLine($"teardown_error: {e.GetType().Name}");
-            }
+            int teardownErrors = Teardown();
             Send("cleanupCompleted", new
             {
                 observationErrors = _observationErrors, teardownErrors, directWrites = 0, cleanupOk = teardownErrors == 0,
@@ -98,6 +111,7 @@ sealed class TestRunner(JsonElement init, LineReader input, LineWriter output)
             return 0;
         }
         catch (Exception) { return 2; }
+        finally { Teardown(); }
     }
 
     void Observe(TestDefinition definition)

@@ -78,6 +78,22 @@ public sealed class RegressionChildTests : IDisposable
         Assert.True((await child.Finish(ct)).CleanupOk);
     }
 
+    [Fact]
+    public async Task An_oversized_description_can_still_be_torn_down()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var source = Source.Replace("TestRead.Bool(\"state\")", "TestRead.Bool(new string('a', 70000))")
+            .Replace("public override TestDefinition", "public override void Teardown() => throw new Exception(); public override TestDefinition");
+        using var child = Start(source, timeout.Token);
+        var message = await child.Receive(timeout.Token);
+        Assert.Equal("prepareFailed", message.Kind);
+        Assert.Equal("describe_exception", message.Body<FailedPreparation>().ReasonCode);
+        var cleanup = await child.Finish(timeout.Token);
+        Assert.False(cleanup.CleanupOk);
+        Assert.Equal(1, cleanup.TeardownErrors);
+    }
+
     [SupportedOSPlatform("windows")]
     [Fact]
     public async Task Cancelling_a_reply_leaves_the_child_available_for_bounded_cleanup()
@@ -133,6 +149,32 @@ public sealed class RegressionChildTests : IDisposable
             using var child = Start(Source, timeout.Token, name == "junit" ? path : null);
         });
         Assert.Equal(Reason.IsolationError, error.Reason);
+        Assert.Empty(Directory.EnumerateFiles(_root, ".container", SearchOption.AllDirectories));
+    }
+
+    [SupportedOSPlatform("windows")]
+    [Theory]
+    [InlineData("junit", InheritanceFlags.ObjectInherit, PropagationFlags.InheritOnly)]
+    [InlineData("junit", InheritanceFlags.ContainerInherit, PropagationFlags.InheritOnly)]
+    [InlineData(".cluewren/runs", InheritanceFlags.ObjectInherit, PropagationFlags.InheritOnly | PropagationFlags.NoPropagateInherit)]
+    [InlineData("Assets", InheritanceFlags.ObjectInherit | InheritanceFlags.ContainerInherit, PropagationFlags.InheritOnly)]
+    public void Future_children_of_protected_directories_cannot_inherit_package_access(
+        string name, InheritanceFlags inheritance, PropagationFlags propagation)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        string path = name == "junit" ? Path.Combine(_root, name) : Path.Combine(_root, "game", name);
+        var info = Directory.CreateDirectory(path);
+        var acl = info.GetAccessControl();
+        acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier("S-1-15-2-1"),
+            FileSystemRights.ReadData, inheritance, propagation, AccessControlType.Allow));
+        info.SetAccessControl(acl);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var error = Assert.Throws<TestError>(() =>
+        {
+            using var child = Start(Source, timeout.Token, name == "junit" ? path : null);
+        });
+        Assert.Equal(Reason.IsolationError, error.Reason);
+        Assert.Contains("inherit", error.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Empty(Directory.EnumerateFiles(_root, ".container", SearchOption.AllDirectories));
     }
 

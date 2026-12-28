@@ -13,7 +13,7 @@ public sealed class TrialEntry(Attempt attempt)
     public Reason Reason { get; private set; } = Reason.None;
     public TrialExecution? Execution { get; private set; }
     public string? Diagnostics => Execution?.Result.Reasons.Any(r => r is
-        Reason.CompileError or Reason.DescribeException or Reason.KitException or Reason.TeardownError) == true
+        Reason.CompileError or Reason.DescribeException or Reason.KitException or Reason.TeardownError or Reason.ChildExit) == true
         ? $".cluewren/runs/{attempt.Id:D}/work/compiler.log" : null;
 
     public void NotRun(Reason reason)
@@ -40,7 +40,7 @@ public sealed class TrialEntry(Attempt attempt)
         {
             trialId = attempt.Id, caseId = test.Id, attempt.Number, status = Results.Name(Verdict),
             reason = Reason.Code(), reasons = Execution?.Result.Reasons.Select(r => r.Code()),
-            diagnostics = Diagnostics,
+            diagnostics = Diagnostics, detail = Execution?.Detail,
             seconds = Execution?.Seconds, startMap = Execution?.StartMap, cleanup = Execution?.ChildCleanup,
             items = test.Items.Select((id, index) =>
             {
@@ -111,7 +111,7 @@ static class AtomicReport
         var owned = false;
         try
         {
-            using (var stream = folder.Create(random))
+            using (var stream = folder.Create(random, privateReport: true))
             {
                 owned = true;
                 write(stream);
@@ -121,8 +121,8 @@ static class AtomicReport
             while (true)
             {
                 try { File.Move(temp, file, replace); owned = false; return; }
-                // Windows can return ACCESS_DENIED when replacing a report open without FILE_SHARE_DELETE.
-                catch (Exception e) when (replace && e is IOException or UnauthorizedAccessException &&
+                // A scanner can briefly hold the temporary file or an existing report without FILE_SHARE_DELETE.
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException &&
                     (e.HResult & 0xffff) is 5 or 32 or 33 && Environment.TickCount64 < until)
                 {
                     Thread.Sleep(25);

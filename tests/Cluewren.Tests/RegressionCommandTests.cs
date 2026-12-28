@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json;
 using System.Xml.Linq;
 using Cluewren.Kit;
@@ -88,6 +90,26 @@ public sealed class RegressionCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task The_local_report_identifies_a_refused_inherited_grant_without_exposing_it_in_xml()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        var output = new DirectoryInfo(Path.GetDirectoryName(Xml)!);
+        var security = output.GetAccessControl();
+        security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier("S-1-15-2-1"),
+            FileSystemRights.ReadData, InheritanceFlags.ObjectInherit, PropagationFlags.InheritOnly,
+            AccessControlType.Allow));
+        output.SetAccessControl(security);
+        Assert.Equal(2, await Invoke("--junit", Xml));
+        var attempt = Report().GetProperty("attempts")[0];
+        Assert.Equal("isolation_error", attempt.GetProperty("reason").GetString());
+        Assert.Contains(output.FullName, attempt.GetProperty("detail").GetString());
+        Assert.Contains(output.FullName, _error.ToString());
+        Assert.DoesNotContain(output.FullName, File.ReadAllText(Xml));
+        Assert.True(new FileInfo(Xml).GetAccessControl().AreAccessRulesProtected);
+        Assert.Equal(0, _editor.Starts);
+    }
+
+    [Fact]
     public async Task Navigation_is_available_for_choosing_inputs_but_not_for_evidence()
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
@@ -167,6 +189,7 @@ public sealed class RegressionCommandTests : IDisposable
     [InlineData("success", 0, "passed")]
     [InlineData("initial", 3, "inconclusive")]
     [InlineData("disconnect", 2, "error")]
+    [InlineData("internal-cancel", 2, "error")]
     [InlineData("cancel", 130, "cancelled")]
     [InlineData("teardown", 2, "error")]
     [InlineData("dispose", 2, "passed")]
@@ -459,6 +482,7 @@ public sealed class RegressionCommandTests : IDisposable
         public Task<EditorObservation> Sample(Guid id, long minFrame, CancellationToken ct)
         {
             if (Mode == "disconnect") throw new GameDisconnectedException("closed");
+            if (Mode == "internal-cancel") throw new OperationCanceledException();
             if (Mode == "cancel")
             {
                 Cancel.Cancel();

@@ -9,6 +9,7 @@ public sealed class TestError(Reason reason, string detail = "", Exception? inne
     : Exception(detail.Length == 0 ? reason.Code() : $"{reason.Code()}: {detail}", inner)
 {
     public Reason Reason { get; } = reason;
+    public string Detail { get; } = detail;
 
     public static void Require(bool valid, Reason reason = Reason.InvalidResult, string detail = "")
     {

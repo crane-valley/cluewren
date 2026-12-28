@@ -5,7 +5,7 @@ using Cluewren.Kit;
 namespace Cluewren.Regression;
 
 public sealed record TrialExecution(TrialResult Result, IReadOnlyList<ItemEvidence> Evidence, double Seconds,
-    string? StartMap, CleanupReport? ChildCleanup);
+    string? StartMap, CleanupReport? ChildCleanup, string? Detail = null);
 
 [SupportedOSPlatform("windows")]
 public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, string project, string? junit, SuiteFiles files)
@@ -29,7 +29,8 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
         bool prepared = false, interruptedBefore = false, started = false, observing = false;
         string? scene = null;
         long end = long.MaxValue;
-        Reason timeout = Reason.PreparationTimeout;
+        string? detail = null;
+        CancellationToken observationToken = default;
         try
         {
             using (var before = Limit(linked.Token, 60000))
@@ -66,11 +67,11 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
                 await editor.Start(attempt.Id, description, start.Token);
             }
             observing = true;
-            timeout = Reason.ScenarioTimeout;
             end = Environment.TickCount64 + attempt.Test.TimeoutSeconds * 1000L;
             using var observation = Limit(linked.Token, attempt.Test.TimeoutSeconds * 1000);
-            await child.Reply(1, null, observation.Token);
-            await Observe(child, judge, attempt.Id, end, observation.Token);
+            observationToken = observation.Token;
+            await child.Reply(1, null, observationToken);
+            await Observe(child, judge, attempt.Id, end, observationToken);
         }
         catch (OperationCanceledException)
         {
@@ -78,9 +79,17 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
             interruptedBefore = !prepared && !editor.Lost.IsCancellationRequested;
             result.Record(editor.Lost.IsCancellationRequested ? Reason.ConnectionError :
                 suiteDeadline.IsCancellationRequested ? Reason.SuiteTimeout :
-                token.IsCancellationRequested ? Reason.Cancelled : timeout);
+                token.IsCancellationRequested ? Reason.Cancelled :
+                !observing ? Reason.PreparationTimeout :
+                observationToken.IsCancellationRequested || Environment.TickCount64 >= end ? Reason.ScenarioTimeout :
+                Reason.ConnectionError);
         }
-        catch (Exception e) { result.Record(Failure(e)); }
+        catch (Exception e)
+        {
+            result.Record(Failure(e));
+            if (e is TestError { Reason: Reason.IsolationError or Reason.CleanupError, Detail.Length: > 0 } problem)
+                detail = problem.Detail[..Math.Min(512, problem.Detail.Length)];
+        }
         finally
         {
             // Each step gets the time left from the same close instant, even after Ctrl+C.
@@ -125,7 +134,7 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
                 catch (Exception e) { RecoveryFailure(result, e); }
             }
         }
-        return new(result, judge?.Evidence ?? [], watch.Elapsed.TotalSeconds, scene, cleanup);
+        return new(result, judge?.Evidence ?? [], watch.Elapsed.TotalSeconds, scene, cleanup, detail);
     }
 
     static void RecoveryFailure(TrialResult result, Exception e)
@@ -160,7 +169,8 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw new TestError(end <= individual ? Reason.ScenarioTimeout : failure);
+            throw new TestError(!limit.IsCancellationRequested ? Reason.ConnectionError :
+                end <= individual ? Reason.ScenarioTimeout : failure);
         }
     }
 

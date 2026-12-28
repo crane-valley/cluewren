@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
@@ -212,14 +213,24 @@ public sealed class LocalFolder : IDisposable
         }
     }
 
-    public FileStream Create(string name)
+    public FileStream Create(string name, bool privateReport = false)
     {
         CheckPart(name);
         var path = Full(Path.Combine(Root, name));
-        var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        var stream = privateReport && OperatingSystem.IsWindows()
+            ? new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.FullControl, FileShare.None, 4096,
+                FileOptions.None, Rendezvous.OwnerOnlyFileSecurity())
+            : new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         try
         {
             Verify(path, stream.SafeFileHandle, directory: false, exact: true);
+            if (privateReport && OperatingSystem.IsWindows())
+            {
+                var security = stream.GetAccessControl();
+                Check(security.AreAccessRulesProtected &&
+                    security.GetSecurityDescriptorSddlForm(AccessControlSections.Access) ==
+                    Rendezvous.OwnerOnlyFileSecurity().GetSecurityDescriptorSddlForm(AccessControlSections.Access));
+            }
             return stream;
         }
         catch

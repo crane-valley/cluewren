@@ -62,12 +62,12 @@ public sealed class TestChild : IDisposable
     {
         var spec = new ChildSpec(ChildRuntime.Dotnet(),
             Path.Combine(ChildRuntime.MaterializeForTest(), "Cluewren.TestChild.dll"), trial.Root, 1024L * 1024 * 1024);
+        ct.ThrowIfCancellationRequested();
         var claim = WindowsContainer.Claim(trial.Root);
         WindowsContainer? process = null;
         TestChild? child = null;
         try
         {
-            ct.ThrowIfCancellationRequested();
             process = WindowsContainer.Start(spec, contained: true, requireCpuCeiling: true);
             // No source is loaded before the first request. The real lowbox token includes inherited group grants.
             TestAccess.Verify(process, spec, project, junit, ct);
@@ -83,14 +83,18 @@ public sealed class TestChild : IDisposable
             catch (IOException e) { throw new TestError(Reason.ChildExit, "The test process did not start.", e); }
             return child;
         }
-        catch
+        catch (Exception failure)
         {
             if (child != null)
                 child.Dispose();
             else
             {
-                process?.Dispose();
-                WindowsContainer.Release(claim, trial.Root);
+                try { process?.Dispose(); }
+                finally
+                {
+                    if (!WindowsContainer.TryRelease(claim, trial.Root))
+                        throw new TestError(Reason.CleanupError, "Could not retire the test container.", failure);
+                }
             }
             throw;
         }

@@ -158,6 +158,8 @@ public static class TestCommand
                     var execution = await runner.Run(entry.Attempt, folder, ++index, suite.Token, budget.Token);
                     entry.Complete(execution);
                     journal.Save();
+                    if (execution.Detail is { } detail && !TryWrite(error, $"{entry.Attempt.Test.Id}: {detail}"))
+                        journal.AddError(Reason.OutputError);
                     if (entry.Diagnostics is { } log && !TryWrite(error, $"See {log} for {entry.Attempt.Test.Id}."))
                         journal.AddError(Reason.OutputError);
                     if (!TryWrite(output,
