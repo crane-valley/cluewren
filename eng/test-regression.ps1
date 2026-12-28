@@ -130,6 +130,11 @@ try {
         try { [IO.File]::Open($lock, 'Open', 'Read', 'None').Dispose() }
         catch [IO.IOException] { throw 'Close the editor using this project or choose another copy.' }
     }
+    $backups = Join-Path $Project 'Temp/__Backupscenes'
+    if ((Test-Path -LiteralPath $backups -PathType Container) -and
+        (Get-ChildItem -LiteralPath $backups -File -Filter '*.backup' -Force | Select-Object -First 1)) {
+        throw 'Unity has scene backups from an interrupted editor. Use a fresh project copy.'
+    }
     $launch = [guid]::NewGuid().ToString('D')
     $log = Join-Path $Results 'editor.log'
     $xml = Join-Path $Results 'junit.unverified'
@@ -178,6 +183,9 @@ try {
     while (!(Test-Path -LiteralPath $signal)) {
         if ($session.HasExited) { throw "Unity exited with $($session.ExitCode). See $log." }
         $session.Refresh()
+        if ($session.MainWindowTitle -match 'Recovering Scene Backups') {
+            throw 'Unity is waiting for scene recovery. Use a fresh project copy.'
+        }
         if ($session.MainWindowTitle -match 'Editor Software Terms') {
             throw 'Review the Unity Editor Software Terms interactively before using this editor in CI.'
         }
