@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-28
+
+Install the command and plugin together. After upgrading from 0.3.0, 0.3.1 or 0.3.2, run `cluewren connect claude` or `cluewren connect codex` again only if the command's folder moved. This release uses protocol 2.
+
 ### Added
 
 - Godot: `--cluewren-project=<folder>` (after `--`, with `--cluewren-connect`) gives an exported game the folder of its project, as `-CluewrenProject` does for a built Unity game. An exported Godot game knows no folder of its own, so it advertised none, no run took it, and it waited for its connect timeout. Without the flag, or with a folder that holds no `project.godot`, it now says so and exits with code 1 at once.
@@ -363,6 +367,7 @@ gh attestation verify <file> --repo crane-valley/cluewren
 
 Review the CycloneDX SBOM: `cluewren-0.1.0.cdx.json`.
 
+[0.3.3]: https://github.com/crane-valley/cluewren/releases/tag/v0.3.3
 [0.3.2]: https://github.com/crane-valley/cluewren/releases/tag/v0.3.2
 [0.3.1]: https://github.com/crane-valley/cluewren/releases/tag/v0.3.1
 [0.3.0]: https://github.com/crane-valley/cluewren/releases/tag/v0.3.0

@@ -54,7 +54,7 @@ static func process_id() -> String:
 
 static func plugin_version() -> String:
 	var cfg := ConfigFile.new()
-	var version := "0.3.2"
+	var version := "0.3.3"
 	# Godot looks in the working directory for a res:// file that an export's pack doesn't hold.
 	if not exported() and cfg.load("res://addons/cluewren/plugin.cfg") == OK:
 		version = str(cfg.get_value("plugin", "version", version))
