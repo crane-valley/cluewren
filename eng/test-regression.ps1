@@ -137,12 +137,12 @@ try {
         if ($args.Count -or [string]::IsNullOrWhiteSpace($Project) -or [string]::IsNullOrWhiteSpace($Results)) {
             throw 'Specify -Project and -Results, and check the script arguments.'
         }
-        if ([string]$Repeat -notmatch '^[0-9]{1,5}$' -or [int]$Repeat -lt 1 -or [int]$Repeat -gt 100) {
+        if ([string]$Repeat -notmatch '\A[0-9]{1,5}\z' -or [int]$Repeat -lt 1 -or [int]$Repeat -gt 100) {
             throw 'Specify -Repeat from 1 to 100.'
         }
         $Repeat = [int]$Repeat
         if ($PSBoundParameters.ContainsKey('SuiteTimeoutSeconds')) {
-            if ([string]$SuiteTimeoutSeconds -notmatch '^[0-9]{1,5}$' -or
+            if ([string]$SuiteTimeoutSeconds -notmatch '\A[0-9]{1,5}\z' -or
                 [int]$SuiteTimeoutSeconds -lt 600 -or [int]$SuiteTimeoutSeconds -gt 86400) {
                 throw 'Specify -SuiteTimeoutSeconds from 600 to 86400.'
             }

@@ -36,6 +36,89 @@ function Assert-Rejected([string] $Name, [scriptblock] $Check) {
     throw "Accepted inconsistent evidence: $Name."
 }
 
+function Test-OtherVerdicts {
+    $partial = New-Report $false
+    $partial.exitCode = 130
+    $partial.interrupted = $true
+    $partial.counts.cancelled = 1
+    $partial.counts.notRun = 1
+    $partial.attempts += @(
+        @{ caseId = 'door'; number = 2; status = 'cancelled'; reason = 'cancelled'
+            items = @(@{ id = 'locked'; state = 'met' }, @{ id = 'open'; state = 'notEvaluated' }) }
+        @{ caseId = 'door'; number = 3; status = 'notRun'; reason = 'cancelled'
+            items = @(@{ id = 'locked'; state = 'notEvaluated' }, @{ id = 'open'; state = 'notEvaluated' }) }
+    )
+    $summary = '<testcase name="__suite__" classname="Cluewren" time="0.000000"><error type="cancelled" message="cancelled"/></testcase>'
+    $body = @"
+<testsuite name="Cluewren" tests="4" failures="0" errors="2" skipped="1">
+  <testcase name="door#1" classname="Cluewren" time="0.500000"/>
+  <testcase name="door#2" classname="Cluewren" time="0.500000"><error type="cancelled" message="cancelled"/></testcase>
+  <testcase name="door#3" classname="Cluewren" time="0.000000"><skipped type="cancelled" message="cancelled"/></testcase>
+  $summary
+</testsuite>
+"@
+    $check = {
+        $partial | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
+        [IO.File]::WriteAllText($xml, $body)
+        & $validate -Report $after -Xml $xml -RunId $partial.runId -ExitCode $partial.exitCode -ExpectedCases door -Repeat 3
+    }
+    & $check
+    $original = $body
+    $body = $body.Replace($summary, '').Replace('tests="4"', 'tests="3"').Replace('errors="2"', 'errors="1"')
+    Assert-Rejected 'missing interruption summary' $check
+    $partial.interrupted = $false
+    $partial.exitCode = 0
+    Assert-Rejected 'silent partial success' $check
+    $partial.interrupted = $true
+    $partial.exitCode = 2
+    $partial.suiteErrors = @('cleanup_error')
+    $body = $original.Replace($summary, $summary.Replace('cancelled', 'cleanup_error'))
+    & $check
+    $partial.attempts[2].items[0].state = 'met'
+    Assert-Rejected 'evaluated unstarted attempt' $check
+    $partial.attempts[2].items[0].state = 'notEvaluated'
+    $partial.suiteErrors = @('bad reason')
+    $body = $body.Replace('cleanup_error', 'bad reason')
+    Assert-Rejected 'invalid suite reason' $check
+
+    $run = New-Report $false
+    $run.counts.passed = 0
+    $trial = $run.attempts[0]
+    $check = {
+        $run | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
+        [IO.File]::WriteAllText($xml, @"
+<testsuite name="Cluewren" tests="1" failures="0" errors="1" skipped="0">
+  <testcase name="door#1" classname="Cluewren" time="0.500000"><error type="$($trial.reason)" message="$($trial.reason)"/></testcase>
+</testsuite>
+"@)
+        & $validate -Report $after -Xml $xml -RunId $run.runId -ExitCode $run.exitCode -ExpectedCases door
+    }
+    $run.counts.inconclusive = 1
+    $run.exitCode = 3
+    $trial.status = 'inconclusive'
+    $trial.reason = 'unknown'
+    $trial.items[-1].state = 'unknown'
+    & $check
+    $trial.items[-1].state = 'met'
+    Assert-Rejected 'unknown with every item met' $check
+    $trial.reason = 'satisfied'
+    Assert-Rejected 'inconclusive success' $check
+    $run.counts.inconclusive = 0
+    $run.counts.error = 1
+    $run.exitCode = 2
+    $trial.status = 'error'
+    $trial.reason = 'cleanup_error'
+    & $check
+    $trial.reason = 'mismatch'
+    Assert-Rejected 'error classified as a failed expectation' $check
+    $trial.reason = 'child_exit'
+    $trial.items[0].id = 'com1'
+    Assert-Rejected 'reserved item ID' $check
+    $trial.items[0].id = 'locked'
+    $trial.items = @()
+    Assert-Rejected 'empty items' $check
+}
+
 $broken = New-Report $true
 $fixed = New-Report $false
 $body = @"
@@ -58,6 +141,7 @@ if ($result.Expectation -cne 'open' -or ($result.ChangedSources -join ',') -cne 
 
 foreach ($edit in @(
     { $copy.counts.running = $false }
+    { $copy.attempts[0].items[0].id = 'no--gap' }
     { $copy.attempts[0].reason = @('mismatch') }
     { $copy.attempts[0].number = '1' }
     { $copy.suiteErrors = @('') }
@@ -124,4 +208,5 @@ Assert-Rejected 'same run' $pair
 $fixed | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
 & $success
 & $pair | Out-Null
+Test-OtherVerdicts
 Write-Output 'Checked report consistency and before/after comparison.'

@@ -72,7 +72,7 @@ Use UTF-8 without a byte order mark, at most 1 MiB per file and 16 MiB total. Pr
 
 Match `kitVersion` to your CLI build. A case has one initial check, up to 31 ordered prerequisites and one expectation. Use separate cases for branches. A period of silence cannot establish that something never happens.
 
-The [example harness](../examples/UnityRegression/CluewrenTests/chest-exit/harness.cs.txt) shows how the checks and input choices work together. The smaller [local-copy check](../examples/UnityRegression/CluewrenTests/local-copy/harness.cs.txt) needs no input. To use it, add the following case to the `cases` array and put its harness in `CluewrenTests/local-copy/harness.cs.txt`.
+The [example harness](../examples/UnityRegression/CluewrenTests/chest-exit/harness.cs.txt) shows how the checks and input choices work together. The smaller [local-copy check](../examples/UnityRegression/CluewrenTests/local-copy/harness.cs.txt) needs no input. The example already includes this case. To add it to your own suite, adapt the following entry for your `cases` array and put its harness in `CluewrenTests/local-copy/harness.cs.txt`.
 
 ```json
 {
