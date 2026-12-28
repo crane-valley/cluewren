@@ -57,6 +57,7 @@ public sealed class RegressionLeaseTests : IDisposable
     [InlineData("cancelled-failure")]
     [InlineData("refresh-failure")]
     [InlineData("malformed")]
+    [InlineData("missing-result")]
     public async Task Interrupted_or_invalid_initialization_reconciles_ownership_and_a_lost_finish_reply(string phase)
     {
         if (!OperatingSystem.IsWindows()) return;
@@ -90,9 +91,13 @@ public sealed class RegressionLeaseTests : IDisposable
             {
                 Assert.Equal(Reason.RefreshFailed, (await Assert.ThrowsAsync<TestError>(() => initialize)).Reason);
             }
-            else if (phase == "malformed")
+            else if (phase is "malformed" or "missing-result")
             {
-                await first.SendAsync(new { type = "response", id = acquire.GetProperty("id").GetInt64(), ok = true, result = 42 });
+                var request = acquire.GetProperty("id").GetInt64();
+                if (phase == "missing-result")
+                    await first.SendAsync(new { type = "response", id = request, ok = true });
+                else
+                    await first.SendAsync(new { type = "response", id = request, ok = true, result = 42 });
                 Assert.Equal(Reason.ProtocolError, (await Assert.ThrowsAsync<TestError>(() => initialize)).Reason);
             }
             else
@@ -102,6 +107,9 @@ public sealed class RegressionLeaseTests : IDisposable
             }
             shutdown = editor.DisposeAsync().AsTask();
             var finish = await Read(first, "finish");
+            var payload = finish.GetProperty("args").GetProperty("payload");
+            Assert.Equal(phase is "reloading" or "cancelled-failure" or "refresh-failure",
+                payload.TryGetProperty("interruptedRefresh", out var refreshFlag) && refreshFlag.GetBoolean());
             if (phase == "refresh-failure")
             {
                 await Refuse(finish, "editor_busy");
@@ -133,7 +141,7 @@ public sealed class RegressionLeaseTests : IDisposable
                     await shutdown.WaitAsync(timeout.Token);
                 }
             }
-            else if (phase == "malformed")
+            else if (phase is "malformed" or "missing-result")
             {
                 await Answer(first, finish, "notAcquired");
                 var failed = await Assert.ThrowsAsync<TestError>(() => shutdown.WaitAsync(timeout.Token));

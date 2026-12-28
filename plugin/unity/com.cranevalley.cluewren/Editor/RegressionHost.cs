@@ -26,7 +26,7 @@ namespace Cluewren.Editor
         {
             CompilationPipeline.compilationStarted += _ =>
             {
-                if (state.phase != "refreshing") return;
+                if (!TrackingImport) return;
                 state.compiling = true;
                 targets = new HashSet<string>(CompilationPipeline.GetAssemblies(AssembliesType.Editor).Select(a => a.name));
                 state.stable = 0;
@@ -34,15 +34,16 @@ namespace Cluewren.Editor
             };
             CompilationPipeline.compilationFinished += _ =>
             {
-                if (state.phase != "refreshing") return;
+                if (!TrackingImport) return;
                 state.compiling = false;
                 state.stable = 0;
                 Persist();
             };
             CompilationPipeline.assemblyCompilationFinished += (path, messages) =>
             {
-                if (state.phase != "refreshing") return;
-                if (messages.Any(m => m.type == CompilerMessageType.Error)) state.failure = "refresh_failed";
+                if (!TrackingImport) return;
+                if (state.failure.Length == 0 && messages.Any(m => m.type == CompilerMessageType.Error))
+                    state.failure = "refresh_failed";
                 string assembly = Path.GetFileNameWithoutExtension(path);
                 if (targets?.Contains(assembly) == true ||
                     CompilationPipeline.GetAssemblies(AssembliesType.Editor).Any(a => a.name == assembly))
@@ -127,8 +128,9 @@ namespace Cluewren.Editor
                     Persist();
                     Advertise("ready");
                 }
-                if (state.run.Length > 0 && (!Alive(state.parent, state.parentBorn) ||
-                    state.phase == "finishingRefresh" && Now >= RecoveryDeadline))
+                // A connected owner may still be reading its finish reply. CheckConnection
+                // enforces the resume deadline when disconnected and the heartbeat while connected.
+                if (state.run.Length > 0 && !Alive(state.parent, state.parentBorn))
                 {
                     Recover();
                     return;
@@ -551,17 +553,18 @@ namespace Cluewren.Editor
                         !state.releasePending && !state.playRequested && !EditorApplication.isPlaying &&
                         !EditorApplication.isPlayingOrWillChangePlaymode &&
                         state.phase != "starting" && state.phase != "stopping" && state.phase != "recovering" &&
-                        (state.phase != "refreshing" || Idle && (state.failure.Length > 0 || !state.refreshIssued ||
+                        (!TrackingImport || Idle && (state.failure.Length > 0 || !state.refreshIssued ||
                             state.imported && !state.compiling && state.editorCompilation != generation)), "editor_busy");
                     RestoreScene();
                     if (state.store.Length > 0)
                         Require(RegressionBaseline.DefaultStore() == state.store, "persistence_error");
                     // A pending import can still reload the domain after the reply is queued.
                     // Keep its original deadline and session so the same owner can repeat finish.
-                    state.failure = FinishFailure(state.failure, state.phase == "refreshing" && state.refreshIssued &&
+                    state.phase = FinishPhase(state.phase, Json.Bool(data, "interruptedRefresh", false));
+                    if (TrackingImport && state.refreshIssued) Volatile.Write(ref refreshing, true);
+                    state.failure = FinishFailure(state.failure, TrackingImport && state.refreshIssued &&
                         (Volatile.Read(ref importErrors) != 0 || EditorUtility.scriptCompilationFailed),
                         SessionState.GetBool(Restart, false));
-                    state.phase = FinishPhase(state.phase);
                     Persist();
                     var finished = Status(state.run, "finished");
                     if (state.failure.Length > 0) finished["failure"] = state.failure;

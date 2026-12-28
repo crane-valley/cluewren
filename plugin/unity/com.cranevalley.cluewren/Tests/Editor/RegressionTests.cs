@@ -13,17 +13,20 @@ namespace Cluewren.Tests
 {
     public sealed class RegressionTests
     {
-        [TestCase("refreshing", true)]
-        [TestCase("completed", true)]
-        [TestCase("finishingRefresh", true)]
-        [TestCase("acquired", false)]
-        [TestCase("ready", false)]
-        [TestCase("finishing", false)]
-        public void Only_a_finish_during_import_can_resume_after_losing_its_acknowledgement(string phase, bool resumes)
+        [TestCase("refreshing", true, true)]
+        [TestCase("completed", true, true)]
+        [TestCase("completed", false, false)]
+        [TestCase("finishingRefresh", true, true)]
+        [TestCase("finishingRefresh", false, true)]
+        [TestCase("acquired", true, false)]
+        [TestCase("ready", false, false)]
+        [TestCase("finishing", false, false)]
+        public void Only_a_finish_during_import_can_resume_after_losing_its_acknowledgement(string phase,
+            bool interruptedRefresh, bool resumes)
         {
-            var closing = RegressionHost.FinishPhase(phase);
+            var closing = RegressionHost.FinishPhase(phase, interruptedRefresh);
             Assert.AreEqual(resumes, RegressionHost.ResumesAfterReload(closing));
-            Assert.AreEqual(closing, RegressionHost.FinishPhase(closing));
+            Assert.AreEqual(closing, RegressionHost.FinishPhase(closing, interruptedRefresh));
         }
 
         [TestCase("", false, false, "")]

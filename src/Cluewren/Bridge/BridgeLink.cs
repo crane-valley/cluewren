@@ -353,10 +353,10 @@ public sealed class BridgeLink : IGameLink
         if (root.TryGetProperty("t", out var t) && t.ValueKind == JsonValueKind.Number &&
             t.TryGetDouble(out var time) && double.IsFinite(time))
             Interlocked.Exchange(ref _gameTime, BitConverter.DoubleToInt64Bits(time));
-        if (kind == "response" && root.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number &&
-            id.TryGetInt64(out var rid))
+        if (kind == "response")
         {
-            if (rid <= 0 || rid > Volatile.Read(ref _sentThrough))
+            if (!root.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.Number ||
+                !id.TryGetInt64(out var rid) || rid <= 0 || rid > Volatile.Read(ref _sentThrough))
                 throw new JsonException("Response outside the sent request range.");
             // The receive loop alone records replies, including ones that outlive their caller.
             _answeredThrough = Math.Max(_answeredThrough, rid);
@@ -371,8 +371,6 @@ public sealed class BridgeLink : IGameLink
                     Event?.Invoke(one);
             frame.Dispose();
         }
-        else if (kind == "response")
-            frame.Dispose();
         else if (!_messages.Writer.TryWrite(frame))
             frame.Dispose();
     }

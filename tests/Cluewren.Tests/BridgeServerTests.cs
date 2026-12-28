@@ -532,7 +532,9 @@ public sealed class BridgeServerTests : IDisposable
         Assert.Equal(2, await NextIdAsync(resumed));
         await resumed.SendAsync(new { type = "response", id = 2, ok = true, result = new { } });
         using var answer = await secondAnswer;
-        Assert.Equal(0, link.QueuedBytes);
+        using var drained = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        while (link.QueuedBytes != 0)
+            await Task.Delay(5, drained.Token);
     }
 
     [Theory]
@@ -553,6 +555,8 @@ public sealed class BridgeServerTests : IDisposable
 
     [Theory]
     [InlineData("type")]
+    [InlineData("absent")]
+    [InlineData("text-id")]
     [InlineData("negative")]
     [InlineData("ahead")]
     [InlineData("escape")]
@@ -580,6 +584,10 @@ public sealed class BridgeServerTests : IDisposable
             await plugin.Socket.SendAsync(frame, WebSocketMessageType.Text, false, default);
             await plugin.Socket.SendAsync(" "u8.ToArray(), WebSocketMessageType.Text, true, default);
         }
+        else if (source == "absent")
+            await plugin.SendAsync(new { type = "response", ok = true });
+        else if (source == "text-id")
+            await plugin.SendAsync(new { type = "response", id = "1", ok = true });
         else if (source is "negative" or "ahead")
             await plugin.SendAsync(new { type = "response", id = source == "negative" ? -1 : 2, ok = true });
         else if (source == "escape")

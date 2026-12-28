@@ -196,7 +196,9 @@ public sealed class UnityTestEditor : ITestEditor
             }, TimeSpan.FromSeconds(seconds), stop.Token);
             // A complete disconnect and resume can fit between two iterations of Watch.
             lock (_state) CheckLink();
-            return TestJson.Read<T>(TestJson.Utf8.GetBytes(answer.Result.GetRawText()), Reason.ProtocolError);
+            var result = answer.Result;
+            Require(result.ValueKind != JsonValueKind.Undefined, Reason.ProtocolError);
+            return TestJson.Read<T>(TestJson.Utf8.GetBytes(result.GetRawText()), Reason.ProtocolError);
         }
         catch (GameException e)
         {
@@ -378,7 +380,7 @@ public sealed class UnityTestEditor : ITestEditor
         // connection without shortening a slow finish on an uninterrupted connection.
         int generation = Volatile.Read(ref _link.Generation);
         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var reply = Request<FinishReply>("finish", new { }, attempt.Token, 60);
+        var reply = Request<FinishReply>("finish", new { interruptedRefresh = true }, attempt.Token, 60);
         while (!reply.IsCompleted && generation == Volatile.Read(ref _link.Generation))
             await Task.WhenAny(reply, Task.Delay(100));
         if (!reply.IsCompleted)

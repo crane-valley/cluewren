@@ -116,8 +116,11 @@ namespace Cluewren.Editor
         internal static bool ResumesAfterReload(string phase) =>
             phase == "starting" || phase == "stopping" || phase == "refreshing" || phase == "finishingRefresh";
 
-        internal static string FinishPhase(string phase) =>
-            phase == "refreshing" || phase == "completed" || phase == "finishingRefresh" ? "finishingRefresh" : "finishing";
+        internal static string FinishPhase(string phase, bool interruptedRefresh) =>
+            phase == "finishingRefresh" || interruptedRefresh && (phase == "refreshing" || phase == "completed")
+                ? "finishingRefresh" : "finishing";
+
+        bool TrackingImport => state.phase == "refreshing" || state.phase == "finishingRefresh";
 
         internal static string FinishFailure(string failure, bool importFailed, bool restartRequired) =>
             !string.IsNullOrEmpty(failure) ? failure : importFailed ? "refresh_failed" :
@@ -148,7 +151,7 @@ namespace Cluewren.Editor
                 return;
             }
             state.stable = 0;
-            if (state.phase == "refreshing" && state.refreshIssued)
+            if (TrackingImport && state.refreshIssued)
             {
                 Volatile.Write(ref refreshing, true);
                 // A compilation callback from the previous domain cannot complete in this one.
@@ -169,7 +172,8 @@ namespace Cluewren.Editor
 
         void Reload()
         {
-            if (state.phase == "refreshing" && Volatile.Read(ref importErrors) > 0) state.failure = "refresh_failed";
+            if (TrackingImport && state.failure.Length == 0 && Volatile.Read(ref importErrors) > 0)
+                state.failure = "refresh_failed";
             // A reload outside an expected transition can discard the only handle to a held input.
             try { state.releaseFailed |= !ReleaseInputs(); }
             catch (Exception) { state.releaseFailed = true; }
