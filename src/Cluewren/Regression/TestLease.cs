@@ -70,17 +70,26 @@ public sealed class TestLease : IDisposable
         }
     }
 
-    static TestAdvert? Find(LocalFolder adverts, ProjectScope project)
+    static bool ConfirmedGone(int pid)
+    {
+        try { return !Alive(pid, null); }
+        catch (TestError) { return false; }
+    }
+
+    static TestAdvert? Find(LocalFolder adverts, ProjectScope project, CancellationToken cancellation)
     {
         TestAdvert? found = null;
         int count = 0;
         foreach (var path in Directory.EnumerateFiles(adverts.Root, "*.json"))
         {
-            Require(++count <= 256, Reason.EditorBusy);
+            cancellation.ThrowIfCancellationRequested();
             string name = Path.GetFileName(path);
             if (!int.TryParse(Path.GetFileNameWithoutExtension(name), NumberStyles.None,
                     CultureInfo.InvariantCulture, out var pid) || pid <= 0 || FileName(pid) != name)
                 continue;
+            // A killed editor cannot remove its advert. Only a confirmed exit is safe to ignore.
+            if (ConfirmedGone(pid)) continue;
+            Require(++count <= 256, Reason.EditorBusy);
             TestAdvert? entry;
             try
             {
@@ -126,7 +135,7 @@ public sealed class TestLease : IDisposable
             Require(identity.User!.Equals(directory.GetAccessControl().GetOwner(typeof(SecurityIdentifier))), Reason.EditorBusy);
             directory.SetAccessControl(Rendezvous.OwnerOnlyDirectorySecurity());
             TestAdvert? editor;
-            while ((editor = Find(adverts, project)) == null)
+            while ((editor = Find(adverts, project, ct)) == null)
                 await Task.Delay(250, ct);
             // A clean release removes the invitation before Unity finishes its one-second settings check.
             long settleBy = Environment.TickCount64 + 2500;
@@ -134,7 +143,7 @@ public sealed class TestLease : IDisposable
                 Read<TestInvitation>(invites, FileName(editor.Pid)) == null)
             {
                 await Task.Delay(100, ct);
-                var next = Find(adverts, project);
+                var next = Find(adverts, project, ct);
                 if (next == null || (next with { State = editor.State }) != editor)
                     throw new TestError(Reason.EditorBusy);
                 editor = next;
@@ -143,7 +152,7 @@ public sealed class TestLease : IDisposable
                 ? "The dedicated editor could not verify its state. Inspect the saved project and restart the editor."
                 : "The dedicated editor is busy or recovering.");
             var result = new TestLease(editor, adverts, invites, runId, url, secret);
-            result.Locked(() => result.Publish(project));
+            result.Locked(() => result.Publish(project, ct));
             adverts = invites = null;
             return result;
         }
@@ -154,9 +163,9 @@ public sealed class TestLease : IDisposable
         }
     }
 
-    void Publish(ProjectScope scope)
+    void Publish(ProjectScope scope, CancellationToken ct)
     {
-        Require(Find(_adverts, scope) == Editor, Reason.EditorBusy);
+        Require(Find(_adverts, scope, ct) == Editor, Reason.EditorBusy);
         var current = Read<TestInvitation>(_invites, _name);
         if (current != null)
         {

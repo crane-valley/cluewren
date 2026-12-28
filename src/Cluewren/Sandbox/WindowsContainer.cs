@@ -103,13 +103,6 @@ public sealed class WindowsContainer : ISandboxProcess
         CloseHandle(job);
     }
 
-    static string SidOf(IntPtr sid)
-    {
-        if (!ConvertSidToStringSid(sid, out var text))
-            throw new Win32Exception();
-        return text;
-    }
-
     static IntPtr Profile(string name)
     {
         var result = CreateAppContainerProfile(name, name, name, IntPtr.Zero, 0, out var sid);
@@ -120,9 +113,8 @@ public sealed class WindowsContainer : ISandboxProcess
         return sid;
     }
 
-    static void Grant(string folder, string sid, FileSystemRights rights)
+    static void Grant(string folder, SecurityIdentifier identity, FileSystemRights rights)
     {
-        var identity = new SecurityIdentifier(sid);
         var info = new DirectoryInfo(folder);
         var security = info.GetAccessControl();
         foreach (FileSystemAccessRule rule in security.GetAccessRules(true, false, typeof(SecurityIdentifier)))
@@ -191,8 +183,9 @@ public sealed class WindowsContainer : ISandboxProcess
             var result = DeriveAppContainerSidFromAppContainerName(name, out var sid);
             if (result != 0)
                 throw new Win32Exception(result);
-            var identity = new SecurityIdentifier(SidOf(sid));
-            FreeSid(sid);
+            SecurityIdentifier identity;
+            try { identity = new SecurityIdentifier(sid); }
+            finally { FreeSid(sid); }
             foreach (var folder in new[] { Path.Combine(runFolder, "work"), runFolder })
             {
                 var info = new DirectoryInfo(folder);
@@ -259,10 +252,11 @@ public sealed class WindowsContainer : ISandboxProcess
             if (contained)
             {
                 sid = Profile(spec.ContainerName);
+                var identity = new SecurityIdentifier(sid);
                 // What the brain and the agent wrote for this run the child reads and loads; it writes only under work.
-                Grant(spec.RunFolder, SidOf(sid), FileSystemRights.ReadAndExecute);
+                Grant(spec.RunFolder, identity, FileSystemRights.ReadAndExecute);
                 Directory.CreateDirectory(spec.WorkFolder);
-                Grant(spec.WorkFolder, SidOf(sid), FileSystemRights.Modify);
+                Grant(spec.WorkFolder, identity, FileSystemRights.Modify);
             }
             job = NewJob(spec.MemoryLimitBytes, processes: 1);
             var uncapped = CapCpu(job);
@@ -478,9 +472,6 @@ public sealed class WindowsContainer : ISandboxProcess
 
     [DllImport("userenv.dll", CharSet = CharSet.Unicode)]
     static extern int DeleteAppContainerProfile(string name);
-
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool ConvertSidToStringSid(IntPtr sid, out string text);
 
     [DllImport("advapi32.dll")]
     static extern IntPtr FreeSid(IntPtr sid);

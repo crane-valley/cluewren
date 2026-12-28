@@ -324,6 +324,27 @@ public sealed class RegressionLeaseTests : IDisposable
     }
 
     [Fact]
+    public async Task Old_adverts_for_dead_editors_do_not_use_the_live_editor_limit()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var current = MakeAdvert();
+        using var scope = ProjectScope.ExactlyAt(_root);
+        var folder = Rendezvous.EditorsFolder(Folder);
+        for (int i = 0; i < 260; i++)
+        {
+            int pid = int.MaxValue - i;
+            File.WriteAllBytes(Path.Combine(folder, pid + ".json"),
+                JsonSerializer.SerializeToUtf8Bytes(current with { Pid = pid }, TestJson.Format));
+        }
+        using var timeout = new CancellationTokenSource(10000);
+        using var lease = await TestLease.Acquire(_root, scope, Guid.NewGuid(), "ws://127.0.0.1:51234",
+            Handshake.NewSecret(), timeout.Token);
+        lease.Verify();
+        Assert.Equal(current, lease.Editor);
+        Assert.Equal(261, Directory.GetFiles(folder, "*.json").Length);
+    }
+
+    [Fact]
     public async Task A_damaged_advert_can_be_ignored_only_when_its_process_is_gone()
     {
         if (!OperatingSystem.IsWindows()) return;
