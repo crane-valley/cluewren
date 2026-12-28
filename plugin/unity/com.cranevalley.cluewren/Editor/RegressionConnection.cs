@@ -23,7 +23,7 @@ namespace Cluewren.Editor
             public string refresh = "", scene = "", definition = "", failure = "";
             public long editorBorn, parentBorn, received, until;
             public int pid, parent, startedIn, stable;
-            public bool playRequested, refreshIssued, compiling, compiled, imported, releaseFailed;
+            public bool playRequested, refreshIssued, compiling, compiled, imported, releasePending, releaseFailed;
         }
 
         const string Record = "Cluewren.Regression.V1";
@@ -125,7 +125,7 @@ namespace Cluewren.Editor
             AssemblyReloadEvents.beforeAssemblyReload += Reload;
             Subscribe();
             if (state.run.Length == 0 || state.phase == "recovering" || state.phase == "blocked") return;
-            if (Now >= state.until ||
+            if (state.releasePending || state.releaseFailed || Now >= state.until ||
                 !(state.phase == "starting" || state.phase == "stopping" || state.phase == "refreshing"))
             {
                 recoverOnUpdate = true;
@@ -146,6 +146,10 @@ namespace Cluewren.Editor
 
         void Reload()
         {
+            // A reload outside an expected transition can discard the only handle to a held input.
+            try { state.releaseFailed |= !ReleaseInputs(); }
+            catch (Exception) { state.releaseFailed = true; }
+            Persist();
             if (client != null)
             {
                 var saved = client.SaveState();
@@ -171,7 +175,7 @@ namespace Cluewren.Editor
         void Quit()
         {
             quitting = true;
-            try { trial?.Freeze(); }
+            try { ReleaseInputs(); }
             finally
             {
                 try { EditorHost.RestoreStartScene(); }
@@ -369,6 +373,7 @@ namespace Cluewren.Editor
             nextCheck = Now + 500;
             startup = 3;
             startupSettings = lastError = null;
+            nextRecovery = 0;
             targets = null;
             Volatile.Write(ref refreshing, false);
             Interlocked.Exchange(ref importErrors, 0);

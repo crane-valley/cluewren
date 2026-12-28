@@ -16,7 +16,7 @@ namespace Cluewren.Editor
     {
         bool refreshing, recoverOnUpdate;
         string lastError, startupSettings;
-        long stableSince;
+        long stableSince, nextRecovery;
         HashSet<string> targets;
         int importErrors;
 
@@ -63,6 +63,17 @@ namespace Cluewren.Editor
                 if (state.phase == "recovering") { RestoreOrWait(); return; }
                 if (state.phase == "blocked" || (state.run.Length == 0 && SessionState.GetBool(Restart, false)))
                 {
+                    if (client != null) Disconnect();
+                    if (state.playRequested && Now >= nextRecovery)
+                    {
+                        nextRecovery = Now + 500;
+                        if (Stopped())
+                        {
+                            EditorHost.RestoreStartScene();
+                            state.playRequested = false;
+                            Persist();
+                        }
+                    }
                     Advertise("restartRequired");
                     return;
                 }
@@ -118,7 +129,11 @@ namespace Cluewren.Editor
             catch (Exception e)
             {
                 var problem = e is RegressionFailure ? e.Message : "profile_unavailable";
-                if (state.phase == "recovering") BlockRecovery();
+                if (state.phase == "recovering")
+                {
+                    if (Now >= state.until || e is RegressionFailure) BlockRecovery();
+                    else nextRecovery = Now + 500;
+                }
                 else if (problem == "baseline_changed") RestartRequired();
                 if (state.run.Length > 0 && state.failure.Length == 0)
                 {
@@ -172,7 +187,11 @@ namespace Cluewren.Editor
                 if (++state.stable >= 3)
                 {
                     Require(!EditorUtility.scriptCompilationFailed, "refresh_failed");
-                    if (state.compiling && (!state.compiled || state.startedIn == generation)) return;
+                    if (state.compiling && (!state.compiled || state.startedIn == generation))
+                    {
+                        state.stable = 0;
+                        return;
+                    }
                     ValidateSettings();
                     state.phase = "completed";
                     Persist();
@@ -195,6 +214,8 @@ namespace Cluewren.Editor
                 ValidateSettings();
                 Require(baseline.Registry == state.registry && baseline.Assemblies() == state.assemblies, "registry_mismatch");
                 Require(baseline.Persistence(state.trial) == state.saves, "persistence_error");
+                state.releasePending = true;
+                Persist();
                 trial = new RegressionTrial(baseline.Profile, baseline.Scene(state.scene), state.trial,
                     Json.ParseObject(state.definition));
                 state.phase = "held";
@@ -229,18 +250,26 @@ namespace Cluewren.Editor
             ValidateSettings();
         }
 
+        bool ReleaseInputs()
+        {
+            if (!state.releasePending) return true;
+            if (trial == null || !trial.Freeze()) return false;
+            state.releasePending = false;
+            return true;
+        }
+
         void Recover()
         {
             if (state.phase == "recovering" || state.phase == "blocked") return;
             if (state.run.Length == 0 || state.phase == "finishing") { Reset(); return; }
+            state.until = state.phase == "refreshing" ? Math.Max(state.until, Now + 30000) : Now + 30000;
             state.phase = "recovering";
-            state.until = Now + 30000;
-            try { state.releaseFailed |= trial != null && !trial.Freeze(); }
+            try { state.releaseFailed |= !ReleaseInputs(); }
             catch (Exception) { state.releaseFailed = true; }
             finally
             {
-                Persist();
-                Disconnect();
+                try { Persist(); }
+                finally { Disconnect(); }
             }
             Advertise("recovering");
         }
@@ -248,17 +277,22 @@ namespace Cluewren.Editor
         void BlockRecovery()
         {
             state.phase = "blocked";
-            Persist();
-            RestartRequired("Could not confirm input release or restoration.");
+            try { Persist(); }
+            finally { RestartRequired("Could not confirm input release or restoration."); }
         }
 
         void RestoreOrWait()
         {
-            if (Now >= state.until) { BlockRecovery(); return; }
+            if (Now < nextRecovery) return;
             EditorApplication.QueuePlayerLoopUpdate();
-            if (!Stopped()) return;
+            if (!Stopped())
+            {
+                if (Now >= state.until) BlockRecovery();
+                return;
+            }
             RestoreScene();
-            if (state.releaseFailed) { BlockRecovery(); return; }
+            state.playRequested = false;
+            if (state.releaseFailed || state.releasePending) { BlockRecovery(); return; }
             if (state.saves.Length > 0)
             {
                 var current = new RegressionBaseline();
@@ -391,9 +425,9 @@ namespace Cluewren.Editor
                 case "regression.freeze":
                     Require((state.phase == "held" || state.phase == "playing" || state.phase == "frozen") &&
                         id == state.trial && id.Length > 0 && trial != null, "invalid_result");
+                    Require(ReleaseInputs(), "gate_error");
                     state.phase = "frozen";
                     Persist();
-                    Require(trial.Freeze(), "gate_error");
                     if (!string.IsNullOrEmpty(trial.Failure)) throw new RegressionFailure(trial.Failure);
                     return Status(id, "frozen");
                 case "regression.stop":
@@ -401,7 +435,8 @@ namespace Cluewren.Editor
                     if (state.phase == "stopping" || state.phase == "restored") return Status(id, "accepted");
                     Require(state.phase == "prepared" || state.phase == "starting" || state.phase == "held" ||
                         state.phase == "playing" || state.phase == "frozen", "invalid_result");
-                    Require(trial == null || trial.Freeze(), "gate_error");
+                    Require(trial != null || state.phase == "prepared" || state.phase == "starting", "gate_error");
+                    Require(ReleaseInputs(), "gate_error");
                     StartChange(data, "stopping", 30);
                     return Status(id, "accepted");
                 case "regression.verify":
@@ -414,8 +449,10 @@ namespace Cluewren.Editor
                     Persist();
                     return new Map { ["baselineHash"] = state.baseline };
                 case "regression.finish":
-                    Require(!state.playRequested && !EditorApplication.isPlayingOrWillChangePlaymode &&
-                        state.phase != "starting" && state.phase != "stopping" && state.phase != "recovering", "editor_busy");
+                    Require(!state.releasePending && !state.playRequested && !EditorApplication.isPlayingOrWillChangePlaymode &&
+                        state.phase != "starting" && state.phase != "stopping" && state.phase != "recovering" &&
+                        (state.phase != "refreshing" || Idle && (state.failure.Length > 0 || !state.refreshIssued ||
+                            state.imported && (!state.compiling || state.startedIn != generation))), "editor_busy");
                     RestoreScene();
                     state.phase = "finishing";
                     Persist();

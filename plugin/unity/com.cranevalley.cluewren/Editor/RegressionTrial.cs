@@ -221,7 +221,7 @@ namespace Cluewren.Editor
             {
                 pending = null;
                 var reason = e is RegressionFailure ? e.Message : "invalid_result";
-                reported = reason == Failure;
+                reported |= reason == Failure;
                 client.RespondError(pendingId, reason);
             }
         }
