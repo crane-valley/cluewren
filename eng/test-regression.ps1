@@ -6,8 +6,8 @@ param(
     [string] $Unity = $env:CLUEWREN_UNITY,
     [string] $Cli = 'cluewren.exe',
     [string] $Case,
-    [ValidateRange(1, 100)][int] $Repeat = 1,
-    [ValidateRange(600, 86400)][int] $SuiteTimeoutSeconds
+    $Repeat = 1,
+    $SuiteTimeoutSeconds
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,18 +47,6 @@ public static class CluewrenInputDesktop {
     if (![CluewrenInputDesktop]::Available()) { throw 'Unlock the dedicated Windows desktop first.' }
 }
 
-function Assert-CluewrenPath([string] $Path, [string] $Suffix) {
-    if ($Path -notmatch '^[a-zA-Z]:\\' -or [IO.DriveInfo]::new($Path.Substring(0, 3)).DriveType -ne 'Fixed' -or
-        [IO.Path]::Combine($Path, $Suffix).Length -ge 260) {
-        throw 'Use short, local paths on fixed drives.'
-    }
-    for ($dir = [IO.DirectoryInfo]::new($Path); $dir; $dir = $dir.Parent) {
-        if ($dir.Exists -and ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw 'Choose a path without links or junctions.'
-        }
-    }
-}
-
 function Wait-CluewrenExit([Diagnostics.Process] $Process, [int] $Seconds) {
     $limit = [Environment]::TickCount64 + 1000L * $Seconds
     while (!$Process.WaitForExit(250)) {
@@ -67,7 +55,7 @@ function Wait-CluewrenExit([Diagnostics.Process] $Process, [int] $Seconds) {
     return $true
 }
 
-function Start-CluewrenProcess([string] $File, [string[]] $Arguments, [bool] $Redirect) {
+function New-CluewrenProcess([string] $File, [string[]] $Arguments, [bool] $Redirect) {
     $info = [Diagnostics.ProcessStartInfo]::new($File)
     $info.WorkingDirectory = $Project
     $info.UseShellExecute = $false
@@ -80,7 +68,9 @@ function Start-CluewrenProcess([string] $File, [string[]] $Arguments, [bool] $Re
         $info.StandardErrorEncoding = [Text.Encoding]::UTF8
     }
     foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
-    [Diagnostics.Process]::Start($info)
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo = $info
+    return $process
 }
 
 function Test-CluewrenStartupError([string] $Path, [ref] $Offset) {
@@ -108,12 +98,24 @@ try {
     $session = $null
     $brain = $null
     $code = 2
+    $out = $err = $null
     $confirmed = $false
     $shutdownUntil = 0L
     $publish = $false
     try {
         if ($args.Count -or [string]::IsNullOrWhiteSpace($Project) -or [string]::IsNullOrWhiteSpace($Results)) {
             throw 'Specify -Project and -Results, and check the script arguments.'
+        }
+        if ([string]$Repeat -notmatch '^[0-9]{1,5}$' -or [int]$Repeat -lt 1 -or [int]$Repeat -gt 100) {
+            throw 'Specify -Repeat from 1 to 100.'
+        }
+        $Repeat = [int]$Repeat
+        if ($PSBoundParameters.ContainsKey('SuiteTimeoutSeconds')) {
+            if ([string]$SuiteTimeoutSeconds -notmatch '^[0-9]{1,5}$' -or
+                [int]$SuiteTimeoutSeconds -lt 600 -or [int]$SuiteTimeoutSeconds -gt 86400) {
+                throw 'Specify -SuiteTimeoutSeconds from 600 to 86400.'
+            }
+            $SuiteTimeoutSeconds = [int]$SuiteTimeoutSeconds
         }
         Assert-CluewrenDesktop
         $Project = (Resolve-Path -LiteralPath $Project).Path
@@ -138,8 +140,9 @@ try {
         if ($Results.StartsWith($Project.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) -or
             (Test-Path -LiteralPath $Results)) { throw 'Use a new job directory outside the game.' }
         $tempName = 'x' * 32 + '.tmp'
-        Assert-CluewrenPath $Project ('.cluewren\runs\' + 'x' * 36 + '\' + $tempName)
-        Assert-CluewrenPath $Results ('ready\stop-' + 'x' * 36)
+        $checkPath = Join-Path $PSScriptRoot 'assert-regression-path.ps1'
+        & $checkPath $Project ('.cluewren\runs\' + 'x' * 36 + '\' + $tempName)
+        & $checkPath $Results ('ready\stop-' + 'x' * 36)
         $lock = Join-Path $Project 'Temp/UnityLockfile'
         if (Test-Path -LiteralPath $lock -PathType Leaf) {
             try { [IO.File]::Open($lock, 'Open', 'Read', 'None').Dispose() }
@@ -154,7 +157,8 @@ try {
         $log = Join-Path $Results 'editor.log'
         $xml = Join-Path $Results 'junit.unverified'
 
-        $brain = Start-CluewrenProcess $executable @('test', '--project', $Project, '--list') $true
+        $brain = New-CluewrenProcess $executable @('test', '--project', $Project, '--list') $true
+        if (!$brain.Start()) { throw 'Cannot start the CLI to list test cases.' }
         $ids = $brain.StandardOutput.ReadToEndAsync()
         $errors = $brain.StandardError.ReadToEndAsync()
         if (!(Wait-CluewrenExit $brain 60) -or
@@ -193,7 +197,8 @@ try {
 
         $editorArgs = @('-projectPath', $Project, '-CluewrenConnect', '-CluewrenRegression',
             '-CluewrenLaunchId', $launch, '-CluewrenReadyDir', $readyDir, '-logFile', $log)
-        $session = Start-CluewrenProcess $editor $editorArgs $false
+        $session = New-CluewrenProcess $editor $editorArgs $false
+        if (!$session.Start()) { throw 'Cannot start the editor.' }
         $offset = 0L
         $until = [Environment]::TickCount64 + 900000
         while (!(Test-Path -LiteralPath $signal)) {
@@ -218,7 +223,8 @@ try {
             $ready.born -ne $born) { throw 'The editor did not confirm this launch.' }
         $confirmed = $true
 
-        $brain = Start-CluewrenProcess $executable $testArgs $true
+        $brain = New-CluewrenProcess $executable $testArgs $true
+        if (!$brain.Start()) { throw 'Cannot start the CLI.' }
         $out = $brain.StandardOutput.ReadToEndAsync()
         $err = $brain.StandardError.ReadToEndAsync()
         $timedOut = !(Wait-CluewrenExit $brain ($watchdog + 180))
@@ -258,8 +264,15 @@ try {
                     $brain.Kill($true)
                     if (!$brain.WaitForExit(10000)) { throw 'CLI did not exit.' }
                 }
+                if ($null -ne $out -and $null -ne $err -and !$publish) {
+                    $path = [IO.Path]::Combine($Results, 'cli.log')
+                    if (![IO.File]::Exists($path) -and
+                        [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($out, $err), 5000)) {
+                        [IO.File]::WriteAllText($path, $out.Result + $err.Result)
+                    }
+                }
             }
-            catch { [Console]::Error.WriteLine('Cannot confirm CLI shutdown.'); $publish = $false }
+            catch { [Console]::Error.WriteLine('Cannot confirm CLI shutdown or save its output.'); $publish = $false }
             finally { $brain.Dispose() }
         }
         if ($null -ne $session) {
