@@ -22,6 +22,7 @@ namespace Cluewren.Editor
             public string previous = "", previousGuid = "", registry = "", baseline = "", assemblies = "", saves = "";
             public string refresh = "", scene = "", definition = "", failure = "";
             public string inputs = "", mutable = "";
+            public string[] missingMeta;
             public long editorBorn, parentBorn, received, until, importStart;
             public int pid, parent, startedIn, stable, editorCompilation;
             public bool playRequested, refreshIssued, compiling, imported, releasePending, releaseFailed, verificationFailed;
@@ -135,7 +136,11 @@ namespace Cluewren.Editor
                 return;
             }
             state.stable = 0;
-            if (state.phase == "refreshing" && state.refreshIssued) state.imported = true;
+            if (state.phase == "refreshing" && state.refreshIssued)
+            {
+                Volatile.Write(ref refreshing, true);
+                state.imported = true;
+            }
             Persist();
         }
 

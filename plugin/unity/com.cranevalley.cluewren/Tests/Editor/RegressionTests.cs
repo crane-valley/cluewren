@@ -1,6 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+using Object = UnityEngine.Object;
 using Cluewren.Editor;
 using Microsoft.Win32;
 using NUnit.Framework;
@@ -121,6 +125,63 @@ namespace Cluewren.Tests
             Assert.That(RegressionBaseline.EditorAnalyticsEntry(managed, null, false), Is.False);
             Assert.That(RegressionBaseline.EditorAnalyticsEntry(managed + ".save", analytics, false), Is.False);
             Assert.That(RegressionBaseline.EditorAnalyticsEntry(Path.Combine(analytics, "Progress"), analytics, true), Is.False);
+        }
+
+        [Test]
+        public void Import_checks_existing_metadata_and_remembers_what_Unity_can_generate()
+        {
+            string root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
+            try
+            {
+                string source = Path.Combine(root, "New.cs");
+                File.WriteAllText(source, "class New {}");
+                File.WriteAllText(Path.Combine(root, "Old.asmref"), "{}");
+                string metadata = Path.Combine(root, "Old.asmref.meta");
+                File.WriteAllText(metadata, "first");
+                var missing = new List<string>();
+                var before = new Dictionary<string, string>();
+                RegressionBaseline.AddInputs(root, "Assets", before, missing);
+                CollectionAssert.AreEqual(new[] { "Assets/New.cs.meta" }, missing);
+                File.WriteAllText(metadata, "other");
+                File.WriteAllText(source + ".meta", "generated");
+                var after = new Dictionary<string, string>();
+                missing.Clear();
+                RegressionBaseline.AddInputs(root, "Assets", after, missing);
+                Assert.IsEmpty(missing);
+                Assert.AreEqual(before["Assets/New.cs"], after["Assets/New.cs"]);
+                Assert.AreNotEqual(before["Assets/Old.asmref.meta"], after["Assets/Old.asmref.meta"]);
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
+        [Test]
+        public void The_baseline_covers_original_components_on_inactive_prefab_children()
+        {
+            string path = AssetDatabase.GenerateUniqueAssetPath("Assets/Regression-" + Guid.NewGuid().ToString("N") + ".prefab");
+            var root = new GameObject("Root");
+            try
+            {
+                var child = new GameObject("Child");
+                child.transform.SetParent(root.transform);
+                child.SetActive(false);
+                child.AddComponent<BoxCollider>();
+                var prefab = PrefabUtility.SaveAsPrefabAsset(root, path);
+                var originals = RegressionBaseline.Originals(path).ToArray();
+                var collider = prefab.GetComponentInChildren<BoxCollider>(true);
+                CollectionAssert.Contains(originals, collider);
+                CollectionAssert.Contains(originals, collider.gameObject);
+                string before = RegressionBaseline.MutableHash(originals);
+                collider.size = Vector3.one * 2;
+                if (EditorUtility.IsDirty(collider))
+                    Assert.Throws<RegressionFailure>(() => RegressionBaseline.MutableHash(originals));
+                else
+                    Assert.AreNotEqual(before, RegressionBaseline.MutableHash(originals));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                AssetDatabase.DeleteAsset(path);
+            }
         }
 
         [Test]

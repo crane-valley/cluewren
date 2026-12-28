@@ -138,22 +138,26 @@ namespace Cluewren.Editor
         }
 
         // A disk edit that races the import must not be credited to the already-loaded assemblies.
-        internal static string RefreshStamp()
+        internal static string RefreshStamp(out string[] missingMeta) => HashEntries(CompileInputs(out missingMeta));
+
+        static bool ProjectPackage(PackageInfo package) =>
+            package.source != UnityEditor.PackageManager.PackageSource.BuiltIn &&
+            !(package.name.StartsWith("com.unity.", StringComparison.Ordinal) &&
+                package.source == UnityEditor.PackageManager.PackageSource.Registry);
+
+        static Dictionary<string, string> CompileInputs(out string[] missingMeta)
         {
             var entries = new Dictionary<string, string>(StringComparer.Ordinal);
             // A pre-import compilation graph still lists removed scripts and omits new ones.
-            AddInputs("Assets", "Assets", entries);
-            foreach (var package in PackageInfo.GetAllRegisteredPackages())
-            {
-                if (package.source == UnityEditor.PackageManager.PackageSource.BuiltIn ||
-                    package.name.StartsWith("com.unity.", StringComparison.Ordinal) &&
-                    package.source == UnityEditor.PackageManager.PackageSource.Registry) continue;
-                AddInputs(package.resolvedPath, package.assetPath, entries);
-            }
-            return HashEntries(entries);
+            var missing = new List<string>();
+            AddInputs("Assets", "Assets", entries, missing);
+            foreach (var package in PackageInfo.GetAllRegisteredPackages().Where(ProjectPackage))
+                AddInputs(package.resolvedPath, package.assetPath, entries, missing);
+            missingMeta = missing.ToArray();
+            return entries;
         }
 
-        static void AddInputs(string directory, string relative, IDictionary<string, string> entries)
+        internal static void AddInputs(string directory, string relative, IDictionary<string, string> entries, List<string> missing)
         {
             CheckPath(directory);
             foreach (string path in Directory.EnumerateFileSystemEntries(directory))
@@ -162,7 +166,7 @@ namespace Cluewren.Editor
                 if (name.StartsWith(".", StringComparison.Ordinal) || name.EndsWith("~", StringComparison.Ordinal)) continue;
                 string key = relative + "/" + name;
                 if (Directory.Exists(path))
-                    AddInputs(path, key, entries);
+                    AddInputs(path, key, entries, missing);
                 else
                 {
                     switch (Path.GetExtension(name).ToLowerInvariant())
@@ -173,6 +177,8 @@ namespace Cluewren.Editor
                         case ".rsp":
                         case ".dll":
                             entries.Add(key, FileDigest(path));
+                            if (File.Exists(path + ".meta")) entries.Add(key + ".meta", FileDigest(path + ".meta"));
+                            else missing.Add(key + ".meta");
                             break;
                     }
                 }
@@ -188,27 +194,51 @@ namespace Cluewren.Editor
         }
 
         Object[] mutable;
+        string[] dependencies;
 
         static IEnumerable<string> Dependencies(RegressionScene scene) =>
             AssetDatabase.GetDependencies(scene.Path, true).Append(scene.Path)
                 .Where(path => path != "Resources/unity_builtin_extra" && path != "Library/unity default resources")
                 .Distinct();
 
-        internal string MutableAssets()
+        internal static IEnumerable<Object> Originals(string path)
         {
-            mutable ??= scenes.SelectMany(Dependencies).Distinct()
-                .Where(path => !path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
-                .SelectMany(AssetDatabase.LoadAllAssetsAtPath)
-                .Where(asset => asset is Material || asset is ScriptableObject)
-                .Concat(profile.AdditionalAssets()).Distinct().ToArray();
+            foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(path))
+                if (asset is Material || asset is ScriptableObject) yield return asset;
+            if (!path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) yield break;
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            Require(prefab != null, "baseline_changed");
+            foreach (var component in prefab.GetComponentsInChildren<Component>(true))
+            {
+                Require(component != null, "baseline_changed");
+                if (component is Transform) yield return component.gameObject;
+                yield return component;
+            }
+        }
+
+        internal static string MutableHash(IEnumerable<Object> assets)
+        {
             var values = new Dictionary<string, string>();
-            foreach (var asset in mutable) CollectAsset(asset, values);
+            foreach (var asset in assets) CollectAsset(asset, values);
             return HashEntries(values);
         }
 
-        static void CollectScene(RegressionScene scene, IDictionary<string, string> entries, bool checkShaders, long importStart)
+        internal string MutableAssets()
         {
-            foreach (var path in Dependencies(scene))
+            if (mutable == null)
+            {
+                var additional = profile.AdditionalAssets().ToArray();
+                dependencies = scenes.SelectMany(Dependencies).Concat(additional.Select(AssetDatabase.GetAssetPath))
+                    .Distinct().ToArray();
+                mutable = dependencies.Where(path => !path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
+                    .SelectMany(Originals).Concat(additional).Distinct().ToArray();
+            }
+            return MutableHash(mutable);
+        }
+
+        void CollectDependencies(IDictionary<string, string> entries, bool checkShaders, long importStart)
+        {
+            foreach (var path in dependencies)
             {
                 string physical = Physical(path);
                 if (checkShaders)
@@ -250,11 +280,20 @@ namespace Cluewren.Editor
             name.StartsWith("Unity.", StringComparison.Ordinal) || name.StartsWith("UnityEngine", StringComparison.Ordinal) ||
             name.StartsWith("UnityEditor", StringComparison.Ordinal);
 
+        static bool ProjectAssembly(UnityEditor.Compilation.Assembly assembly)
+        {
+            if (!Platform(assembly.name) || assembly.sourceFiles.Any(f => f.StartsWith("Assets/", StringComparison.Ordinal)))
+                return true;
+            var path = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly.name);
+            var package = string.IsNullOrEmpty(path) ? null : PackageInfo.FindForAssetPath(path);
+            return package != null && ProjectPackage(package);
+        }
+
         internal string Assemblies()
         {
             var result = new Dictionary<string, string>();
             var targets = new HashSet<string>(CompilationPipeline.GetAssemblies(AssembliesType.Editor)
-                .Where(a => !Platform(a.name) || a.sourceFiles.Any(f => f.StartsWith("Assets/", StringComparison.Ordinal)))
+                .Where(ProjectAssembly)
                 .Select(a => a.name));
             foreach (var assembly in Loaded())
             {
@@ -274,7 +313,8 @@ namespace Cluewren.Editor
             return HashEntries(result);
         }
 
-        internal Map Snapshot(bool shaders, string settings, long importStart = long.MaxValue)
+        internal Map Snapshot(bool shaders, string settings, long importStart = long.MaxValue,
+            string beforeImport = null, string[] missingMeta = null)
         {
             CheckEdit();
             Require(profile.Stateless, "profile_unavailable");
@@ -292,7 +332,7 @@ namespace Cluewren.Editor
             foreach (var assembly in CompilationPipeline.GetAssemblies(AssembliesType.Editor))
             {
                 bool adapter = assembly.name == hook || getters.Contains(assembly.name);
-                if (!adapter && Platform(assembly.name) && !assembly.sourceFiles.Any(f => f.StartsWith("Assets/", StringComparison.Ordinal)))
+                if (!adapter && !ProjectAssembly(assembly))
                     continue;
                 var definition = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly.name);
                 foreach (string source in assembly.sourceFiles.Append(definition))
@@ -307,11 +347,16 @@ namespace Cluewren.Editor
                 }
             }
             Require(hookSources.Count > 0 && getterSources.Count > 0, "baseline_changed");
-            foreach (var scene in scenes) CollectScene(scene, entries, shaders, importStart);
             entries["mutable"] = MutableAssets();
+            CollectDependencies(entries, shaders, importStart);
+            var inputs = CompileInputs(out _);
+            entries["inputs"] = HashEntries(inputs);
             if (shaders)
-                foreach (var path in mutable.Select(AssetDatabase.GetAssetPath).Distinct())
-                    CheckImport(path);
+            {
+                // Unity creates metadata for new scripts during import. All existing metadata must match.
+                foreach (string name in missingMeta ?? Array.Empty<string>()) inputs.Remove(name);
+                Require(HashEntries(inputs) == beforeImport, "refresh_failed");
+            }
             entries["sources"] = HashEntries(sources);
             return new Map
             {

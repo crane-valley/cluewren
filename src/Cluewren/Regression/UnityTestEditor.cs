@@ -219,7 +219,9 @@ public sealed class UnityTestEditor : ITestEditor
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(seconds));
         long until = Environment.TickCount64 + seconds * 1000L;
-        lock (_state) _transitionUntil = until;
+        // A start that reaches its deadline can still be reloading when recovery asks Unity to stop.
+        // Reserve that window up front so Watch cannot expire the session before the finally block.
+        lock (_state) _transitionUntil = action == "start" ? until + 30000 : until;
         bool complete = false;
         bool CanPoll(TestError error) => error.Reason == Reason.ConnectionError && _link.Closed == null &&
             !Lost.IsCancellationRequested && !limit.IsCancellationRequested;
@@ -241,13 +243,15 @@ public sealed class UnityTestEditor : ITestEditor
                 }
                 catch (TestError e) when (CanPoll(e))
                 {
-                    // The acknowledgement can be lost when Unity starts a domain reload.
+                    // A slow main thread or a reload can lose the acknowledgement. BridgeLink maps
+                    // per-request timeouts to a disconnect, so poll status until the phase deadline.
                 }
             }
             await Send();
             while (true)
             {
                 await Task.Delay(100, ct);
+                Require(_link.Closed == null && !Lost.IsCancellationRequested, Reason.ConnectionError);
                 if (_link.Suspended) continue;
                 Status result;
                 try { result = await Request<Status>("status", new { id, action }, ct, 3); }
@@ -280,10 +284,8 @@ public sealed class UnityTestEditor : ITestEditor
         }
         finally
         {
-            // A cancelled start can still be reloading when recovery asks the editor to stop.
             if (!complete)
-                lock (_state) _transitionUntil = action == "start" ? Environment.TickCount64 + 30000 :
-                    Math.Min(until, Environment.TickCount64 + 30000);
+                lock (_state) _transitionUntil = Math.Min(_transitionUntil, Environment.TickCount64 + 30000);
         }
     }
 

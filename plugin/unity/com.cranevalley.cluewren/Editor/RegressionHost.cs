@@ -50,16 +50,14 @@ namespace Cluewren.Editor
                 state.stable = 0;
                 Persist();
             };
-            Application.logMessageReceived += (_, __, type) =>
+            EditorApplication.playModeStateChanged += change =>
             {
-                if (state.phase != "refreshing" || !state.refreshIssued || !EditorApplication.isUpdating ||
-                    (type != LogType.Error && type != LogType.Exception)) return;
-                state.failure = "refresh_failed";
-                Persist();
+                if (change == PlayModeStateChange.ExitingPlayMode && state.playRequested)
+                    CheckOriginalAssets(atExit: true);
             };
             Application.logMessageReceivedThreaded += (_, __, type) =>
             {
-                if (Volatile.Read(ref refreshing) && (type == LogType.Error || type == LogType.Exception))
+                if (Volatile.Read(ref refreshing) && (type == LogType.Error || type == LogType.Exception || type == LogType.Assert))
                     Interlocked.Increment(ref importErrors);
             };
         }
@@ -159,7 +157,12 @@ namespace Cluewren.Editor
                     if (Now >= state.until || e is RegressionFailure) BlockRecovery();
                     else nextRecovery = Now + 500;
                 }
-                else if (problem == "baseline_changed") RestartRequired();
+                else if (state.phase == "stopping" || problem == "baseline_changed" || problem == "persistence_error")
+                {
+                    state.verificationFailed |= state.trial.Length > 0;
+                    Persist();
+                    RestartRequired("The game, its save state or the restored editor changed.");
+                }
                 if (state.run.Length > 0 && state.failure.Length == 0)
                 {
                     state.failure = problem;
@@ -190,7 +193,7 @@ namespace Cluewren.Editor
                 if (!state.refreshIssued)
                 {
                     state.importStart = DateTime.UtcNow.Ticks;
-                    state.inputs = RegressionBaseline.RefreshStamp();
+                    state.inputs = RegressionBaseline.RefreshStamp(out state.missingMeta);
                     state.refreshIssued = true;
                     Persist();
                     Volatile.Write(ref refreshing, true);
@@ -202,7 +205,6 @@ namespace Cluewren.Editor
                     catch (Exception) { state.failure = "refresh_failed"; }
                     finally
                     {
-                        Volatile.Write(ref refreshing, false);
                         if (Volatile.Read(ref importErrors) != 0) state.failure = "refresh_failed";
                         Persist();
                     }
@@ -222,6 +224,8 @@ namespace Cluewren.Editor
                         return;
                     }
                     ValidateSettings();
+                    Volatile.Write(ref refreshing, false);
+                    Require(Volatile.Read(ref importErrors) == 0, "refresh_failed");
                     state.phase = "completed";
                     Persist();
                 }
@@ -231,12 +235,13 @@ namespace Cluewren.Editor
             {
                 if (!state.playRequested)
                 {
-                    Require(EditorHost.PrepareStartScene(state.scene), "registry_mismatch");
+                    Require(generation == state.startedIn && EditorHost.PrepareStartScene(state.scene), "registry_mismatch");
                     state.playRequested = true;
                     Persist();
                     EditorApplication.EnterPlaymode();
                     return;
                 }
+                Require(generation <= state.startedIn + 1, "registry_mismatch");
                 if (generation == state.startedIn || !EditorApplication.isPlaying || !Idle) return;
                 if (baseline == null) baseline = new RegressionBaseline();
                 if (!baseline.Profile.ReadyAndHeld) return;
@@ -263,11 +268,9 @@ namespace Cluewren.Editor
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isPlaying)
             {
+                if (state.playRequested && EditorApplication.isPlaying) CheckOriginalAssets();
                 if (state.playRequested && EditorApplication.isPlayingOrWillChangePlaymode)
-                {
-                    if (EditorApplication.isPlaying) CheckOriginalAssets();
                     EditorApplication.ExitPlaymode();
-                }
                 return false;
             }
             return Idle;
@@ -292,9 +295,9 @@ namespace Cluewren.Editor
             return true;
         }
 
-        void CheckOriginalAssets()
+        void CheckOriginalAssets(bool atExit = false)
         {
-            if (checkedAssets) return;
+            if (checkedAssets && !atExit) return;
             // Exiting play mode can discard a modified in-memory asset before the Edit Mode check sees it.
             checkedAssets = true;
             try
@@ -408,8 +411,8 @@ namespace Cluewren.Editor
             bool stopping = op == "regression.status" && Json.Str(data, "action") == "stop";
             bool cleanup = stopping || op == "regression.freeze" || op == "regression.stop" ||
                 op == "regression.verify" || op == "regression.finish";
-            if (!cleanup && SessionState.GetBool(Restart, false)) throw new RegressionFailure("baseline_changed");
             if (!cleanup && state.failure.Length > 0) throw new RegressionFailure(state.failure);
+            if (!cleanup && SessionState.GetBool(Restart, false)) throw new RegressionFailure("baseline_changed");
 
             switch (op)
             {
@@ -446,8 +449,8 @@ namespace Cluewren.Editor
                     Require(state.phase == "completed", "invalid_result");
                     ValidateSettings();
                     baseline = new RegressionBaseline();
-                    var snapshot = baseline.Snapshot(true, state.settings, state.importStart);
-                    Require(state.inputs == RegressionBaseline.RefreshStamp(), "refresh_failed");
+                    var snapshot = baseline.Snapshot(true, state.settings, state.importStart, state.inputs, state.missingMeta);
+                    state.missingMeta = null;
                     state.registry = baseline.Registry;
                     state.baseline = Json.Str(snapshot, "baselineHash");
                     state.assemblies = baseline.Assemblies();
