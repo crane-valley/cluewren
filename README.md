@@ -53,6 +53,24 @@ The plugin connects out to the Cluewren process (the brain) on the same machine 
    Use Cluewren to verify that the door opens with the red key.
    ```
 
+### Play a built Unity game
+
+A run can play a built game in place of the editor. This is tested with Unity builds that use the Mono scripting backend. Unity IL2CPP builds and built Godot and Unreal games are untested.
+
+1. With the plugin installed in the project, add `CLUEWREN_PLAYTEST` to Scripting Define Symbols in Project Settings > Player, then build the game for Windows. It does not have to be a Development build. A build without the define contains none of the plugin's runtime, and the flags below do nothing in it. The build holds the project's local folder path, so remove the define before you build a game you give to others.
+2. Close the project's editor. While the editor and the game are both open, a run takes the one that announced itself last.
+3. Start the game with the connect flag:
+   ```powershell
+   .\MyGame.exe -CluewrenConnect -CluewrenConnectTimeout=0
+   ```
+   - `-CluewrenConnect` lets a run take the game. Without it the game never connects.
+   - `-CluewrenConnectTimeout=<seconds>` is how long the game waits for a run before it exits (default 120; 0 waits without limit).
+   - `-CluewrenMap=<scene>` starts the game in that scene of the build (a name, path or build index) instead of the first one. A restart reopens the scene the game was started in.
+   - `-CluewrenProject=<folder>` is the full path of the game's project folder. Pass it when the project is not where it was when the game was built (the build was made on another machine, or the project was moved).
+4. Ask your agent as in step 6 above, in the project's folder, or use `cluewren run` (see [Commands](#commands)).
+
+The project folder has to be on the same machine: the agent reads the game's code there, and the run keeps its files in the project's `.cluewren` folder. A built game does not write the project as text (`.cluewren\export`); the run uses what the editor last wrote there, if anything.
+
 ### Build from source
 
 ```bash
@@ -67,7 +85,7 @@ This requires the .NET 10 SDK. The binary is `src/Cluewren/bin/Release/net10.0/c
 - `cluewren connect claude|codex [--remove]`: set up your agent (`--remove` takes it out)
 - `cluewren connect codex --approve-tools`: set up Codex and write `default_tools_approval_mode = "approve"` so Codex calls Cluewren's tools without asking
 - `cluewren mcp`: the MCP server your agent starts
-- `cluewren run <run folder> [seconds] [--project <folder>]`: play `<run folder>/harness.cs` once, without an agent (default 30 seconds; `--project` specifies the game project folder)
+- `cluewren run <run folder> [seconds] [--project <folder>]`: play `<run folder>/harness.cs` once, without an agent (default 30 seconds; `--project` specifies the game project folder). It prints the result and leaves the traces in `<run folder>/work`; it writes no `report.json`, which only an agent's run has
 - `cluewren --version`: this build's version
 - `cluewren --help`: the usage text
 
@@ -118,7 +136,7 @@ For the threat model, verification steps and hardening guidance, see [SECURITY.m
 ## Files and uninstall
 
 Files written outside the game project:
-- `%LOCALAPPDATA%\Cluewren\`: `keys.env` if created (plain text, protected by the folder's access list giving the current user only); `editors\` (adverts, present while an editor with the plugin is open); `invites\` (present while a run is active).
+- `%LOCALAPPDATA%\Cluewren\`: `keys.env` if created (plain text, protected by the folder's access list giving the current user only); `editors\` (adverts, present while an editor with the plugin, or a game started with its connect flag, is open); `invites\` (present while a run is active).
 - `%LOCALAPPDATA%\Cluewren-child\v2\<version>\`: a copy of the child runtime per version.
 - The files `connect` writes (see Quick start step 3).
 

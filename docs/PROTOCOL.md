@@ -434,6 +434,12 @@ Unreal reports `export_state` on session start and status. The brain polls while
 export when the editor reports `ready` and the summary exists. On `unavailable` or timeout it proceeds without the
 export. A standalone Unreal game reports `unavailable`.
 
+Without `export_state` (Unity, Godot, and Unreal plugins that send none) the brain takes a summary.txt that is there and
+otherwise waits up to 90 s for it. On Unreal one that was there before the session start counts only if it was written
+again since; else the run goes on without it. The brain does not wait for a Unity or Unreal game that runs without the
+editor (host "game" in the hello), as only the editor writes the export there. It waits for a Godot game, which writes
+the summary itself after the welcome.
+
 Failure statuses:
 
 ```text
@@ -503,7 +509,12 @@ Command-line flags that make a game or batch process advertise and connect:
 ```text
 Unity, Unreal   -CluewrenConnect, -CluewrenConnectTimeout=<s>, -CluewrenMap=<level>
 Unity           -CluewrenEditMode (with -CluewrenConnect: stay in edit mode, do not enter play mode)
+Unity           -CluewrenProject=<folder> (a built game, with -CluewrenConnect: the folder of its project)
 Godot           --cluewren-connect, --cluewren-connect-timeout=<s>, --cluewren-map=<level> (after "--")
 ```
+
+A built Unity game advertises the folder its project was in when it was built. When that folder is not on this machine
+it advertises none, and no run takes it. -CluewrenProject gives the folder in its place. It only says which project the
+game is of: the brain admits the game when that folder is the run's project, as it does any other (see The handshake).
 
 The URL never comes from a flag: only from the invite.

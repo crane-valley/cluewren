@@ -51,14 +51,14 @@ sealed class FakeEditor : IAsyncDisposable
     }
 
     public static async Task<FakeEditor> StartAsync(Action<string>? prepare = null, bool exported = true, string engine = "unity",
-        Func<string?, string?>? exportState = null)
+        Func<string?, string?>? exportState = null, string host = "editor")
     {
         var project = Directory.CreateTempSubdirectory("cluewren-project").FullName;
         if (exported)
             Export(project);
         prepare?.Invoke(project);
         var server = await BridgeServer.StartAsync(Secret, ProjectScope.Related(project));
-        var plugin = await FakePlugin.ConnectAsync(server.Url, Secret, project, engine: engine);
+        var plugin = await FakePlugin.ConnectAsync(server.Url, Secret, project, engine: engine, host: host);
         var link = await server.NextLinkAsync();
         return new FakeEditor(server, plugin, link, project, exportState);
     }
@@ -174,10 +174,12 @@ public class PlaytestRunTests
             Assert.Contains(folder, instructions);
     }
 
-    [Fact]
-    public async Task Opening_a_run_waits_for_the_export_summary_in_the_dot_folder()
+    [Theory]
+    [InlineData("unity", "editor")]
+    [InlineData("godot", "game")]
+    public async Task Opening_a_run_waits_for_the_export_summary_in_the_dot_folder(string engine, string host)
     {
-        await using var editor = await FakeEditor.StartAsync(exported: false);
+        await using var editor = await FakeEditor.StartAsync(exported: false, engine: engine, host: host);
         var opening = OpenAsync(editor, new RunRequest("Open the gate", "goal"));
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (!Directory.Exists(PlaytestRun.MemoryFolder(editor.Project)))
@@ -191,6 +193,19 @@ public class PlaytestRunTests
         await File.WriteAllTextAsync(Path.Combine(editor.Project, ".cluewren", "export", "summary.txt"), "");
         // Well inside the 90 s the run goes on waiting for an export that never comes.
         await using var run = await opening.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    [Theory]
+    [InlineData("unity", false)]
+    [InlineData("unity", true)]
+    [InlineData("unreal", false)]
+    public async Task A_built_game_is_not_waited_on_for_an_export_only_the_editor_writes(string engine, bool exported)
+    {
+        await using var game = await FakeEditor.StartAsync(exported: exported, engine: engine, host: "game");
+        await using var run = await OpenAsync(game, new RunRequest("Open the gate", "goal")).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Contains("the game is running by itself, outside the editor, and paused between your calls", run.Opening);
+        var instructions = await File.ReadAllTextAsync(Path.Combine(run.RunFolder, "INSTRUCTIONS.md"));
+        Assert.Equal(exported, instructions.Contains(PlaytestRun.ExportFolder(game.Project), StringComparison.Ordinal));
     }
 
     [Fact]

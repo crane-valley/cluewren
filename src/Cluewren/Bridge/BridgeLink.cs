@@ -62,8 +62,12 @@ public sealed class BridgeLink : IGameLink
                 _features = features.EnumerateArray().Select(feature => feature.GetString() ?? "").ToArray();
             if (value.TryGetProperty("engine", out var engine) && engine.GetString() is { Length: > 0 } name)
                 _engine = name.ToLowerInvariant();
+            WithoutEditor = value.TryGetProperty("host", out var host) && host.ValueKind == JsonValueKind.String
+                && host.ValueEquals(EditorAdvert.GameHost);
         }
     }
+
+    public bool WithoutEditor { get; private set; }
 
     public string? Closed => _closed;
 
