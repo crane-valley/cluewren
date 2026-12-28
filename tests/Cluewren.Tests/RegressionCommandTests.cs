@@ -229,7 +229,11 @@ public sealed class RegressionCommandTests : IDisposable
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
         _editor.Change = () => { _output.Dispose(); _error.Dispose(); };
-        Assert.Equal(2, await Invoke("--junit", Xml));
+        Assert.Equal(2, await Invoke("--repeat", "2", "--junit", Xml));
+        Assert.Equal(2, _editor.Starts);
+        var xml = XDocument.Load(Xml);
+        Assert.Contains(xml.Descendants("testcase"), item => (string?)item.Attribute("name") == "__suite__" &&
+            (string?)item.Element("error")?.Attribute("type") == "output_error");
         var report = Report();
         Assert.True(report.GetProperty("complete").GetBoolean());
         Assert.Equal(2, report.GetProperty("exitCode").GetInt32());

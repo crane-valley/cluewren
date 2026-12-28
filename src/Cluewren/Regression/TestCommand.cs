@@ -153,13 +153,13 @@ public static class TestCommand
                     journal.Save();
                     var execution = await runner.Run(entry.Attempt, folder, ++index, suite.Token);
                     entry.Complete(execution);
-                    if (entry.Reason is Reason.CompileError or Reason.DescribeException)
-                        TestError.Require(TryWrite(error,
-                            $"See .cluewren/runs/{entry.Attempt.Id:D}/work/compiler.log for {entry.Attempt.Test.Id}."), Reason.OutputError);
-                    TestError.Require(TryWrite(output,
-                        $"{entry.Attempt.Test.Id} #{entry.Attempt.Number} {Results.Name(entry.Verdict)} ({entry.Reason.Code()})"),
-                        Reason.OutputError);
                     journal.Save();
+                    if (entry.Reason is Reason.CompileError or Reason.DescribeException && !TryWrite(error,
+                        $"See .cluewren/runs/{entry.Attempt.Id:D}/work/compiler.log for {entry.Attempt.Test.Id}."))
+                        journal.AddError(Reason.OutputError);
+                    if (!TryWrite(output,
+                        $"{entry.Attempt.Test.Id} #{entry.Attempt.Number} {Results.Name(entry.Verdict)} ({entry.Reason.Code()})"))
+                        journal.AddError(Reason.OutputError);
                     if (execution.Result.Stop)
                     {
                         stopReason = execution.Result.Primary;
@@ -173,7 +173,7 @@ public static class TestCommand
                 catch (Exception e)
                 {
                     cleanup = e is TestError problem ? problem.Reason : Reason.CleanupError;
-                    TryWrite(error, $"cleanup_error: Editor shutdown failed ({cleanup.Value.Code()}).");
+                    TryWrite(error, $"{cleanup.Value.Code()}: Editor shutdown failed.");
                 }
             }
             if (Environment.TickCount64 >= deadline)
@@ -216,6 +216,12 @@ public static class TestCommand
                     entry.NotRun(fatal ?? (interrupted ? Reason.Cancelled :
                         stopReason != Reason.None ? stopReason : cleanup ?? Reason.Interrupted));
                 }
+                if (!TryWrite(output, string.Join(" ", journal.Counts.Select(c => $"{c.Key}={c.Value}"))) ||
+                    (journal.Inconsistent.Length > 0 && !TryWrite(output, "Mixed results for " + string.Join(", ", journal.Inconsistent))))
+                {
+                    journal.AddError(Reason.OutputError);
+                    TryWrite(error, "output_error: Cannot write the run summary.");
+                }
                 try { journal.Save(); }
                 catch (TestError)
                 {
@@ -227,7 +233,7 @@ public static class TestCommand
             {
                 try
                 {
-                    junit.Publish(journal, fatal);
+                    junit.Publish(journal, journal == null ? fatal : null);
                     if (journal != null)
                         journal.JunitStatus = "written";
                 }
@@ -243,12 +249,6 @@ public static class TestCommand
             }
             if (journal == null)
                 return 2;
-            if (!TryWrite(output, string.Join(" ", journal.Counts.Select(c => $"{c.Key}={c.Value}"))) ||
-                (journal.Inconsistent.Length > 0 && !TryWrite(output, "Mixed results for " + string.Join(", ", journal.Inconsistent))))
-            {
-                journal.AddError(Reason.OutputError);
-                TryWrite(error, "output_error: Cannot write the run summary.");
-            }
             try { journal.Save(complete: true); }
             catch (TestError)
             {

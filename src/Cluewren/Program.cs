@@ -45,8 +45,8 @@ switch (args.FirstOrDefault())
         {
             void Cancel(object? sender, ConsoleCancelEventArgs e)
             {
-                if (stop.IsCancellationRequested) return;
                 e.Cancel = true;
+                if (stop.IsCancellationRequested) return;
                 try { stop.Cancel(); }
                 catch (ObjectDisposedException) { }
             }

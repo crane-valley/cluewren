@@ -95,12 +95,17 @@ public sealed class TestChild : IDisposable
         var buffer = new byte[4096];
         int remaining = 65536;
         int length;
+        IOException? failure = null;
         while ((length = _process.Error.Read(buffer)) > 0)
         {
+            if (remaining == 0 || failure != null) continue;
             var count = Math.Min(remaining, length);
-            log.Write(buffer, 0, count);
+            try { log.Write(buffer, 0, count); }
+            catch (IOException e) { failure = e; }
             remaining -= count;
         }
+        if (failure != null)
+            throw new TestError(Reason.OutputError, "Cannot save compiler diagnostics.", failure);
     }
 
     void Write(object message)
@@ -125,6 +130,13 @@ public sealed class TestChild : IDisposable
     public async Task<ChildMessage> Receive(CancellationToken ct)
     {
         TestError.Require(_awaiting == null && !_failedWrite);
+        if (_write != null)
+        {
+            // A cancellation can interrupt the wait after a complete reply has entered the pipe.
+            // Settle it under the cleanup deadline before reading the child's next request.
+            await _write.WaitAsync(ct);
+            _write = null;
+        }
         _read ??= Task.Run(Read);
         var bytes = await _read.WaitAsync(ct);
         _read = null;
@@ -138,6 +150,7 @@ public sealed class TestChild : IDisposable
     public async Task Reply(int permission, object? payload, CancellationToken ct)
     {
         TestError.Require(_awaiting != null && permission >= _permission && permission <= 3 && !_failedWrite);
+        ct.ThrowIfCancellationRequested();
         int seq = _awaiting!.Value;
         _permission = permission;
         _awaiting = null;
@@ -147,6 +160,7 @@ public sealed class TestChild : IDisposable
             await _write.WaitAsync(ct);
             _write = null;
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch
         {
             _failedWrite = true;

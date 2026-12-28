@@ -78,6 +78,20 @@ public sealed class RegressionChildTests : IDisposable
         Assert.True((await child.Finish(ct)).CleanupOk);
     }
 
+    [SupportedOSPlatform("windows")]
+    [Fact]
+    public async Task Cancelling_a_reply_leaves_the_child_available_for_bounded_cleanup()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var child = Start(Source, deadline.Token);
+        Assert.Equal("describe", (await child.Receive(deadline.Token)).Kind);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => child.Reply(1, null, new CancellationToken(canceled: true)));
+        Assert.True(child.AwaitingReply);
+        Assert.True((await child.Finish(deadline.Token)).CleanupOk);
+    }
+
     [Fact]
     public void The_play_image_keeps_its_original_runtime_dependencies()
     {

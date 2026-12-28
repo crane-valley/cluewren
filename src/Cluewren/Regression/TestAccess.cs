@@ -84,8 +84,14 @@ static class TestAccess
             Refuse(impersonation, Path.Combine(spec.RunFolder, WindowsContainer.ClaimFile), Writes);
             var runtime = Path.GetDirectoryName(spec.ChildDll)!;
             Refuse(impersonation, runtime, Writes);
-            foreach (var file in Directory.EnumerateFiles(runtime))
+            foreach (var file in Directory.EnumerateFileSystemEntries(runtime))
+            {
+                cancellation.ThrowIfCancellationRequested();
+                // The materialized runtime is flat. Never traverse an unexpected tree or link with a broad grant.
+                TestError.Require((File.GetAttributes(file) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0,
+                    Reason.IsolationError);
                 Refuse(impersonation, file, Writes);
+            }
         }
         WindowsIdentity.RunImpersonated(token, () =>
         {
