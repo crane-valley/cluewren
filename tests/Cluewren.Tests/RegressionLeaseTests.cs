@@ -53,6 +53,40 @@ public sealed class RegressionLeaseTests : IDisposable
     }
 
     [Theory]
+    [InlineData("busy", "ready")]
+    [InlineData("recovering", "refreshRequired")]
+    [InlineData("recovering", "otherEditor")]
+    [InlineData("busy", "restartRequired")]
+    public async Task The_next_invocation_only_waits_for_the_same_unclaimed_editor(string initial, string next)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var original = MakeAdvert(initial);
+        using var scope = ProjectScope.ExactlyAt(_root);
+        using var cts = new CancellationTokenSource(5000);
+        Task<TestLease> Get() => TestLease.Acquire(_root, scope, Guid.NewGuid(), "ws://127.0.0.1:51234",
+            Handshake.NewSecret(), cts.Token);
+        var pending = Get();
+        Assert.False(File.Exists(Invite));
+        var updated = next == "otherEditor"
+            ? original with { State = "ready", EditorId = Guid.NewGuid().ToString("N") }
+            : original with { State = next };
+        File.WriteAllBytes(Advert + ".new", JsonSerializer.SerializeToUtf8Bytes(updated, TestJson.Format));
+        File.Move(Advert + ".new", Advert, true);
+        if (next is "otherEditor" or "restartRequired")
+        {
+            Assert.Equal(Reason.EditorBusy, (await Assert.ThrowsAsync<TestError>(() => pending)).Reason);
+            Assert.False(File.Exists(Invite));
+            return;
+        }
+        using var lease = await pending;
+        Assert.Equal(updated, lease.Editor);
+        lease.Verify();
+        File.WriteAllBytes(Advert, JsonSerializer.SerializeToUtf8Bytes(original, TestJson.Format));
+        Assert.Equal(Reason.EditorBusy, (await Assert.ThrowsAsync<TestError>(Get)).Reason);
+        lease.Verify();
+    }
+
+    [Theory]
     [InlineData("unclaimed")]
     [InlineData("claimed")]
     [InlineData("reloading")]

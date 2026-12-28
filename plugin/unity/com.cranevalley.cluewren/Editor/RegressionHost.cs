@@ -53,6 +53,9 @@ namespace Cluewren.Editor
             };
             EditorApplication.playModeStateChanged += change =>
             {
+                if (!state.playRequested && (change == PlayModeStateChange.ExitingEditMode ||
+                    change == PlayModeStateChange.EnteredPlayMode))
+                    RestartRequired("Play Mode was started outside the regression suite.");
                 if (change == PlayModeStateChange.ExitingPlayMode && state.playRequested)
                     CheckOriginalAssets(atExit: true);
             };
@@ -100,7 +103,7 @@ namespace Cluewren.Editor
                     startup = 0;
                 if (state.run.Length == 0 && startup < 3)
                 {
-                    if (SessionState.GetBool(Ready, false)) Advertise("recovering");
+                    if (withdrawReady || SessionState.GetBool(Ready, false)) Advertise("recovering");
                     if (!Idle || EditorApplication.isPlayingOrWillChangePlaymode)
                     {
                         startup = 0;
@@ -139,6 +142,11 @@ namespace Cluewren.Editor
                     Recover();
                     return;
                 }
+                // A repeated finish can be the first request in a fresh domain. Count idle updates
+                // before dispatch, even while a previous finish reply is awaiting confirmation.
+                if (TrackingImport && state.refreshIssued)
+                    state.stable = ImportUpdates(state.stable, Idle && state.imported, state.compiling,
+                        state.editorCompilation == generation && !EditorUtility.scriptCompilationFailed);
                 CheckConnection();
                 if (client == null || !client.Connected || state.run.Length == 0)
                 {
@@ -199,6 +207,9 @@ namespace Cluewren.Editor
             return compilationFailed ? "refreshRequired" : "ready";
         }
 
+        internal static int ImportUpdates(int stable, bool idle, bool compiling, bool pendingReload) =>
+            idle && !compiling && !pendingReload ? Math.Min(3, stable + 1) : 0;
+
         void ValidateSettings()
         {
             RegressionBaseline.CheckSettings();
@@ -230,19 +241,9 @@ namespace Cluewren.Editor
                     }
                     return;
                 }
-                if (!Idle || !state.imported)
-                {
-                    state.stable = 0;
-                    return;
-                }
-                if (++state.stable >= 3)
+                if (state.stable >= 3)
                 {
                     Require(!EditorUtility.scriptCompilationFailed, "refresh_failed");
-                    if (state.compiling || state.editorCompilation == generation)
-                    {
-                        state.stable = 0;
-                        return;
-                    }
                     ValidateSettings();
                     Volatile.Write(ref refreshing, false);
                     Require(Volatile.Read(ref importErrors) == 0, "refresh_failed");
@@ -337,7 +338,7 @@ namespace Cluewren.Editor
         {
             if (state.phase == "recovering" || state.phase == "blocked") return;
             if (state.run.Length == 0) { Reset(); return; }
-            state.until = state.phase == "refreshing" ? Math.Max(state.until, Now + 30000) : Now + 30000;
+            state.until = TrackingImport ? Math.Max(state.until, Now + 30000) : Now + 30000;
             state.phase = "recovering";
             try { state.releaseFailed |= !ReleaseInputs(); }
             catch (Exception) { state.releaseFailed = true; }
@@ -455,6 +456,7 @@ namespace Cluewren.Editor
             {
                 case "regression.acquire":
                     Require(state.run.Length == 0 && state.phase == "idle" && !SessionState.GetBool(Restart, false), "editor_busy");
+                    Require(activeRun == invitedRun && ReadInvite(confirm: true), "editor_busy");
                     RegressionBaseline.CheckEdit(beforeRefresh: true);
                     ValidateSettings();
                     var previous = EditorSceneManager.playModeStartScene;
@@ -577,7 +579,7 @@ namespace Cluewren.Editor
                         !EditorApplication.isPlayingOrWillChangePlaymode &&
                         state.phase != "starting" && state.phase != "stopping" && state.phase != "recovering" &&
                         (!TrackingImport || Idle && (state.failure.Length > 0 || !state.refreshIssued ||
-                            state.imported && !state.compiling && state.editorCompilation != generation)), "editor_busy");
+                            state.stable >= 3 && state.imported && !state.compiling && state.editorCompilation != generation)), "editor_busy");
                     RestoreScene();
                     if (state.store.Length > 0)
                         Require(RegressionBaseline.DefaultStore() == state.store, "persistence_error");

@@ -59,7 +59,7 @@ namespace Cluewren.Editor
         int expired;
         readonly object heartbeat = new object();
         volatile string activeRun;
-        bool connected, quitting, launchLost;
+        bool connected, quitting, launchLost, withdrawReady;
         int startup;
 
         [DllImport("kernel32.dll")]
@@ -184,6 +184,8 @@ namespace Cluewren.Editor
         {
             if (TrackingImport && state.failure.Length == 0 && Volatile.Read(ref importErrors) > 0)
                 state.failure = "refresh_failed";
+            if (state.phase == "frozen" && state.playRequested && EditorApplication.isPlaying)
+                CheckOriginalAssets(atExit: true);
             // A reload outside an expected transition can discard the only handle to a held input.
             try { state.releaseFailed |= !ReleaseInputs(); }
             catch (Exception) { state.releaseFailed = true; }
@@ -285,6 +287,8 @@ namespace Cluewren.Editor
                     }
                     catch
                     {
+                        // If this write fails too, retry withdrawal before advertising again.
+                        withdrawReady = true;
                         Advertise("recovering");
                         throw;
                     }
@@ -292,6 +296,7 @@ namespace Cluewren.Editor
                 SessionState.SetBool(Ready, true);
                 Debug.Log("[Cluewren] Ready for regression tests.");
             }
+            withdrawReady = false;
             advertised = status;
         }
 

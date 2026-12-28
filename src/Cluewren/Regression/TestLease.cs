@@ -104,13 +104,8 @@ public sealed class TestLease : IDisposable
             found = entry;
         }
         if (found != null)
-        {
             Require(found.Version == 1 && found.PluginVersion == Mcp.PlaytestRun.KitVersion &&
                 found.EngineVersion?.StartsWith("6000.", StringComparison.Ordinal) == true, Reason.IncompatiblePlugin);
-            Require(found.State is "ready" or "refreshRequired", Reason.EditorBusy, found.State == "restartRequired"
-                ? "The dedicated editor could not verify its state. Inspect the saved project and restart the editor."
-                : "The dedicated editor is busy or recovering.");
-        }
         return found;
     }
 
@@ -133,6 +128,20 @@ public sealed class TestLease : IDisposable
             TestAdvert? editor;
             while ((editor = Find(adverts, project)) == null)
                 await Task.Delay(250, ct);
+            // A clean release removes the invitation before Unity finishes its one-second settings check.
+            long settleBy = Environment.TickCount64 + 2500;
+            while (editor.State is "busy" or "recovering" && Environment.TickCount64 < settleBy &&
+                Read<TestInvitation>(invites, FileName(editor.Pid)) == null)
+            {
+                await Task.Delay(100, ct);
+                var next = Find(adverts, project);
+                if (next == null || (next with { State = editor.State }) != editor)
+                    throw new TestError(Reason.EditorBusy);
+                editor = next;
+            }
+            Require(editor.State is "ready" or "refreshRequired", Reason.EditorBusy, editor.State == "restartRequired"
+                ? "The dedicated editor could not verify its state. Inspect the saved project and restart the editor."
+                : "The dedicated editor is busy or recovering.");
             var result = new TestLease(editor, adverts, invites, runId, url, secret);
             result.Locked(() => result.Publish(project));
             adverts = invites = null;

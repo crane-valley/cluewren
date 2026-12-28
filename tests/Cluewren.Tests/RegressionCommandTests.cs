@@ -44,6 +44,24 @@ public sealed class RegressionCommandTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, true)]
+    public void Cleanup_does_not_change_the_first_suite_stop(bool interruptFirst, bool alreadyLate, bool expectedTimeout)
+    {
+        using var cancel = new CancellationTokenSource();
+        using var timeout = new CancellationTokenSource();
+        using var suite = new SuiteCancellation(cancel.Token, timeout.Token, alreadyLate ? long.MinValue : long.MaxValue);
+        bool? atStop = null;
+        using var observed = suite.Token.Register(() => atStop = suite.Expiration.IsCancellationRequested);
+        (interruptFirst ? cancel : timeout).Cancel();
+        Assert.True(suite.IsCancellationRequested);
+        Assert.Equal(expectedTimeout, atStop);
+        (interruptFirst ? timeout : cancel).Cancel();
+        Assert.Equal(expectedTimeout, suite.Expiration.IsCancellationRequested);
+    }
+
+    [Theory]
     [InlineData("--project .")]
     [InlineData("--repeat 0")]
     [InlineData("--repeat 101")]

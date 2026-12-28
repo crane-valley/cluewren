@@ -211,7 +211,8 @@ namespace Cluewren.Editor
         {
             foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(path))
                 if (asset is Material || asset is ScriptableObject) yield return asset;
-            if (!path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) yield break;
+            if (!path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) &&
+                AssetDatabase.GetMainAssetTypeAtPath(path) != typeof(GameObject)) yield break;
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
             Require(prefab != null, "baseline_changed");
             foreach (var component in prefab.GetComponentsInChildren<Component>(true))

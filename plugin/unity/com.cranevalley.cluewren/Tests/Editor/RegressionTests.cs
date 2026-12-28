@@ -28,6 +28,20 @@ namespace Cluewren.Tests
             else Assert.AreEqual(expected, RegressionHost.Availability(initialized, compilationFailed, registered));
         }
 
+        [Test]
+        public void A_finish_after_reload_needs_three_successive_stable_import_updates()
+        {
+            var stable = RegressionHost.ImportUpdates(0, true, false, false);
+            Assert.AreEqual(1, stable);
+            stable = RegressionHost.ImportUpdates(stable, true, false, false);
+            Assert.AreEqual(2, stable);
+            Assert.AreEqual(0, RegressionHost.ImportUpdates(stable, false, false, false));
+            Assert.AreEqual(0, RegressionHost.ImportUpdates(stable, true, true, false));
+            Assert.AreEqual(0, RegressionHost.ImportUpdates(stable, true, false, true));
+            Assert.AreEqual(3, RegressionHost.ImportUpdates(stable, true, false, false));
+            Assert.AreEqual(3, RegressionHost.ImportUpdates(3, true, false, false));
+        }
+
         [TestCase("refreshing", true, true)]
         [TestCase("completed", true, true)]
         [TestCase("completed", false, false)]

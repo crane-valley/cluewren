@@ -44,6 +44,39 @@ public sealed record TestOptions(string Project, bool List, string? Case, int Re
     }
 }
 
+// Cleanup can extend past the deadline. Publish the stop reason before waking any waiters.
+public sealed class SuiteCancellation : IDisposable
+{
+    readonly CancellationTokenSource _stop = new(), _expired = new();
+    readonly CancellationTokenRegistration _interrupt, _timeout;
+    int _claimed;
+
+    public SuiteCancellation(CancellationToken interrupt, CancellationToken timeout, long deadline)
+    {
+        _timeout = timeout.Register(() => Stop(true));
+        _interrupt = interrupt.Register(() => Stop(timeout.IsCancellationRequested || Environment.TickCount64 >= deadline));
+    }
+
+    void Stop(bool expired)
+    {
+        if (Interlocked.Exchange(ref _claimed, 1) != 0) return;
+        if (expired) _expired.Cancel();
+        _stop.Cancel();
+    }
+
+    public CancellationToken Token => _stop.Token;
+    public CancellationToken Expiration => _expired.Token;
+    public bool IsCancellationRequested => _stop.IsCancellationRequested;
+
+    public void Dispose()
+    {
+        _interrupt.Dispose();
+        _timeout.Dispose();
+        _stop.Dispose();
+        _expired.Dispose();
+    }
+}
+
 public static class TestCommand
 {
     public static async Task<int> Run(string[] args, TextWriter output, TextWriter error, CancellationToken cancellation,
@@ -102,8 +135,8 @@ public static class TestCommand
             var plan = files.Suite.Select(options.Case, options.Repeat, options.Timeout);
             long deadline = Environment.TickCount64 + plan.Seconds * 1000L;
             using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(plan.Seconds));
-            suiteDeadline = budget.Token;
-            using var suite = CancellationTokenSource.CreateLinkedTokenSource(cancellation, budget.Token);
+            using var suite = new SuiteCancellation(cancellation, budget.Token, deadline);
+            suiteDeadline = suite.Expiration;
             using var home = new LocalFolder(project.Child(".cluewren", true));
             if (!File.Exists(Path.Combine(home.Root, ".gitignore")))
             {
@@ -157,7 +190,7 @@ public static class TestCommand
                     using var folder = runs.NewDirectory(entry.Attempt.Id);
                     entry.Begin();
                     journal.Save();
-                    var execution = await runner.Run(entry.Attempt, folder, ++index, suite.Token, budget.Token);
+                    var execution = await runner.Run(entry.Attempt, folder, ++index, suite.Token, suiteDeadline);
                     entry.Complete(execution);
                     journal.Save();
                     if (execution.Detail is { } detail && !TryWrite(error, $"{entry.Attempt.Test.Id}: {detail}"))
@@ -174,11 +207,6 @@ public static class TestCommand
                     }
                 }
             }
-            catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !budget.IsCancellationRequested)
-            {
-                // The budget can expire while the editor is confirming a clean cancellation.
-                stopReason = Reason.Cancelled;
-            }
             finally
             {
                 try { await editor.DisposeAsync(); }
@@ -188,7 +216,7 @@ public static class TestCommand
                     TryWrite(error, $"{cleanup.Value.Code()}: Editor shutdown failed.");
                 }
             }
-            if (stopReason != Reason.Cancelled && (budget.IsCancellationRequested || Environment.TickCount64 >= deadline))
+            if ((!suite.IsCancellationRequested && Environment.TickCount64 >= deadline) || suiteDeadline.IsCancellationRequested)
                 throw new TestError(Reason.SuiteTimeout);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !suiteDeadline.IsCancellationRequested)
