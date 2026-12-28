@@ -242,10 +242,15 @@ public sealed class BridgeLink : IGameLink
                 var frame = await ReceiveAsync(socket, ct).ConfigureAwait(false);
                 if (frame is null)
                     return socket.CloseStatus;
-                Feed(frame);
+                try { Feed(frame); }
+                catch
+                {
+                    frame.Dispose();
+                    throw;
+                }
             }
         }
-        catch (Exception e) when (e is WebSocketException or OperationCanceledException or JsonException)
+        catch (Exception e) when (e is WebSocketException or OperationCanceledException)
         {
             return null;
         }
@@ -328,10 +333,7 @@ public sealed class BridgeLink : IGameLink
         var root = frame.RootElement;
         if (root.ValueKind != JsonValueKind.Object ||
             root.TryGetProperty("type", out var type) && type.ValueKind != JsonValueKind.String)
-        {
-            frame.Dispose();
             throw new JsonException("Invalid bridge message.");
-        }
         var kind = type.ValueKind == JsonValueKind.String ? type.GetString() : null;
         if (root.TryGetProperty("t", out var t) && t.ValueKind == JsonValueKind.Number &&
             t.TryGetDouble(out var time) && double.IsFinite(time))

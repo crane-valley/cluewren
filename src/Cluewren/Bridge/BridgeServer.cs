@@ -148,7 +148,17 @@ public sealed class BridgeServer : IAsyncDisposable
         var (link, hello) = welcomed;
         using (hello)
         {
-            var status = await link.PumpAsync(socket, _stopping.Token).ConfigureAwait(false);
+            WebSocketCloseStatus? status;
+            try
+            {
+                status = await link.PumpAsync(socket, _stopping.Token).ConfigureAwait(false);
+            }
+            catch
+            {
+                // A frame decoder or event listener failed. No pump remains to settle pending requests.
+                lock (_sessions) End(link, "the bridge could not process a message");
+                throw;
+            }
             int generation;
             lock (_sessions)
             {

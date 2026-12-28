@@ -393,6 +393,7 @@ public sealed class RegressionCommandTests : IDisposable
     [Theory]
     [InlineData("initialize-error", "connection_error")]
     [InlineData("initialize-cancel", "cancelled")]
+    [InlineData("initialize-cancel-timeout", "cancelled")]
     public async Task Shutdown_errors_do_not_mask_the_original_reason(string mode, string reason)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
@@ -401,7 +402,7 @@ public sealed class RegressionCommandTests : IDisposable
         var report = Report();
         Assert.True(report.GetProperty("complete").GetBoolean());
         Assert.Equal(reason, report.GetProperty("attempts")[0].GetProperty("reason").GetString());
-        Assert.Equal(mode == "initialize-cancel", report.GetProperty("interrupted").GetBoolean());
+        Assert.Equal(mode is "initialize-cancel" or "initialize-cancel-timeout", report.GetProperty("interrupted").GetBoolean());
         var errors = report.GetProperty("suiteErrors").EnumerateArray().Select(e => e.GetString()).ToArray();
         Assert.Contains("cleanup_error", errors);
         if (mode == "initialize-error")
@@ -469,7 +470,7 @@ public sealed class RegressionCommandTests : IDisposable
             Assert.NotEqual(acquisition, ct);
             if (Mode == "initialize-error") throw new IOException("Editor disconnected.");
             if (Mode == "initialize-timeout") throw new OperationCanceledException();
-            if (Mode == "initialize-cancel")
+            if (Mode is "initialize-cancel" or "initialize-cancel-timeout")
             {
                 Cancel.Cancel();
                 ct.ThrowIfCancellationRequested();
@@ -558,6 +559,7 @@ public sealed class RegressionCommandTests : IDisposable
         {
             Disposed = true;
             Cancel.Dispose();
+            if (Mode == "initialize-cancel-timeout") throw new OperationCanceledException("Finish timed out.");
             if (Mode is "dispose" or "initialize-error" or "initialize-cancel") throw new TestError(Reason.CleanupError);
             return ValueTask.CompletedTask;
         }

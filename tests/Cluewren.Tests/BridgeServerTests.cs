@@ -394,36 +394,59 @@ public sealed class BridgeServerTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_delayed_resume_cannot_replace_the_current_owner_or_revive_an_expired_session(bool expire)
+    [InlineData("active")]
+    [InlineData("suspended-again")]
+    [InlineData("expired")]
+    public async Task A_delayed_resume_cannot_replace_a_new_generation_or_revive_an_expired_session(string state)
     {
+        bool expire = state == "expired";
         await using var server = await StartAsync(expire ? TimeSpan.FromSeconds(2) : null);
         await using var first = await FakePlugin.ConnectAsync(server.Url, Secret, _project);
         var link = await server.NextLinkAsync();
         await first.Socket.CloseOutputAsync((WebSocketCloseStatus)1012, "reload", default);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-        while (true)
+        var (candidate, proof) = await BeginResume(0);
+        await using var delayed = candidate;
+        await using var winner = expire ? null : await ResumeAsync(server.Url, first.Session, _project);
+        if (winner == null)
+            await link.Messages.Completion.WaitAsync(timeout.Token);
+        else
+            await CheckOwner(winner);
+
+        if (state == "suspended-again")
         {
-            var (candidate, proof) = await FakePlugin.BeginAsync(server.Url, Secret, _project, first.Session);
-            await using var delayed = candidate;
-            if (delayed.Session != first.Session)
-            {
-                await Task.Delay(10, timeout.Token);
-                continue;
-            }
-            await using var winner = expire ? null : await ResumeAsync(server.Url, first.Session, _project);
-            if (winner == null)
-                await link.Messages.Completion.WaitAsync(timeout.Token);
-            else
+            await winner!.Socket.CloseOutputAsync((WebSocketCloseStatus)1012, "reload", timeout.Token);
+            var (current, nextProof) = await BeginResume(1);
+            await using var next = current;
+            await ConfirmRejected();
+            await next.ConfirmAsync(nextProof);
+            await CheckOwner(next);
+        }
+        else
+        {
+            await ConfirmRejected();
+            if (winner != null)
                 await CheckOwner(winner);
+        }
+
+        async Task<(FakePlugin, byte[])> BeginResume(long received)
+        {
+            while (true)
+            {
+                var pending = await FakePlugin.BeginAsync(server.Url, Secret, _project, first.Session, received: received);
+                if (pending.Plugin.Session == first.Session)
+                    return pending;
+                await pending.Plugin.DisposeAsync();
+                await Task.Delay(10, timeout.Token);
+            }
+        }
+
+        async Task ConfirmRejected()
+        {
             await delayed.ConfirmAsync(proof);
             var rejected = await delayed.Socket.ReceiveAsync(new byte[256], timeout.Token);
             Assert.Equal(WebSocketMessageType.Close, rejected.MessageType);
             Assert.Equal(WebSocketCloseStatus.NormalClosure, rejected.CloseStatus);
-            if (winner != null)
-                await CheckOwner(winner);
-            return;
         }
 
         async Task CheckOwner(FakePlugin owner)
@@ -451,15 +474,27 @@ public sealed class BridgeServerTests : IDisposable
         Assert.Equal(2, answer.Result.GetProperty("yaw").GetInt32());
     }
 
-    [Fact]
-    public async Task A_malformed_frame_cannot_leave_a_waiting_request_on_an_unowned_link()
+    [Theory]
+    [InlineData("type")]
+    [InlineData("escape")]
+    [InlineData("handler")]
+    public async Task A_failed_receiver_cannot_leave_a_waiting_request_on_an_unowned_link(string source)
     {
         await using var server = await StartAsync(TimeSpan.FromMilliseconds(100));
         await using var plugin = await FakePlugin.ConnectAsync(server.Url, Secret, _project);
         var link = await server.NextLinkAsync();
         var request = link.RequestAsync("pose");
         using var message = await plugin.ReceiveAsync();
-        await plugin.SendAsync(new { type = 42 });
+        if (source == "handler")
+        {
+            link.Event += _ => throw new InvalidOperationException("Cannot process the event.");
+            await plugin.SendAsync(new { type = "events", events = new[] { new { kind = "example" } } });
+        }
+        else if (source == "escape")
+            await plugin.Socket.SendAsync(Encoding.UTF8.GetBytes("""{"type":"\ud800"}"""),
+                WebSocketMessageType.Text, true, default);
+        else
+            await plugin.SendAsync(new { type = 42 });
         await Assert.ThrowsAsync<GameDisconnectedException>(() => request.WaitAsync(TimeSpan.FromSeconds(3)));
     }
 

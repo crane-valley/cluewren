@@ -157,8 +157,10 @@ public sealed class UnityTestEditor : ITestEditor
                         continue;
                     long pulse = root.GetProperty("pulse").GetInt64();
                     if (root.GetProperty("runId").GetGuid() != _lease.RunId ||
-                        pulse <= last || pulse > Interlocked.Read(ref _pulse))
+                        pulse <= 0 || pulse < last || pulse > Interlocked.Read(ref _pulse))
                         break;
+                    // An in-flight heartbeat can be replayed on resume. It must not extend the lease twice.
+                    if (pulse == last) continue;
                     last = pulse;
                     lock (_state)
                     {
@@ -373,7 +375,7 @@ public sealed class UnityTestEditor : ITestEditor
                     try
                     {
                         var ack = await Request<Status>("finish", new { }, cleanup.Token,
-                            refreshing ? 5 : _finishSeconds);
+                            refreshing ? 60 : _finishSeconds);
                         Require(ack.State == "finished" && ack.Id == _lease.RunId.ToString(), Reason.CleanupError);
                         break;
                     }
@@ -385,6 +387,10 @@ public sealed class UnityTestEditor : ITestEditor
                     }
                 }
             }
+        }
+        catch (OperationCanceledException e)
+        {
+            throw new TestError(Reason.CleanupError, "Editor shutdown timed out.", e);
         }
         finally
         {
