@@ -121,7 +121,7 @@ Through the engine plugin's remote calls (rc), harness code acts inside the edit
 As defense in depth, rather than a security boundary, the engine plugins refuse nine categories of remote calls on all three engines (status 403):
 
 1. Processes and the shell: Process execution, shell launches, and URL opening.
-2. Files by path: File and directory access, resource loading and saving by path, preferences, and file-based captures.
+2. Files by path: File and directory access, resource loading and saving by path, preferences, and file-based captures. On Godot this includes setting a scene path that the engine opens later: the path of the scene a node was made from, and the list of scenes a multiplayer spawner may make.
 3. The network: Sockets, HTTP clients, servers, networking subsystems, and multiplayer APIs.
 4. Code: Reflection, interop, calls and property writes by name, script source modification, expressions, threads, and shader code. On Unreal Engine 5.9 this includes the engine's AI tool registry, which runs a registered tool (a shell, files, Python, console commands) by its name.
 5. Editor scripting: Editor-only assemblies, editor APIs, and editor module classes.

@@ -569,6 +569,8 @@ func session(id, args: Dictionary):
 	refused = Export.refused_scene(target)
 	if refused != "":
 		return [false, refused, 403]
+	if map == "" and not Export.plain_user(target) and (not target.begins_with("res://") or Export.find_scene(target) == ""):
+		return [false, "No scene %s" % target, 404]
 	_release_all()
 	if args.get("fresh", false):
 		_reset_autoloads()

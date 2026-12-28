@@ -143,9 +143,17 @@ static func find_scene(name: String) -> String:
 
 
 static func plain_res(path: String) -> bool:
-	if not path.begins_with("res://"):
+	return _plain(path, "res://")
+
+
+static func plain_user(path: String) -> bool:
+	return _plain(path, "user://")
+
+
+static func _plain(path: String, root: String) -> bool:
+	if not path.begins_with(root):
 		return false
-	for part in path.substr(6).split("/"):
+	for part in path.substr(root.length()).split("/"):
 		if part == "" or part == "." or part == ".." or "\\" in part or ":" in part:
 			return false
 	return true

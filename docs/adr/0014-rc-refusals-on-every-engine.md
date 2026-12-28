@@ -41,7 +41,8 @@ The categories, with the rule on each engine as shipped:
   PlayerPrefs, Caching, Handheld movies, VideoPlayer.url, Apple, iOS, tvOS, NVIDIA and DedicatedServer. Godot: FileAccess,
   DirAccess, ConfigFile, ZIP, PCKPacker, XMLParser, FileDialog, CryptoKey, X509Certificate, GLTF, resource format loaders,
   savers and importers, TextServer, MovieWriter; Image, texture, font, audio and video loads and saves by path;
-  ResourceLoader and ResourceSaver. Unreal: save-game slots (a slot name becomes a file path), render target and texture
+  ResourceLoader and ResourceSaver; setting a node's scene_file_path or a MultiplayerSpawner's scenes, which the engine
+  opens later. Unreal: save-game slots (a slot name becomes a file path), render target and texture
   export and import, data and string table files, media opened from a file or URL, recording to a file, BlueprintPathsLibrary,
   BlueprintFileUtils, Interchange, image and GLTF export, trace files, automation mount points, movie scene capture, and
   writes to the properties that hold such a path or URL (FileMediaSource.FilePath, ImgMediaSource.SequencePath,

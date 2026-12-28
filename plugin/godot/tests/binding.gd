@@ -28,6 +28,7 @@ static func run(t) -> void:
 		a_new_session_gets_no_answer_owed_to_the_one_before(t)
 		a_new_session_drops_the_games_work(t)
 		a_map_rooted_elsewhere_is_no_scene(t)
+		a_restart_opens_no_scene_elsewhere(t)
 		an_invite_under_a_folder_named_with_a_quote(t)
 		the_invite_is_checked_in_order(t)
 		the_handshake(t))
@@ -319,6 +320,48 @@ static func a_map_rooted_elsewhere_is_no_scene(t) -> void:
 	bridge.free()
 	t.expect("binding", "nothing is loaded for such a map", not ResourceLoader.has_cached(scene) and
 		not ResourceLoader.has_cached("res://../" + file))
+	for path in made:
+		DirAccess.remove_absolute(path)
+
+
+static func a_restart_opens_no_scene_elsewhere(t) -> void:
+	var file := _own_name("rc_restart") + ".tscn"
+	var outside := ProjectSettings.globalize_path("res://").get_base_dir().get_base_dir().path_join(file)
+	var made := []
+	for path in ["res://tests/" + file, "user://" + file, outside]:
+		var why := _new_scene(path)
+		t.expect("binding", "a scene of the test's own at %s" % path, why == "", why)
+		if why == "":
+			made.append(path)
+	t.expect("binding", "a scene outside the project that Godot would open", ResourceLoader.exists("res://../" + file))
+	var game = Game.new()
+	t.root.add_child(game)
+	var playing := Node.new()
+	t.root.add_child(playing)
+	t.current_scene = playing
+	t.paused = true
+	for target in ["res://../" + file, outside, file, "user://../x.tscn", "//server/share/x.tscn"]:
+		playing.scene_file_path = target
+		var r = game.dispatch(1, "session", {"action": "restart"})
+		var goes_on: bool = t.current_scene == playing and t.paused and game._pending.is_empty()
+		t.expect("binding", "a restart of %s is answered 404" % target,
+			r is Array and r == [false, "No scene " + target, 404], r)
+		t.expect("binding", "and the scene playing goes on", goes_on, t.current_scene)
+		if not goes_on:
+			break  # (what opened that one would look for the share)
+	for path in ["res://tests/" + file, "user://" + file]:
+		if playing.get_parent() == null:
+			t.root.add_child(playing)
+		t.current_scene = playing
+		playing.scene_file_path = path
+		var r = game.dispatch(1, "session", {"action": "restart"})
+		var opened := Node.get_orphan_node_ids().filter(func(id): return instance_from_id(id).scene_file_path == path)
+		opened.erase(playing.get_instance_id())
+		t.expect("binding", "a restart of %s opens it" % path, r == null and opened.size() == 1, r)
+	t.current_scene = null
+	t.paused = false
+	playing.free()
+	game.free()
 	for path in made:
 		DirAccess.remove_absolute(path)
 
