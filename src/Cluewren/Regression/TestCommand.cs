@@ -99,9 +99,9 @@ public static class TestCommand
                 return 0;
             }
             var plan = files.Suite.Select(options.Case, options.Repeat, options.Timeout);
-            using var suite = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-            suite.CancelAfter(TimeSpan.FromSeconds(plan.Seconds));
             long deadline = Environment.TickCount64 + plan.Seconds * 1000L;
+            using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(plan.Seconds));
+            using var suite = CancellationTokenSource.CreateLinkedTokenSource(cancellation, budget.Token);
             using var home = new LocalFolder(project.Child(".cluewren", true));
             if (!File.Exists(Path.Combine(home.Root, ".gitignore")))
             {
@@ -151,11 +151,10 @@ public static class TestCommand
                     using var folder = runs.NewDirectory(entry.Attempt.Id);
                     entry.Begin();
                     journal.Save();
-                    var execution = await runner.Run(entry.Attempt, folder, ++index, suite.Token);
+                    var execution = await runner.Run(entry.Attempt, folder, ++index, suite.Token, budget.Token);
                     entry.Complete(execution);
                     journal.Save();
-                    if (entry.Reason is Reason.CompileError or Reason.DescribeException && !TryWrite(error,
-                        $"See .cluewren/runs/{entry.Attempt.Id:D}/work/compiler.log for {entry.Attempt.Test.Id}."))
+                    if (entry.Diagnostics is { } log && !TryWrite(error, $"See {log} for {entry.Attempt.Test.Id}."))
                         journal.AddError(Reason.OutputError);
                     if (!TryWrite(output,
                         $"{entry.Attempt.Test.Id} #{entry.Attempt.Number} {Results.Name(entry.Verdict)} ({entry.Reason.Code()})"))
@@ -176,7 +175,7 @@ public static class TestCommand
                     TryWrite(error, $"{cleanup.Value.Code()}: Editor shutdown failed.");
                 }
             }
-            if (Environment.TickCount64 >= deadline)
+            if (budget.IsCancellationRequested || Environment.TickCount64 >= deadline)
                 throw new TestError(Reason.SuiteTimeout);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)

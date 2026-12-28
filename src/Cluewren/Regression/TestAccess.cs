@@ -49,8 +49,9 @@ static class TestAccess
             if (Directory.Exists(path))
                 Include(path);
         }
+        // The output does not exist yet. A sibling file cannot grant access to this new name.
         if (junit != null)
-            Include(junit);
+            deny.Add(junit);
         string discovery = Bridge.Rendezvous.DefaultFolder;
         if (Directory.Exists(discovery))
         {

@@ -61,7 +61,13 @@ sealed class TestRunner(JsonElement init, LineReader input, LineWriter output)
                 {
                     reason = "describe_exception";
                     _harness = (RegressionHarness)Activator.CreateInstance(type)!;
-                    description = new(_harness.StartMap ?? "", _harness.Describe());
+                    var map = _harness.StartMap;
+                    var definition = _harness.Describe();
+                    if (definition?.Reads == null || definition.Items == null ||
+                        definition.Reads.Any(r => r?.Id == null || r.Type == null) ||
+                        definition.Items.Any(i => i?.Id == null || i.Role == null || i.Reads == null))
+                        throw new InvalidDataException();
+                    description = new(map ?? "", definition);
                 }
             }
             catch (Exception e)
@@ -111,7 +117,7 @@ sealed class TestRunner(JsonElement init, LineReader input, LineWriter output)
                     state = waiting ? CheckState.Pending : _harness!.Check(item.Id, sample);
                     options = !waiting && state == CheckState.Pending && _permission == 2
                         ? _harness!.Options(item.Id, sample).Take(2).ToArray() : [];
-                    if (!Enum.IsDefined(state))
+                    if (!Enum.IsDefined(state) || options.Any(o => o?.Kind == null || o.Control == null))
                         throw new InvalidOperationException();
                 }
                 catch (Exception)

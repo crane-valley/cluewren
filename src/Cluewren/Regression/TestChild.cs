@@ -72,8 +72,15 @@ public sealed class TestChild : IDisposable
             // No source is loaded before the first request. The real lowbox token includes inherited group grants.
             TestAccess.Verify(process, spec, project, junit, ct);
             using var work = new LocalFolder(trial.Child("work"));
-            child = new TestChild(process, claim, trial.Root, id, requestId, work.Create("compiler.log"));
-            child.Write(new { type = "regression-v1", trialId = id, requestId });
+            FileStream log;
+            try { log = work.Create("compiler.log"); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                throw new TestError(Reason.OutputError, "Cannot create compiler diagnostics.", e);
+            }
+            child = new TestChild(process, claim, trial.Root, id, requestId, log);
+            try { child.Write(new { type = "regression-v1", trialId = id, requestId }); }
+            catch (IOException e) { throw new TestError(Reason.ChildExit, "The test process did not start.", e); }
             return child;
         }
         catch
@@ -192,12 +199,10 @@ public sealed class TestChild : IDisposable
             return;
         _disposed = true;
         _process.Kill();
-        bool stopped = false;
-        try
-        {
-            stopped = Task.WaitAll([_diagnostics, _read ?? Task.CompletedTask, _write ?? Task.CompletedTask], 1500);
-        }
-        catch (AggregateException) { }
+        Task[] tasks = [_diagnostics, _read ?? Task.CompletedTask, _write ?? Task.CompletedTask];
+        bool stopped;
+        try { stopped = Task.WaitAll(tasks, 1500); }
+        catch (AggregateException) { stopped = tasks.All(t => t.IsCompleted); }
         finally { _process.Dispose(); }
         if (!WindowsContainer.TryRelease(_claim, _folder) || !stopped)
             throw new TestError(Reason.CleanupError, "Could not retire the test container.");

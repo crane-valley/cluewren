@@ -15,6 +15,7 @@ public sealed class LocalFolder : IDisposable
     readonly HashSet<string> _identities = [];
     readonly HashSet<string> _children = [];
     public string Root { get; }
+    internal bool HasAncestor(string path) => ProjectScope.KeyOf(path) is { } key && _identities.Contains(key);
 
     public LocalFolder(string root, string? outside = null)
     {

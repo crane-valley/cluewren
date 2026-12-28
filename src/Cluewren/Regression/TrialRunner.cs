@@ -17,7 +17,8 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
         return linked;
     }
 
-    public async Task<TrialExecution> Run(Attempt attempt, LocalFolder folder, int request, CancellationToken token)
+    public async Task<TrialExecution> Run(Attempt attempt, LocalFolder folder, int request, CancellationToken token,
+        CancellationToken suiteDeadline)
     {
         var watch = Stopwatch.StartNew();
         TestChild? child = null;
@@ -36,7 +37,11 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
             prepared = true;
             using (var compile = Limit(linked.Token, 60000))
             {
-                files.CopyTo(attempt.Test.Id, folder);
+                try { files.CopyTo(attempt.Test.Id, folder); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    throw new TestError(Reason.OutputError, "Cannot copy the test inputs.", e);
+                }
                 try { child = TestChild.Start(project, folder, attempt.Id, request, junit, compile.Token); }
                 catch (Exception e) when (e is not (TestError or OperationCanceledException))
                 {
@@ -70,6 +75,7 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
         catch (OperationCanceledException)
         {
             result.Record(editor.Lost.IsCancellationRequested ? Reason.ConnectionError :
+                suiteDeadline.IsCancellationRequested ? Reason.SuiteTimeout :
                 token.IsCancellationRequested ? Reason.Cancelled : timeout);
         }
         catch (Exception e) { result.Record(Failure(e)); }

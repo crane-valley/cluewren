@@ -83,6 +83,8 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Equal(report, File.ReadAllText(Xml));
         Assert.Equal(2, await Invoke("--junit", Path.Combine(Project, "out.xml")));
         Assert.False(File.Exists(Path.Combine(Project, "out.xml")));
+        Assert.Equal(2, await Invoke("--junit", Path.Combine(_root, "out.xml")));
+        Assert.False(File.Exists(Path.Combine(_root, "out.xml")));
     }
 
     [Fact]
@@ -157,6 +159,48 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.DoesNotContain("compiler.log", File.ReadAllText(Xml));
         Assert.Equal(0, _editor.Starts);
         Assert.Equal(2, _editor.Verified);
+    }
+
+    [Theory]
+    [InlineData("describe", "describe_exception", 0)]
+    [InlineData("option", "kit_exception", 2)]
+    public async Task Null_harness_results_are_reported_and_do_not_poison_the_next_trial(
+        string member, string reason, int starts)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        var text = RegressionChildTests.Source;
+        if (member == "describe")
+        {
+            int start = text.IndexOf("Describe() =>", StringComparison.Ordinal);
+            int end = text.IndexOf("public override CheckState", StringComparison.Ordinal);
+            text = text[..start] + "Describe() => null!; " + text[end..];
+        }
+        else
+            text = text.Replace("[TestInput.Key(\"e\", item == \"open\" ? \"chest\" : \"exit\")]", "[null!]");
+        File.WriteAllText(Harness, text);
+        Assert.Equal(2, await Invoke("--repeat", "2"));
+        var attempts = Report().GetProperty("attempts").EnumerateArray().ToArray();
+        Assert.All(attempts, attempt => Assert.Equal(reason, attempt.GetProperty("reason").GetString()));
+        Assert.Equal(starts, _editor.Starts);
+        Assert.Equal(2, _editor.Verified);
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public async Task A_suite_deadline_during_preparation_is_not_a_user_interrupt()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        using var project = new LocalFolder(Project);
+        var files = new SuiteFiles(project);
+        var attempt = files.Suite.Select("chest", 1, null).Attempts.Single();
+        using var folder = project.NewDirectory(attempt.Id);
+        var expiry = new CancellationToken(canceled: true);
+        _editor.Mode = "before-timeout";
+        var runner = new TrialRunner(_editor, await _editor.Initialize(default), Project, null, files);
+        var outcome = await runner.Run(attempt, folder, 1, expiry, expiry);
+        Assert.Equal(Reason.SuiteTimeout, outcome.Result.Primary);
+        Assert.Equal(Verdict.Error, outcome.Result.Verdict);
+        Assert.Equal(0, _editor.Starts);
     }
 
     [Theory]
@@ -290,7 +334,8 @@ public sealed class RegressionCommandTests : IDisposable
                 [RegressionJudgeTests.Scene with { Path = "Assets/Chest.unity" }]));
         }
 
-        public Task Before(Guid id, CancellationToken ct) => Task.CompletedTask;
+        public Task Before(Guid id, CancellationToken ct) =>
+            Mode == "before-timeout" ? Task.FromCanceled(ct) : Task.CompletedTask;
 
         public Task Start(Guid id, TestDescription definition, CancellationToken ct)
         {

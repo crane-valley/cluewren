@@ -57,6 +57,10 @@ public sealed class RegressionLeaseTests : IDisposable
         using var cts = new CancellationTokenSource(5000);
         Task<TestLease> Get() => TestLease.Acquire(_root, scope, Guid.NewGuid(), "ws://127.0.0.1:51234",
             Handshake.NewSecret(), cts.Token);
+        MakeAdvert("restartRequired");
+        var restart = await Assert.ThrowsAsync<TestError>(Get);
+        Assert.Equal(Reason.EditorBusy, restart.Reason);
+        Assert.Contains("restart", restart.Message);
         MakeAdvert("recovering");
         Assert.Equal(Reason.EditorBusy, (await Assert.ThrowsAsync<TestError>(Get)).Reason);
         MakeAdvert();

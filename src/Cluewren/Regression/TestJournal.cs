@@ -12,6 +12,8 @@ public sealed class TrialEntry(Attempt attempt)
     public Verdict Verdict { get; private set; } = Verdict.NotRun;
     public Reason Reason { get; private set; } = Reason.None;
     public TrialExecution? Execution { get; private set; }
+    public string? Diagnostics => Execution?.Result.Reasons.Any(r => r is Reason.CompileError or Reason.DescribeException) == true
+        ? $".cluewren/runs/{attempt.Id:D}/work/compiler.log" : null;
 
     public void NotRun(Reason reason)
     {
@@ -37,8 +39,7 @@ public sealed class TrialEntry(Attempt attempt)
         {
             trialId = attempt.Id, caseId = test.Id, attempt.Number, status = Results.Name(Verdict),
             reason = Reason.Code(), reasons = Execution?.Result.Reasons.Select(r => r.Code()),
-            diagnostics = Reason is Reason.CompileError or Reason.DescribeException
-                ? $".cluewren/runs/{attempt.Id:D}/work/compiler.log" : null,
+            diagnostics = Diagnostics,
             seconds = Execution?.Seconds, startMap = Execution?.StartMap, cleanup = Execution?.ChildCleanup,
             items = test.Items.Select((id, index) =>
             {
@@ -158,8 +159,10 @@ public sealed class JunitOutput : IDisposable
         _parent = new LocalFolder(parent, key);
         try
         {
-            LocalFolder.Check(!System.IO.Directory.EnumerateFileSystemEntries(parent).Any(f =>
-                string.Equals(f, path, StringComparison.OrdinalIgnoreCase)));
+            TestError.Require(!project.HasAncestor(parent) && parent != Path.GetPathRoot(parent), Reason.InvalidPath,
+                "Use a dedicated JUnit directory outside the game and its ancestors.");
+            TestError.Require(!System.IO.Directory.EnumerateFileSystemEntries(parent, _name).Any(), Reason.InvalidPath,
+                "JUnit output already exists. Choose a new filename.");
         }
         catch { _parent.Dispose(); throw; }
     }
