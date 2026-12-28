@@ -21,9 +21,10 @@ namespace Cluewren.Editor
             public string editor = "", project = "", settings = "", session = "", run = "", trial = "", phase = "idle";
             public string previous = "", previousGuid = "", registry = "", baseline = "", assemblies = "", saves = "";
             public string refresh = "", scene = "", definition = "", failure = "";
-            public long editorBorn, parentBorn, received, until;
-            public int pid, parent, startedIn, stable;
-            public bool playRequested, refreshIssued, compiling, compiled, imported, releasePending, releaseFailed;
+            public string inputs = "", mutable = "";
+            public long editorBorn, parentBorn, received, until, importStart;
+            public int pid, parent, startedIn, stable, editorCompilation;
+            public bool playRequested, refreshIssued, compiling, imported, releasePending, releaseFailed, verificationFailed;
         }
 
         const string Record = "Cluewren.Regression.V1";
@@ -67,14 +68,15 @@ namespace Cluewren.Editor
         static long Born(int id)
         {
             using (var process = Process.GetProcessById(id))
-                return new DateTimeOffset(process.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds();
+                return process.HasExited ? 0 : new DateTimeOffset(process.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds();
         }
 
         static bool Alive(int id, long started)
         {
-            try { return id > 0 && Born(id) == started; }
+            try { return id > 0 && started > 0 && Born(id) == started; }
             catch (ArgumentException) { return false; }
             catch (InvalidOperationException) { return false; }
+            catch (System.ComponentModel.Win32Exception) { return false; }
         }
 
         internal static void Install()
@@ -125,7 +127,7 @@ namespace Cluewren.Editor
             AssemblyReloadEvents.beforeAssemblyReload += Reload;
             Subscribe();
             if (state.run.Length == 0 || state.phase == "recovering" || state.phase == "blocked") return;
-            if (state.releasePending || state.releaseFailed || Now >= state.until ||
+            if (state.releasePending || state.releaseFailed || Now >= RecoveryDeadline ||
                 !(state.phase == "starting" || state.phase == "stopping" || state.phase == "refreshing"))
             {
                 recoverOnUpdate = true;
@@ -146,6 +148,7 @@ namespace Cluewren.Editor
 
         void Reload()
         {
+            if (state.phase == "refreshing" && Volatile.Read(ref importErrors) > 0) state.failure = "refresh_failed";
             // A reload outside an expected transition can discard the only handle to a held input.
             try { state.releaseFailed |= !ReleaseInputs(); }
             catch (Exception) { state.releaseFailed = true; }
@@ -322,7 +325,7 @@ namespace Cluewren.Editor
         {
             if (client == null)
             {
-                if (state.run.Length > 0 && Now >= state.until) Recover();
+                if (state.run.Length > 0 && Now >= RecoveryDeadline) Recover();
                 else if (Now >= nextCheck)
                 {
                     nextCheck = Now + 250;
@@ -348,7 +351,7 @@ namespace Cluewren.Editor
                 if (Now - Interlocked.Read(ref lastBeat) >= 10000) Interlocked.Exchange(ref expired, 1);
                 if (Volatile.Read(ref expired) != 0) Recover();
             }
-            else if (connected || !Alive(invited.Pid, invitedBorn) || (state.run.Length > 0 && Now >= state.until))
+            else if (connected || !Alive(invited.Pid, invitedBorn) || (state.run.Length > 0 && Now >= RecoveryDeadline))
             {
                 if (state.phase == "finishing" || state.run.Length == 0) Reset();
                 else Recover();
@@ -380,7 +383,8 @@ namespace Cluewren.Editor
             Interlocked.Exchange(ref pulse, 0);
             Interlocked.Exchange(ref expired, 0);
             Persist();
-            Advertise("ready");
+            try { Advertise("ready"); }
+            catch { startup = 0; throw; }
         }
     }
 }

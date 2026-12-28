@@ -200,6 +200,7 @@ public sealed class UnityTestEditor : ITestEditor
                 "invalid_result" => Reason.InvalidResult,
                 "baseline_changed" => Reason.BaselineChanged,
                 "refresh_failed" => Reason.RefreshFailed,
+                "preparation_timeout" => Reason.PreparationTimeout,
                 "gate_error" => Reason.GateError,
                 "editor_busy" => Reason.EditorBusy,
                 "apply_failed" => Reason.ApplyFailed,

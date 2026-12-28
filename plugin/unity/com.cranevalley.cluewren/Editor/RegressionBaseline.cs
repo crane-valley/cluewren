@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32;
 using UnityEditor;
+using UnityEditor.AssetImporters;
 using UnityEditor.Compilation;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -69,9 +70,14 @@ namespace Cluewren.Editor
             var stage = PrefabStageUtility.GetCurrentPrefabStage();
             Require(stage == null || !stage.scene.isDirty, "profile_unavailable");
             foreach (var asset in Resources.FindObjectsOfTypeAll<Object>())
-                if (asset != null && EditorUtility.IsPersistent(asset) && EditorUtility.IsDirty(asset) &&
-                    AssetDatabase.GetAssetPath(asset).StartsWith("Assets/", StringComparison.Ordinal))
+            {
+                if (asset == null || !EditorUtility.IsPersistent(asset) || !EditorUtility.IsDirty(asset)) continue;
+                string path = AssetDatabase.GetAssetPath(asset);
+                if (path.StartsWith("Assets/", StringComparison.Ordinal) ||
+                    path.StartsWith("Packages/", StringComparison.Ordinal) ||
+                    path.StartsWith("ProjectSettings/", StringComparison.Ordinal))
                     throw new RegressionFailure("profile_unavailable");
+            }
         }
 
         internal static string Settings()
@@ -124,6 +130,33 @@ namespace Cluewren.Editor
             return Path.Combine(package.resolvedPath, path.Substring(package.assetPath.Length + 1));
         }
 
+        static void CheckImport(string path)
+        {
+            var log = AssetImporter.GetImportLog(path);
+            if (log?.logEntries == null) return;
+            Require(!log.logEntries.Any(e => (e.flags & ImportLogFlags.Error) != 0), "refresh_failed");
+        }
+
+        // A disk edit that races the import must not be credited to the already-loaded assemblies.
+        internal static string RefreshStamp()
+        {
+            var entries = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var assembly in CompilationPipeline.GetAssemblies(AssembliesType.Editor))
+            {
+                if (Platform(assembly.name) && !assembly.sourceFiles.Any(f => f.StartsWith("Assets/", StringComparison.Ordinal)))
+                    continue;
+                var definition = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly.name);
+                foreach (string source in assembly.sourceFiles.Append(definition))
+                {
+                    if (string.IsNullOrEmpty(source)) continue;
+                    var name = source.Replace('\\', '/');
+                    string physical = Physical(name);
+                    entries[name] = File.Exists(physical) ? FileDigest(physical) : "";
+                }
+            }
+            return HashEntries(entries);
+        }
+
         static void CollectAsset(Object asset, IDictionary<string, string> entries)
         {
             Require(asset != null && EditorUtility.IsPersistent(asset) && !EditorUtility.IsDirty(asset), "baseline_changed");
@@ -132,19 +165,41 @@ namespace Cluewren.Editor
             entries["asset:" + guid + ":" + fileId] = Digest(EditorJsonUtility.ToJson(asset));
         }
 
-        static void CollectScene(RegressionScene scene, IDictionary<string, string> entries, bool checkShaders)
+        Object[] mutable;
+
+        static IEnumerable<string> Dependencies(RegressionScene scene) =>
+            AssetDatabase.GetDependencies(scene.Path, true).Append(scene.Path)
+                .Where(path => path != "Resources/unity_builtin_extra" && path != "Library/unity default resources")
+                .Distinct();
+
+        internal string MutableAssets()
         {
-            foreach (var path in AssetDatabase.GetDependencies(scene.Path, true).Append(scene.Path).Distinct())
+            mutable ??= scenes.SelectMany(Dependencies).Distinct()
+                .Where(path => !path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
+                .SelectMany(AssetDatabase.LoadAllAssetsAtPath)
+                .Where(asset => asset is Material || asset is ScriptableObject)
+                .Concat(profile.AdditionalAssets()).Distinct().ToArray();
+            var values = new Dictionary<string, string>();
+            foreach (var asset in mutable) CollectAsset(asset, values);
+            return HashEntries(values);
+        }
+
+        static void CollectScene(RegressionScene scene, IDictionary<string, string> entries, bool checkShaders, long importStart)
+        {
+            foreach (var path in Dependencies(scene))
             {
-                if (path == "Resources/unity_builtin_extra" || path == "Library/unity default resources") continue;
                 string physical = Physical(path);
+                if (checkShaders)
+                {
+                    CheckImport(path);
+                    Require(File.GetLastWriteTimeUtc(physical).Ticks <= importStart &&
+                        File.GetLastWriteTimeUtc(physical + ".meta").Ticks <= importStart, "refresh_failed");
+                }
                 entries["file:" + path] = FileDigest(physical);
                 entries["meta:" + path] = FileDigest(physical + ".meta");
-                if (path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!checkShaders || path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)) continue;
                 foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(path))
                 {
-                    if (asset is Material || asset is ScriptableObject) CollectAsset(asset, entries);
-                    if (!checkShaders) continue;
                     if (asset is Shader shader)
                         Require(!ShaderUtil.ShaderHasError(shader), "baseline_changed");
                     if (asset is ComputeShader compute)
@@ -197,7 +252,7 @@ namespace Cluewren.Editor
             return HashEntries(result);
         }
 
-        internal Map Snapshot(bool shaders, string settings)
+        internal Map Snapshot(bool shaders, string settings, long importStart = long.MaxValue)
         {
             CheckEdit();
             Require(profile.Stateless, "profile_unavailable");
@@ -217,8 +272,10 @@ namespace Cluewren.Editor
                 bool adapter = assembly.name == hook || getters.Contains(assembly.name);
                 if (!adapter && Platform(assembly.name) && !assembly.sourceFiles.Any(f => f.StartsWith("Assets/", StringComparison.Ordinal)))
                     continue;
-                foreach (var source in assembly.sourceFiles)
+                var definition = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly.name);
+                foreach (string source in assembly.sourceFiles.Append(definition))
                 {
+                    if (string.IsNullOrEmpty(source)) continue;
                     var name = source.Replace('\\', '/');
                     string path = Physical(name);
                     string hash = FileDigest(path);
@@ -228,8 +285,8 @@ namespace Cluewren.Editor
                 }
             }
             Require(hookSources.Count > 0 && getterSources.Count > 0, "baseline_changed");
-            foreach (var scene in scenes) CollectScene(scene, entries, shaders);
-            foreach (var asset in profile.AdditionalAssets()) CollectAsset(asset, entries);
+            foreach (var scene in scenes) CollectScene(scene, entries, shaders, importStart);
+            entries["mutable"] = MutableAssets();
             entries["sources"] = HashEntries(sources);
             return new Map
             {
