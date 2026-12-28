@@ -59,7 +59,14 @@ try {
     }
     $session = [Diagnostics.Process]::new()
     $session.StartInfo = $info
-    if (!$session.Start()) { throw 'Cannot start the example editor.' }
+    try {
+        if (!$session.Start()) { throw 'Cannot start the example editor.' }
+    }
+    catch {
+        $session.Dispose()
+        $session = $null
+        throw
+    }
     $limit = [Environment]::TickCount64 + 900000
     while (!$session.WaitForExit(250)) {
         if ([Environment]::TickCount64 -ge $limit) { throw "The example import timed out. See $log." }

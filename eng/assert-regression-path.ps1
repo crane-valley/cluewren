@@ -7,6 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+$Path = [IO.Path]::TrimEndingDirectorySeparator($Path)
 if ($Path -notmatch '^[a-zA-Z]:\\' -or [IO.DriveInfo]::new($Path.Substring(0, 3)).DriveType -ne 'Fixed' -or
     [IO.Path]::Combine($Path, $Suffix).Length -ge 260) {
     throw 'Use short, local paths on fixed drives.'

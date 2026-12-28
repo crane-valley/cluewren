@@ -55,7 +55,7 @@ function Wait-CluewrenExit([Diagnostics.Process] $Process, [int] $Seconds) {
     return $true
 }
 
-function New-CluewrenProcess([string] $File, [string[]] $Arguments, [bool] $Redirect) {
+function Start-CluewrenProcess([ref] $Owner, [string] $File, [string[]] $Arguments, [bool] $Redirect) {
     $info = [Diagnostics.ProcessStartInfo]::new($File)
     $info.WorkingDirectory = $Project
     $info.UseShellExecute = $false
@@ -70,7 +70,16 @@ function New-CluewrenProcess([string] $File, [string[]] $Arguments, [bool] $Redi
     foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
     $process = [Diagnostics.Process]::new()
     $process.StartInfo = $info
-    return $process
+    # Keep the handle in the outer cleanup scope even if the pipeline stops during Start.
+    $Owner.Value = $process
+    try {
+        if (!$process.Start()) { throw "Cannot start $File." }
+    }
+    catch {
+        $Owner.Value = $null
+        $process.Dispose()
+        throw
+    }
 }
 
 function Test-CluewrenStartupError([string] $Path, [ref] $Offset) {
@@ -118,7 +127,7 @@ try {
             $SuiteTimeoutSeconds = [int]$SuiteTimeoutSeconds
         }
         Assert-CluewrenDesktop
-        $Project = (Resolve-Path -LiteralPath $Project).Path
+        $Project = [IO.Path]::TrimEndingDirectorySeparator((Resolve-Path -LiteralPath $Project).Path)
         if (!(Test-Path -LiteralPath (Join-Path $Project 'CluewrenTests/suite.json') -PathType Leaf)) {
             throw 'The dedicated game needs CluewrenTests/suite.json.'
         }
@@ -157,8 +166,7 @@ try {
         $log = Join-Path $Results 'editor.log'
         $xml = Join-Path $Results 'junit.unverified'
 
-        $brain = New-CluewrenProcess $executable @('test', '--project', $Project, '--list') $true
-        if (!$brain.Start()) { throw 'Cannot start the CLI to list test cases.' }
+        Start-CluewrenProcess ([ref]$brain) $executable @('test', '--project', $Project, '--list') $true
         $ids = $brain.StandardOutput.ReadToEndAsync()
         $errors = $brain.StandardError.ReadToEndAsync()
         if (!(Wait-CluewrenExit $brain 60) -or
@@ -197,8 +205,7 @@ try {
 
         $editorArgs = @('-projectPath', $Project, '-CluewrenConnect', '-CluewrenRegression',
             '-CluewrenLaunchId', $launch, '-CluewrenReadyDir', $readyDir, '-logFile', $log)
-        $session = New-CluewrenProcess $editor $editorArgs $false
-        if (!$session.Start()) { throw 'Cannot start the editor.' }
+        Start-CluewrenProcess ([ref]$session) $editor $editorArgs $false
         $offset = 0L
         $until = [Environment]::TickCount64 + 900000
         while (!(Test-Path -LiteralPath $signal)) {
@@ -223,8 +230,7 @@ try {
             $ready.born -ne $born) { throw 'The editor did not confirm this launch.' }
         $confirmed = $true
 
-        $brain = New-CluewrenProcess $executable $testArgs $true
-        if (!$brain.Start()) { throw 'Cannot start the CLI.' }
+        Start-CluewrenProcess ([ref]$brain) $executable $testArgs $true
         $out = $brain.StandardOutput.ReadToEndAsync()
         $err = $brain.StandardError.ReadToEndAsync()
         $timedOut = !(Wait-CluewrenExit $brain ($watchdog + 180))
