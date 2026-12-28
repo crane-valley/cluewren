@@ -126,8 +126,9 @@ namespace Cluewren.Tests
             finally { client.Shutdown(); }
         }
 
-        [Test]
-        public void AnExpiredWelcomeCannotConsumeTheReloadSession()
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AnExpiredOrUnrelatedWelcomeCannotConsumeTheReloadSession(bool expired)
         {
             var channel = new RegressionChannel();
             var sent = new List<string>();
@@ -135,11 +136,11 @@ namespace Cluewren.Tests
             try
             {
                 client.Resume("resume-me", false, received: 7);
-                client.TestOpen(Range(0), double.Epsilon);
+                client.TestOpen(Range(0), expired ? double.Epsilon : 0);
                 var nonce = Convert.FromBase64String((string)Json.ParseObject(sent.Single())["nonce"]);
                 client.TestReceive(Json.Write(new Dictionary<string, object>
                 {
-                    ["type"] = "welcome", ["session"] = "resume-me",
+                    ["type"] = "welcome", ["session"] = expired ? "resume-me" : "other-session",
                     ["nonce"] = Convert.ToBase64String(Range(64)),
                     ["proof"] = Convert.ToBase64String(Handshake.Prove(Range(0), Handshake.BrainRole, nonce, Range(64)))
                 }));

@@ -267,6 +267,10 @@ namespace Cluewren
             cancel = new CancellationTokenSource();
             var ct = cancel.Token;
             nextReconnect = double.MaxValue;  // until this attempt fails
+#if UNITY_EDITOR
+            // The peer's deadline includes time spent waiting for the editor to process "open".
+            if (Regression != null) handshakeDeadline = Now + HandshakeSeconds;
+#endif
             Task.Run(() => RunSocket(ws, uri, gen, ct));
         }
 
@@ -677,10 +681,14 @@ namespace Cluewren
                 {
                     case "open":
                         lastHeartbeat = 0;
-                        handshakeDeadline = Now + HandshakeSeconds;
+#if UNITY_EDITOR
+                        if (Regression == null)
+#endif
+                            handshakeDeadline = Now + HandshakeSeconds;
                         SendHello();
                         break;
                     case "failed":
+                        handshakeDeadline = 0;
                         socket = null;
                         // (Windows' socket errors come padded with NULs and a line break)
                         lastFailure = (item.text ?? "").Replace("\0", "").Trim();
@@ -774,11 +782,6 @@ namespace Cluewren
             }
             if (!Connected)
             {
-#if UNITY_EDITOR
-                // A main-thread stall can queue a welcome and its timeout close together.
-                // Discard that socket before consuming the reload session or sending its proof.
-                if (Regression != null && CheckHandshake(Now)) return;
-#endif
                 if (m != null && Json.Str(m, "type") == "welcome" && Proved(m, out var brainNonce)) Welcomed(m, brainNonce);
                 else if (m != null && Json.Str(m, "type") == "error" && m.TryGetValue("code", out var given) && RefusalCode(given) is { } code)
                     Refuse("Refused: " + Refusal(code), WebSocketCloseStatus.NormalClosure, "refused");
@@ -871,6 +874,21 @@ namespace Cluewren
 
         void Welcomed(Dictionary<string, object> welcome, byte[] brainNonce)
         {
+            var session = Json.Str(welcome, "session");
+#if UNITY_EDITOR
+            if (Regression != null)
+            {
+                // A queued welcome may have expired or arrived before the old session was ready to resume.
+                if (CheckHandshake(Now)) return;
+                if (!string.IsNullOrEmpty(askedResume) && session != askedResume)
+                {
+                    handshakeDeadline = 0;
+                    CloseSocket(WebSocketCloseStatus.NormalClosure, "session not ready");
+                    ScheduleReconnect();
+                    return;
+                }
+            }
+#endif
             var proof = Handshake.Prove(secret, Handshake.PluginRole, pluginNonce, brainNonce);
             var proofText = Json.Write(new Dictionary<string, object> { ["type"] = "proof", ["proof"] = Convert.ToBase64String(proof) });
 #if UNITY_EDITOR
@@ -880,7 +898,6 @@ namespace Cluewren
             secret = null;
             pluginNonce = null;
             handshakeDeadline = 0;
-            var session = Json.Str(welcome, "session");
             if (string.IsNullOrEmpty(askedResume) || session != askedResume)
             {
                 // The brain counts this session's requests from 1 again: an answer or a count kept from the one before
