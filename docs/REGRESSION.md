@@ -154,16 +154,24 @@ An error takes priority over interruption. Interruption takes priority over a fa
 
 The CLI prints `CLUEWREN_RUN_ID=<uuid>`. Open `.cluewren/runs/<uuid>/results.json` for the input hashes, baseline, ordered checks, observations, reasons and skipped attempts. A trial has its own sibling directory. Compiler diagnostics live under `work/compiler.log` there. Keep JSON and logs private. A report with `complete` set to false is an intermediate snapshot. A complete report can still contain a failure or error.
 
-For `--junit`, create a dedicated local directory outside the game and specify a fresh XML filename. Existing files are never replaced. Expectation failures appear as `failure`, inconclusive or interrupted attempts as `error`, and unstarted attempts as `skipped`. A separate `__suite__` entry reports setup and invocation errors. The XML contains validated identifiers, reason codes, outcomes and timings. Treat a missing file, a mismatched run or a failed final write as an error.
+For `--junit`, create a dedicated local directory outside the game and specify a fresh XML filename. Existing files are never replaced. Expectation failures appear as `failure`, inconclusive or interrupted attempts as `error`, and unstarted attempts as `skipped`. A separate `__suite__` entry reports setup or invocation errors, interruption or a run with no started attempts. The XML contains validated identifiers, reason codes, outcomes and timings. Treat a missing file, a mismatched run or a failed final write as an error.
 
 ## Use a dedicated Windows worker
 
 Use a reviewed revision on a protected branch and an isolated, licensed machine. Never expose the editor worker to external pull requests. Run the editor under an unlocked interactive desktop. Complete any licensing or first-run dialogs separately. Give the job enough time for the initial import, the suite budget and shutdown. Use the CLI and Unity package from the same build. Point the example creator's `-Plugin` at the extracted `com.cranevalley.cluewren` directory to exercise a packaged build.
 
 ```powershell
-$job = Join-Path 'D:\Jobs' ([guid]::NewGuid().ToString('N'))
-./eng/test-regression.ps1 -Project $game -Results $job -Unity $unity -Cli $cli -Repeat 2
-exit $LASTEXITCODE
+#Requires -Version 7.3
+$ErrorActionPreference = 'Stop'
+try {
+    $job = Join-Path 'D:\Jobs' ([guid]::NewGuid().ToString('N'))
+    & ./eng/test-regression.ps1 -Project $game -Results $job -Unity $unity -Cli $cli -Repeat 2
+    exit $LASTEXITCODE
+}
+catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 2
+}
 ```
 
 The script launches its own editor, waits up to 15 minutes for the matching process to signal readiness, validates the run ID and exit code, compares each JSON outcome with JUnit and closes that editor. Use a new job path each time. Share `junit.xml` only after the script has validated the reports. Keep the editor log and CLI log on the worker. If the editor is killed, discard this run and inspect the local partial result. Repeat from a fresh copy.

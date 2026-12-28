@@ -30,6 +30,17 @@ function Read-Check([string] $Path, [int] $Code, [string] $Status, [string] $Las
         if ($null -ne $ids -and $order -cne $ids) { throw 'Item IDs changed within one run.' }
         $ids = $order
     }
+    if ($run.inputHashes -isnot [System.Collections.IDictionary] -or
+        $run.baseline.sourceHashes -isnot [System.Collections.IDictionary] -or !$run.baseline.sourceHashes.Count) {
+        throw 'Missing input or source hashes.'
+    }
+    foreach ($entry in $run.baseline.sourceHashes.GetEnumerator()) {
+        if ([string]::IsNullOrWhiteSpace($entry.Key) -or $entry.Value -isnot [string] -or
+            $entry.Value -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid source hash.' }
+    }
+    foreach ($key in 'engineVersion', 'pluginVersion') {
+        if ($run.baseline[$key] -isnot [string] -or [string]::IsNullOrWhiteSpace($run.baseline[$key])) { throw "Missing $key." }
+    }
     foreach ($key in 'hookHash', 'getterHash') {
         if ($run.baseline[$key] -cnotmatch '^[a-f0-9]{64}$') { throw "Missing $key." }
     }
@@ -53,13 +64,13 @@ if ($broken.runId -ceq $fixed.runId -or $broken.cliVersion -cne $fixed.cliVersio
 foreach ($key in 'engineVersion', 'pluginVersion', 'hookHash', 'getterHash') {
     if ($broken.baseline[$key] -cne $fixed.baseline[$key]) { throw "The runs differ in $key." }
 }
-foreach ($key in ($broken.inputHashes.Keys + $fixed.inputHashes.Keys | Sort-Object -Unique -CaseSensitive)) {
+foreach ($key in (@($broken.inputHashes.Keys) + @($fixed.inputHashes.Keys) | Sort-Object -Unique -CaseSensitive)) {
     if (!$broken.inputHashes.Contains($key) -or !$fixed.inputHashes.Contains($key) -or
         $broken.inputHashes[$key] -cne $fixed.inputHashes[$key]) { throw "Test input changed at $key." }
 }
 $left = $broken.baseline.sourceHashes
 $right = $fixed.baseline.sourceHashes
-$changed = @($left.Keys + $right.Keys | Sort-Object -Unique -CaseSensitive | Where-Object { $left[$_] -cne $right[$_] })
+$changed = @(@($left.Keys) + @($right.Keys) | Sort-Object -Unique -CaseSensitive | Where-Object { $left[$_] -cne $right[$_] })
 [pscustomobject]@{
     Case = $Case
     Expectation = $fixed.attempts[0].items[-1].id

@@ -7,22 +7,24 @@ param(
     [string] $Cli = 'cluewren.exe',
     [string] $Case,
     [ValidateRange(1, 100)][int] $Repeat = 1,
-    [ValidateRange(600, 86400)][int] $SuiteTimeoutSeconds = 7200,
+    [ValidateRange(600, 86400)][int] $SuiteTimeoutSeconds,
     [switch] $BatchMode
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (!$IsWindows -or [Environment]::OSVersion.Version.Build -lt 22000 -or
-    [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64') {
-    throw 'Use a dedicated Windows 11 x64 runner.'
-}
-if (!$BatchMode) {
-    if (![Environment]::UserInteractive -or [Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0) {
-        throw 'The Unity editor needs an interactive desktop.'
+
+function Assert-CluewrenDesktop {
+    if (!$IsWindows -or [Environment]::OSVersion.Version.Build -lt 22000 -or
+        [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64') {
+        throw 'Use a dedicated Windows 11 x64 runner.'
     }
-    if (!('CluewrenInputDesktop' -as [type])) {
-        Add-Type -TypeDefinition @"
+    if (!$BatchMode) {
+        if (![Environment]::UserInteractive -or [Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0) {
+            throw 'The Unity editor needs an interactive desktop.'
+        }
+        if (!('CluewrenInputDesktop' -as [type])) {
+            Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -43,27 +45,10 @@ public static class CluewrenInputDesktop {
     }
 }
 "@
+        }
+        if (![CluewrenInputDesktop]::Available()) { throw 'Unlock the dedicated Windows desktop first.' }
     }
-    if (![CluewrenInputDesktop]::Available()) { throw 'Unlock the dedicated Windows desktop first.' }
 }
-
-$Project = (Resolve-Path -LiteralPath $Project).Path
-if (!(Test-Path -LiteralPath (Join-Path $Project 'CluewrenTests/suite.json') -PathType Leaf)) {
-    throw 'The dedicated game needs CluewrenTests/suite.json.'
-}
-if (Test-Path -LiteralPath $Unity -PathType Container) { $Unity = Join-Path $Unity 'Editor/Unity.exe' }
-$editor = (Resolve-Path -LiteralPath $Unity).Path
-if ((Get-Item -LiteralPath $editor).VersionInfo.FileMajorPart -ne 6000) { throw 'Use a supported Unity 6 editor.' }
-$executable = (Get-Command $Cli -CommandType Application -ErrorAction Stop).Source
-$Results = [IO.Path]::GetFullPath($Results)
-if ($Results.StartsWith($Project.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) -or
-    (Test-Path -LiteralPath $Results)) { throw 'Use a new job directory outside the game.' }
-[void](New-Item -ItemType Directory -Path $Results)
-$readyDir = (New-Item -ItemType Directory -Path (Join-Path $Results 'ready')).FullName
-$launch = [guid]::NewGuid().ToString('D')
-$log = Join-Path $Results 'editor.log'
-$xml = Join-Path $Results 'junit.xml'
-$signal = Join-Path $readyDir 'ready.json'
 
 function Start-CluewrenProcess([string] $File, [string[]] $Arguments, [bool] $Redirect) {
     $info = [Diagnostics.ProcessStartInfo]::new($File)
@@ -73,17 +58,63 @@ function Start-CluewrenProcess([string] $File, [string[]] $Arguments, [bool] $Re
     $info.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
     $info.RedirectStandardOutput = $Redirect
     $info.RedirectStandardError = $Redirect
+    if ($Redirect) {
+        $info.StandardOutputEncoding = [Text.Encoding]::UTF8
+        $info.StandardErrorEncoding = [Text.Encoding]::UTF8
+    }
     foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
     [Diagnostics.Process]::Start($info)
 }
 
-$editorArgs = @('-projectPath', $Project, '-CluewrenConnect', '-CluewrenRegression',
-    '-CluewrenLaunchId', $launch, '-CluewrenReadyDir', $readyDir, '-logFile', $log)
-if ($BatchMode) { $editorArgs += @('-batchmode', '-nographics') }
-$session = Start-CluewrenProcess $editor $editorArgs $false
+function Test-CluewrenStartupError([string] $Path, [ref] $Offset) {
+    if (!(Test-Path -LiteralPath $Path)) { return $false }
+    try {
+        $stream = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite,Delete')
+        try {
+            if ($Offset.Value -gt $stream.Length) { $Offset.Value = 0L }
+            $stream.Position = [Math]::Max(0L, $Offset.Value - 256L)
+            $reader = [IO.StreamReader]::new($stream)
+            try {
+                $text = $reader.ReadToEnd()
+                $Offset.Value = $stream.Position
+                return $text -match 'error CS[0-9]+:|Entering Safe Mode|Scripts have compiler errors|No valid Unity Editor license|\[Cluewren\] Regression editor:|\[Cluewren\] Supply a new|\[Cluewren\] Regression state is inconsistent'
+            }
+            finally { $reader.Dispose() }
+        }
+        finally { $stream.Dispose() }
+    }
+    catch [IO.IOException] { return $false }
+}
+
+$session = $null
 $brain = $null
 $code = 2
 try {
+    Assert-CluewrenDesktop
+    $Project = (Resolve-Path -LiteralPath $Project).Path
+    if (!(Test-Path -LiteralPath (Join-Path $Project 'CluewrenTests/suite.json') -PathType Leaf)) {
+        throw 'The dedicated game needs CluewrenTests/suite.json.'
+    }
+    if ([string]::IsNullOrWhiteSpace($Unity)) { throw 'Specify -Unity or set CLUEWREN_UNITY.' }
+    if (Test-Path -LiteralPath $Unity -PathType Container) { $Unity = Join-Path $Unity 'Editor/Unity.exe' }
+    $editor = (Resolve-Path -LiteralPath $Unity).Path
+    if ((Get-Item -LiteralPath $editor).VersionInfo.FileMajorPart -ne 6000) { throw 'Use a supported Unity 6 editor.' }
+    $executable = (Get-Command $Cli -CommandType Application -ErrorAction Stop).Source
+    $Results = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Results)
+    if ($Results.StartsWith($Project.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) -or
+        (Test-Path -LiteralPath $Results)) { throw 'Use a new job directory outside the game.' }
+    [void](New-Item -ItemType Directory -Path $Results)
+    $readyDir = (New-Item -ItemType Directory -Path (Join-Path $Results 'ready')).FullName
+    $launch = [guid]::NewGuid().ToString('D')
+    $log = Join-Path $Results 'editor.log'
+    $xml = Join-Path $Results 'junit.xml'
+    $signal = Join-Path $readyDir 'ready.json'
+
+    $editorArgs = @('-projectPath', $Project, '-CluewrenConnect', '-CluewrenRegression',
+        '-CluewrenLaunchId', $launch, '-CluewrenReadyDir', $readyDir, '-logFile', $log)
+    if ($BatchMode) { $editorArgs += @('-batchmode', '-nographics') }
+    $session = Start-CluewrenProcess $editor $editorArgs $false
+    $offset = 0L
     $until = [Environment]::TickCount64 + 900000
     while (!(Test-Path -LiteralPath $signal)) {
         if ($session.HasExited) { throw "Unity exited with $($session.ExitCode). See $log." }
@@ -92,7 +123,7 @@ try {
             throw 'Review the Unity Editor Software Terms interactively before using this editor in CI.'
         }
         if ([Environment]::TickCount64 -ge $until) { throw "The editor did not become ready in 15 minutes. See $log." }
-        if ((Test-Path -LiteralPath $log) -and (Select-String -LiteralPath $log -Quiet -Pattern 'error CS[0-9]+:|Entering Safe Mode|Scripts have compiler errors|No valid Unity Editor license|\[Cluewren\] Regression editor:|\[Cluewren\] Supply a new|\[Cluewren\] Regression state is inconsistent')) {
+        if (Test-CluewrenStartupError $log ([ref]$offset)) {
             throw "Unity cannot load the game. See $log."
         }
         Start-Sleep -Milliseconds 500
@@ -103,18 +134,31 @@ try {
         $ready.pid -isnot [long] -or $ready.pid -ne $session.Id -or $ready.born -isnot [long] -or
         $ready.born -ne $born) { throw 'The editor did not confirm this launch.' }
 
-    $testArgs = @('test', '--project', $Project, '--repeat', "$Repeat", '--suite-timeout-seconds', "$SuiteTimeoutSeconds",
-        '--junit', $xml)
+    $testArgs = @('test', '--project', $Project, '--repeat', "$Repeat", '--junit', $xml)
+    if ($PSBoundParameters.ContainsKey('SuiteTimeoutSeconds')) {
+        $testArgs += @('--suite-timeout-seconds', "$SuiteTimeoutSeconds")
+        $watchdog = $SuiteTimeoutSeconds
+    }
+    else {
+        # The CLI computes the exact budget. Bound the external watchdog by the maximum possible plan.
+        $attempts = if ($Case) { $Repeat } else { 100 }
+        $watchdog = 360 + $attempts * 640
+    }
     if ($Case) { $testArgs += @('--case', $Case) }
     $brain = Start-CluewrenProcess $executable $testArgs $true
     $out = $brain.StandardOutput.ReadToEndAsync()
     $err = $brain.StandardError.ReadToEndAsync()
-    if (!$brain.WaitForExit([TimeSpan]::FromSeconds($SuiteTimeoutSeconds + 180))) {
-        throw 'The test exceeded its recovery allowance.'
+    $timedOut = !$brain.WaitForExit([TimeSpan]::FromSeconds($watchdog + 180))
+    if ($timedOut) {
+        $brain.Kill($true)
+        [void]$brain.WaitForExit(10000)
     }
-    $stdout = $out.GetAwaiter().GetResult()
-    $stderr = $err.GetAwaiter().GetResult()
+    $drained = [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($out, $err), 10000)
+    $stdout = if ($out.IsCompletedSuccessfully) { $out.Result } else { '' }
+    $stderr = if ($err.IsCompletedSuccessfully) { $err.Result } else { '' }
     [IO.File]::WriteAllText((Join-Path $Results 'cli.log'), $stdout + $stderr)
+    if ($timedOut) { throw 'The test exceeded its recovery allowance.' }
+    if (!$drained) { throw 'Timed out reading the CLI output.' }
     [Console]::Out.Write($stdout)
     [Console]::Error.Write($stderr)
     $run = [regex]::Matches($stdout, '(?m)^CLUEWREN_RUN_ID=([0-9a-f-]{36})\r?$')
@@ -136,19 +180,22 @@ finally {
         catch { [Console]::Error.WriteLine('Cannot confirm CLI shutdown.'); $code = 2 }
         finally { $brain.Dispose() }
     }
-    try {
-        if ($session.HasExited) { throw 'Unity stopped before this job requested shutdown.' }
-        [IO.File]::WriteAllText((Join-Path $readyDir "stop-$launch"), '')
-        if (!$session.WaitForExit(60000) -or $session.ExitCode -ne 0) {
-            throw 'Unity did not shut down cleanly.'
-        }
-    }
-    catch { [Console]::Error.WriteLine($_.Exception.Message); $code = 2 }
-    finally {
+    if ($null -ne $session) {
         try {
-            if (!$session.HasExited) { $session.Kill($true); [void]$session.WaitForExit(10000) }
+            if ($session.HasExited) { throw 'Unity stopped before this job requested shutdown.' }
+            [IO.File]::WriteAllText((Join-Path $readyDir "stop-$launch"), '')
+            if (!$session.WaitForExit(60000) -or $session.ExitCode -ne 0) {
+                throw 'Unity did not shut down cleanly.'
+            }
         }
-        finally { $session.Dispose() }
+        catch { [Console]::Error.WriteLine($_.Exception.Message); $code = 2 }
+        finally {
+            try {
+                if (!$session.HasExited) { $session.Kill($true); [void]$session.WaitForExit(10000) }
+            }
+            catch { [Console]::Error.WriteLine('Cannot confirm editor shutdown.'); $code = 2 }
+            finally { $session.Dispose() }
+        }
     }
 }
 exit $code

@@ -22,7 +22,7 @@ $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
 $settings.XmlResolver = $null
 $document = [Xml.XmlDocument]::new()
 $document.XmlResolver = $null
-$reader = [Xml.XmlReader]::Create($Xml, $settings)
+$reader = [Xml.XmlReader]::Create((Resolve-Path -LiteralPath $Xml).Path, $settings)
 try { $document.Load($reader) }
 finally { $reader.Dispose() }
 $suite = $document.DocumentElement
@@ -56,6 +56,9 @@ for ($i = 0; $i -lt $entries.Count; $i++) {
         ($kind -and ($node.FirstChild.LocalName -cne $kind -or $node.FirstChild.GetAttribute('type') -cne $reason))) {
         throw "JUnit disagrees with results.json for $name."
     }
+}
+if ($json.counts.Count -ne $statuses.Count + 1 -or $json.counts.running -ne 0) {
+    throw 'Unexpected or unfinished status counts.'
 }
 foreach ($status in $statuses.Keys) {
     if ($json.counts[$status] -ne @($json.attempts | Where-Object status -CEQ $status).Count) {

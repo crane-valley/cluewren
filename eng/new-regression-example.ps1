@@ -13,6 +13,7 @@ if (!$IsWindows -or [Environment]::OSVersion.Version.Build -lt 22000 -or
     [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64') {
     throw 'Use a dedicated Windows 11 x64 runner.'
 }
+if ([string]::IsNullOrWhiteSpace($Unity)) { throw 'Specify -Unity or set CLUEWREN_UNITY.' }
 if (Test-Path -LiteralPath $Unity -PathType Container) { $Unity = Join-Path $Unity 'Editor/Unity.exe' }
 $editor = (Resolve-Path -LiteralPath $Unity).Path
 if ((Get-Item -LiteralPath $editor).VersionInfo.FileMajorPart -ne 6000) { throw 'Use a supported Unity 6 editor.' }
@@ -20,7 +21,7 @@ $pluginRoot = (Resolve-Path -LiteralPath $Plugin).Path
 if (!(Test-Path -LiteralPath (Join-Path $pluginRoot 'package.json') -PathType Leaf)) {
     throw 'Supply the extracted com.cranevalley.cluewren package folder.'
 }
-$Project = [IO.Path]::GetFullPath($Project)
+$Project = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Project)
 if (Test-Path -LiteralPath $Project) { throw 'Choose a new project folder.' }
 $source = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../examples/UnityRegression')).Path
 $parent = Split-Path -Parent $Project

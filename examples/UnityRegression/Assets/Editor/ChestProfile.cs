@@ -44,12 +44,14 @@ namespace DoorExample.Editor
 
         public override bool ReleaseGate()
         {
-            Game.Begin();
-            return !Game.Held;
+            var game = Game;
+            if (game == null) return false;
+            game.Begin();
+            return !game.Held;
         }
 
         public override bool Press(RegressionInput input) =>
-            input.Kind == "key" && input.Control == "e" && Game.Press(input.CorrelationId);
+            input.Kind == "key" && input.Control == "e" && Game != null && Game.Press(input.CorrelationId);
 
         public override bool Release(RegressionInput input)
         {
