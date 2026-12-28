@@ -91,7 +91,37 @@ foreach ($edit in @(
     $copy | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
     Assert-Rejected "$edit" $pair
 }
-$fixed | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
 & $check
+$passedXml = Join-Path $folder 'passed.xml'
+[IO.File]::WriteAllText($passedXml, @"
+<testsuite name="Cluewren" tests="1" failures="0" errors="0" skipped="0">
+  <testcase name="door#1" classname="Cluewren" time="0.500000" />
+</testsuite>
+"@)
+$success = { & $validate -Report $after -Xml $passedXml -RunId $fixed.runId -ExitCode 0 -ExpectedProject $folder -ExpectedCases door }
+$fixed | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
+& $success
+foreach ($edit in @(
+    { $copy.attempts[0].reason = 'mismatch' }
+    { $copy.attempts[0].items[-1].state = 'mismatch' }
+    { $copy.attempts[0].items = @() }
+    { $copy.counts.error = 1 }
+)) {
+    $copy = New-Report $false
+    $copy.runId = $fixed.runId
+    & $edit
+    $copy | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
+    Assert-Rejected "$edit" $success
+    Assert-Rejected "$edit" $pair
+}
+ConvertTo-Json -InputObject @($fixed) -Depth 10 | Set-Content -LiteralPath $after
+Assert-Rejected 'wrapped JSON' $success
+Assert-Rejected 'wrapped JSON' $pair
+$copy = New-Report $false
+$copy.runId = $broken.runId.ToUpperInvariant()
+$copy | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
+Assert-Rejected 'same run' $pair
+$fixed | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
+& $success
 & $pair | Out-Null
 Write-Output 'Checked report consistency and before/after comparison.'

@@ -216,7 +216,8 @@ try {
         $attempts = $Repeat * $selected.Count
         if ($attempts -lt 1 -or $attempts -gt 100) { throw 'Select 1 to 100 attempts.' }
         # Mirror the v1 budget before import. The CLI validates the actual snapshot again.
-        $manifest = Get-Content -LiteralPath (Join-Path $Project 'CluewrenTests/suite.json') -Raw | ConvertFrom-Json -AsHashtable
+        $manifest = Get-Content -LiteralPath (Join-Path $Project 'CluewrenTests/suite.json') -Raw | ConvertFrom-Json -AsHashtable -NoEnumerate
+        if ($manifest -isnot [Collections.IDictionary] -or $manifest.cases -isnot [array]) { throw 'Invalid test manifest.' }
         $minimum = 360
         foreach ($item in $manifest.cases) {
             if ($item.id -cin $selected) { $minimum += $Repeat * (340 + $item.timeoutSeconds) }
@@ -253,9 +254,10 @@ try {
             }
             Start-Sleep -Milliseconds 500
         }
-        $ready = Get-Content -LiteralPath $signal -Raw | ConvertFrom-Json
+        $ready = Get-Content -LiteralPath $signal -Raw | ConvertFrom-Json -AsHashtable -NoEnumerate
         $born = [DateTimeOffset]::new($session.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds()
-        if ($session.HasExited -or $ready.ready -isnot [bool] -or !$ready.ready -or $ready.launchId -cne $launch -or
+        if ($session.HasExited -or $ready -isnot [Collections.IDictionary] -or
+            $ready.ready -isnot [bool] -or !$ready.ready -or $ready.launchId -isnot [string] -or $ready.launchId -cne $launch -or
             $ready.pid -isnot [long] -or $ready.pid -ne $session.Id -or $ready.born -isnot [long] -or
             $ready.born -ne $born) { throw 'The editor did not confirm this launch.' }
         $confirmed = $true
