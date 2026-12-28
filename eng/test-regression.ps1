@@ -103,177 +103,196 @@ function Test-CluewrenStartupError([string] $Path, [ref] $Offset) {
     catch [IO.IOException] { return $false }
 }
 
-$session = $null
-$brain = $null
-$code = 2
-$confirmed = $false
-$publish = $false
+$status = 2
 try {
-    if ($args.Count -or [string]::IsNullOrWhiteSpace($Project) -or [string]::IsNullOrWhiteSpace($Results)) {
-        throw 'Specify -Project and -Results, and check the script arguments.'
-    }
-    Assert-CluewrenDesktop
-    $Project = (Resolve-Path -LiteralPath $Project).Path
-    if (!(Test-Path -LiteralPath (Join-Path $Project 'CluewrenTests/suite.json') -PathType Leaf)) {
-        throw 'The dedicated game needs CluewrenTests/suite.json.'
-    }
-    if ([string]::IsNullOrWhiteSpace($Unity)) { throw 'Specify -Unity or set CLUEWREN_UNITY.' }
-    if (Test-Path -LiteralPath $Unity -PathType Container) { $Unity = Join-Path $Unity 'Editor/Unity.exe' }
-    $editor = (Resolve-Path -LiteralPath $Unity).Path
-    if ((Get-Item -LiteralPath $editor).VersionInfo.FileMajorPart -ne 6000) { throw 'Use a supported Unity 6 editor.' }
-    $executable = (Get-Command $Cli -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-    $Results = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Results)
-    if ($Results.StartsWith($Project.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) -or
-        (Test-Path -LiteralPath $Results)) { throw 'Use a new job directory outside the game.' }
-    $tempName = 'x' * 32 + '.tmp'
-    Assert-CluewrenPath $Project ('.cluewren\runs\' + 'x' * 36 + '\' + $tempName)
-    Assert-CluewrenPath $Results ('ready\stop-' + 'x' * 36)
-    $lock = Join-Path $Project 'Temp/UnityLockfile'
-    if (Test-Path -LiteralPath $lock -PathType Leaf) {
-        try { [IO.File]::Open($lock, 'Open', 'Read', 'None').Dispose() }
-        catch [IO.IOException] { throw 'Close the editor using this project or choose another copy.' }
-    }
-    $backups = Join-Path $Project 'Temp/__Backupscenes'
-    if ((Test-Path -LiteralPath $backups -PathType Container) -and
-        (Get-ChildItem -LiteralPath $backups -File -Filter '*.backup' -Force | Select-Object -First 1)) {
-        throw 'Unity has scene backups from an interrupted editor. Use a fresh project copy.'
-    }
-    $launch = [guid]::NewGuid().ToString('D')
-    $log = Join-Path $Results 'editor.log'
-    $xml = Join-Path $Results 'junit.unverified'
-
-    $brain = Start-CluewrenProcess $executable @('test', '--project', $Project, '--list') $true
-    $ids = $brain.StandardOutput.ReadToEndAsync()
-    $errors = $brain.StandardError.ReadToEndAsync()
-    if (!(Wait-CluewrenExit $brain 60) -or
-        ![Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($ids, $errors), 10000)) {
-        throw 'Timed out listing the test cases.'
-    }
-    if ($brain.ExitCode -ne 0) { throw "Cannot list test cases. $($errors.Result)" }
-    $selected = @($ids.Result -split '\r?\n' | Where-Object { $_.Length })
-    $brain.Dispose()
+    $session = $null
     $brain = $null
-    $testArgs = @('test', '--project', $Project, '--repeat', "$Repeat", '--junit', $xml)
-    if ($PSBoundParameters.ContainsKey('Case')) {
-        if ($Case -cnotin $selected) { throw 'Choose one exact case ID from test --list.' }
-        $selected = @($Case)
-        $testArgs += @('--case', $Case)
-    }
-    $attempts = $Repeat * $selected.Count
-    if ($attempts -lt 1 -or $attempts -gt 100) { throw 'Select 1 to 100 attempts.' }
-    # Mirror the v1 budget before import. The CLI validates the actual snapshot again.
-    $manifest = Get-Content -LiteralPath (Join-Path $Project 'CluewrenTests/suite.json') -Raw | ConvertFrom-Json -AsHashtable
-    $minimum = 360
-    foreach ($item in $manifest.cases) {
-        if ($item.id -cin $selected) { $minimum += $Repeat * (340 + $item.timeoutSeconds) }
-    }
-    $watchdog = $minimum
-    if ($PSBoundParameters.ContainsKey('SuiteTimeoutSeconds')) {
-        if ($SuiteTimeoutSeconds -lt $minimum) { throw "Allow at least $minimum seconds for the suite." }
-        $testArgs += @('--suite-timeout-seconds', "$SuiteTimeoutSeconds")
-        $watchdog = $SuiteTimeoutSeconds
-    }
-
-    [void](New-Item -ItemType Directory -Path $Results)
-    $readyDir = (New-Item -ItemType Directory -Path (Join-Path $Results 'ready')).FullName
-    $signal = Join-Path $readyDir 'ready.json'
-
-    $editorArgs = @('-projectPath', $Project, '-CluewrenConnect', '-CluewrenRegression',
-        '-CluewrenLaunchId', $launch, '-CluewrenReadyDir', $readyDir, '-logFile', $log)
-    $session = Start-CluewrenProcess $editor $editorArgs $false
-    $offset = 0L
-    $until = [Environment]::TickCount64 + 900000
-    while (!(Test-Path -LiteralPath $signal)) {
-        if ($session.HasExited) { throw "Unity exited with $($session.ExitCode). See $log." }
-        $session.Refresh()
-        if ($session.MainWindowTitle -match 'Recovering Scene Backups') {
-            throw 'Unity is waiting for scene recovery. Use a fresh project copy.'
-        }
-        if ($session.MainWindowTitle -match 'Editor Software Terms') {
-            throw 'Review the Unity Editor Software Terms interactively before using this editor in CI.'
-        }
-        if ([Environment]::TickCount64 -ge $until) { throw "The editor did not become ready in 15 minutes. See $log." }
-        if (Test-CluewrenStartupError $log ([ref]$offset)) {
-            throw "Unity cannot load the game. See $log."
-        }
-        Start-Sleep -Milliseconds 500
-    }
-    $ready = Get-Content -LiteralPath $signal -Raw | ConvertFrom-Json
-    $born = [DateTimeOffset]::new($session.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds()
-    if ($session.HasExited -or $ready.ready -isnot [bool] -or !$ready.ready -or $ready.launchId -cne $launch -or
-        $ready.pid -isnot [long] -or $ready.pid -ne $session.Id -or $ready.born -isnot [long] -or
-        $ready.born -ne $born) { throw 'The editor did not confirm this launch.' }
-    $confirmed = $true
-
-    $brain = Start-CluewrenProcess $executable $testArgs $true
-    $out = $brain.StandardOutput.ReadToEndAsync()
-    $err = $brain.StandardError.ReadToEndAsync()
-    $timedOut = !(Wait-CluewrenExit $brain ($watchdog + 180))
-    if ($timedOut) {
-        $brain.Kill($true)
-        if (!$brain.WaitForExit(10000)) { throw 'Cannot confirm CLI shutdown.' }
-    }
-    $drained = [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($out, $err), 10000)
-    $stdout = if ($out.IsCompletedSuccessfully) { $out.Result } else { '' }
-    $stderr = if ($err.IsCompletedSuccessfully) { $err.Result } else { '' }
-    [IO.File]::WriteAllText((Join-Path $Results 'cli.log'), $stdout + $stderr)
-    if ($timedOut) { throw 'The test exceeded its recovery allowance.' }
-    if (!$drained) { throw 'Timed out reading the CLI output.' }
-    [Console]::Out.Write($stdout)
-    [Console]::Error.Write($stderr)
-    $run = [regex]::Matches($stdout, '(?m)^CLUEWREN_RUN_ID=([0-9a-f-]{36})\r?$')
-    if ($run.Count -ne 1) { throw 'No unique run ID. Check the suite and output directory.' }
-    $id = [guid]::ParseExact($run[0].Groups[1].Value, 'D').ToString('D')
-    $report = Join-Path $Project ".cluewren/runs/$id/results.json"
-    $expected = @{ ExpectedProject = $Project; ExpectedCases = $selected; Repeat = $Repeat }
-    & (Join-Path $PSScriptRoot 'assert-regression-reports.ps1') -Report $report -Xml $xml -RunId $id -ExitCode $brain.ExitCode @expected
-    $code = $brain.ExitCode
-    $publish = $true
-}
-catch {
-    [Console]::Error.WriteLine($_.Exception.Message)
     $code = 2
-}
-finally {
-    if ($null -ne $brain) {
-        try {
-            if (!$brain.HasExited) {
-                $brain.Kill($true)
-                if (!$brain.WaitForExit(10000)) { throw 'CLI did not exit.' }
+    $confirmed = $false
+    $shutdownUntil = 0L
+    $publish = $false
+    try {
+        if ($args.Count -or [string]::IsNullOrWhiteSpace($Project) -or [string]::IsNullOrWhiteSpace($Results)) {
+            throw 'Specify -Project and -Results, and check the script arguments.'
+        }
+        Assert-CluewrenDesktop
+        $Project = (Resolve-Path -LiteralPath $Project).Path
+        if (!(Test-Path -LiteralPath (Join-Path $Project 'CluewrenTests/suite.json') -PathType Leaf)) {
+            throw 'The dedicated game needs CluewrenTests/suite.json.'
+        }
+        if ([string]::IsNullOrWhiteSpace($Unity)) { throw 'Specify -Unity or set CLUEWREN_UNITY.' }
+        if (Test-Path -LiteralPath $Unity -PathType Container) { $Unity = Join-Path $Unity 'Editor/Unity.exe' }
+        $editor = (Resolve-Path -LiteralPath $Unity).Path
+        $version = (Get-Item -LiteralPath $editor).VersionInfo
+        if ($version.FileMajorPart -ne 6000) { throw 'Use a supported Unity 6 editor.' }
+        $projectVersion = Join-Path $Project 'ProjectSettings/ProjectVersion.txt'
+        if (Test-Path -LiteralPath $projectVersion -PathType Leaf) {
+            $installed = $version.ProductVersion.Split('_')[0]
+            $recorded = Get-Content -LiteralPath $projectVersion -Raw
+            if ($recorded -notmatch '(?m)^m_EditorVersion:\s*(\S+)' -or $Matches[1] -cne $installed) {
+                throw "Use the editor recorded in $projectVersion. Prepare upgrades separately."
             }
         }
-        catch { [Console]::Error.WriteLine('Cannot confirm CLI shutdown.'); $code = 2; $publish = $false }
-        finally { $brain.Dispose() }
+        $executable = (Get-Command $Cli -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+        $Results = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Results)
+        if ($Results.StartsWith($Project.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) -or
+            (Test-Path -LiteralPath $Results)) { throw 'Use a new job directory outside the game.' }
+        $tempName = 'x' * 32 + '.tmp'
+        Assert-CluewrenPath $Project ('.cluewren\runs\' + 'x' * 36 + '\' + $tempName)
+        Assert-CluewrenPath $Results ('ready\stop-' + 'x' * 36)
+        $lock = Join-Path $Project 'Temp/UnityLockfile'
+        if (Test-Path -LiteralPath $lock -PathType Leaf) {
+            try { [IO.File]::Open($lock, 'Open', 'Read', 'None').Dispose() }
+            catch [IO.IOException] { throw 'Close the editor using this project or choose another copy.' }
+        }
+        $backups = Join-Path $Project 'Temp/__Backupscenes'
+        if ((Test-Path -LiteralPath $backups -PathType Container) -and
+            (Get-ChildItem -LiteralPath $backups -File -Filter '*.backup' -Force | Select-Object -First 1)) {
+            throw 'Unity has scene backups from an interrupted editor. Use a fresh project copy.'
+        }
+        $launch = [guid]::NewGuid().ToString('D')
+        $log = Join-Path $Results 'editor.log'
+        $xml = Join-Path $Results 'junit.unverified'
+
+        $brain = Start-CluewrenProcess $executable @('test', '--project', $Project, '--list') $true
+        $ids = $brain.StandardOutput.ReadToEndAsync()
+        $errors = $brain.StandardError.ReadToEndAsync()
+        if (!(Wait-CluewrenExit $brain 60) -or
+            ![Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($ids, $errors), 10000)) {
+            throw 'Timed out listing the test cases.'
+        }
+        if ($brain.ExitCode -ne 0) { throw "Cannot list test cases. $($errors.Result)" }
+        $selected = @($ids.Result -split '\r?\n' | Where-Object { $_.Length })
+        $brain.Dispose()
+        $brain = $null
+        $testArgs = @('test', '--project', $Project, '--repeat', "$Repeat", '--junit', $xml)
+        if ($PSBoundParameters.ContainsKey('Case')) {
+            if ($Case -cnotin $selected) { throw 'Choose one exact case ID from test --list.' }
+            $selected = @($Case)
+            $testArgs += @('--case', $Case)
+        }
+        $attempts = $Repeat * $selected.Count
+        if ($attempts -lt 1 -or $attempts -gt 100) { throw 'Select 1 to 100 attempts.' }
+        # Mirror the v1 budget before import. The CLI validates the actual snapshot again.
+        $manifest = Get-Content -LiteralPath (Join-Path $Project 'CluewrenTests/suite.json') -Raw | ConvertFrom-Json -AsHashtable
+        $minimum = 360
+        foreach ($item in $manifest.cases) {
+            if ($item.id -cin $selected) { $minimum += $Repeat * (340 + $item.timeoutSeconds) }
+        }
+        $watchdog = $minimum
+        if ($PSBoundParameters.ContainsKey('SuiteTimeoutSeconds')) {
+            if ($SuiteTimeoutSeconds -lt $minimum) { throw "Allow at least $minimum seconds for the suite." }
+            $testArgs += @('--suite-timeout-seconds', "$SuiteTimeoutSeconds")
+            $watchdog = $SuiteTimeoutSeconds
+        }
+
+        [void](New-Item -ItemType Directory -Path $Results)
+        $readyDir = (New-Item -ItemType Directory -Path (Join-Path $Results 'ready')).FullName
+        $signal = Join-Path $readyDir 'ready.json'
+        $stop = Join-Path $readyDir "stop-$launch"
+
+        $editorArgs = @('-projectPath', $Project, '-CluewrenConnect', '-CluewrenRegression',
+            '-CluewrenLaunchId', $launch, '-CluewrenReadyDir', $readyDir, '-logFile', $log)
+        $session = Start-CluewrenProcess $editor $editorArgs $false
+        $offset = 0L
+        $until = [Environment]::TickCount64 + 900000
+        while (!(Test-Path -LiteralPath $signal)) {
+            if ($session.HasExited) { throw "Unity exited with $($session.ExitCode). See $log." }
+            $session.Refresh()
+            if ($session.MainWindowTitle -match 'Recovering Scene Backups') {
+                throw 'Unity is waiting for scene recovery. Use a fresh project copy.'
+            }
+            if ($session.MainWindowTitle -match 'Editor Software Terms') {
+                throw 'Review the Unity Editor Software Terms interactively before using this editor in CI.'
+            }
+            if ([Environment]::TickCount64 -ge $until) { throw "The editor did not become ready in 15 minutes. See $log." }
+            if (Test-CluewrenStartupError $log ([ref]$offset)) {
+                throw "Unity cannot load the game. See $log."
+            }
+            Start-Sleep -Milliseconds 500
+        }
+        $ready = Get-Content -LiteralPath $signal -Raw | ConvertFrom-Json
+        $born = [DateTimeOffset]::new($session.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds()
+        if ($session.HasExited -or $ready.ready -isnot [bool] -or !$ready.ready -or $ready.launchId -cne $launch -or
+            $ready.pid -isnot [long] -or $ready.pid -ne $session.Id -or $ready.born -isnot [long] -or
+            $ready.born -ne $born) { throw 'The editor did not confirm this launch.' }
+        $confirmed = $true
+
+        $brain = Start-CluewrenProcess $executable $testArgs $true
+        $out = $brain.StandardOutput.ReadToEndAsync()
+        $err = $brain.StandardError.ReadToEndAsync()
+        $timedOut = !(Wait-CluewrenExit $brain ($watchdog + 180))
+        if ($timedOut) {
+            $brain.Kill($true)
+            if (!$brain.WaitForExit(10000)) { throw 'Cannot confirm CLI shutdown.' }
+        }
+        $drained = [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($out, $err), 10000)
+        $stdout = if ($out.IsCompletedSuccessfully) { $out.Result } else { '' }
+        $stderr = if ($err.IsCompletedSuccessfully) { $err.Result } else { '' }
+        [IO.File]::WriteAllText((Join-Path $Results 'cli.log'), $stdout + $stderr)
+        if ($timedOut) { throw 'The test exceeded its recovery allowance.' }
+        if (!$drained) { throw 'Timed out reading the CLI output.' }
+        [Console]::Out.Write($stdout)
+        [Console]::Error.Write($stderr)
+        $run = [regex]::Matches($stdout, '(?m)^CLUEWREN_RUN_ID=([0-9a-f-]{36})\r?$')
+        if ($run.Count -ne 1) { throw 'No unique run ID. Check the suite and output directory.' }
+        $id = [guid]::ParseExact($run[0].Groups[1].Value, 'D').ToString('D')
+        $report = Join-Path $Project ".cluewren/runs/$id/results.json"
+        $expected = @{ ExpectedProject = $Project; ExpectedCases = $selected; Repeat = $Repeat }
+        & (Join-Path $PSScriptRoot 'assert-regression-reports.ps1') -Report $report -Xml $xml -RunId $id -ExitCode $brain.ExitCode @expected
+        $code = $brain.ExitCode
+
+        # Keep the normal wait interruptible. The cleanup block also runs when Ctrl+C stops the pipeline.
+        if ($session.HasExited) { throw 'Unity stopped before this job requested shutdown.' }
+        [IO.File]::WriteAllText($stop, '')
+        $shutdownUntil = [Environment]::TickCount64 + 60000
+        if (!(Wait-CluewrenExit $session 60) -or $session.ExitCode -ne 0) {
+            throw 'Unity did not shut down cleanly.'
+        }
+        $publish = $true
     }
-    if ($null -ne $session) {
-        try {
-            if ($session.HasExited) { throw 'Unity stopped before this job requested shutdown.' }
-            if (!$confirmed) {
-                $session.Kill($true)
-                if (!$session.WaitForExit(10000)) { throw 'Cannot confirm editor shutdown.' }
-            }
-            else {
-                [IO.File]::WriteAllText((Join-Path $readyDir "stop-$launch"), '')
-                if (!$session.WaitForExit(60000) -or $session.ExitCode -ne 0) {
-                    throw 'Unity did not shut down cleanly.'
-                }
-            }
-        }
-        catch { [Console]::Error.WriteLine($_.Exception.Message); $code = 2; $publish = $false }
-        finally {
+    finally {
+        if ($null -ne $brain) {
             try {
-                if (!$session.HasExited) {
-                    $session.Kill($true)
-                    if (!$session.WaitForExit(10000)) { throw 'Editor did not exit.' }
+                if (!$brain.HasExited) {
+                    $brain.Kill($true)
+                    if (!$brain.WaitForExit(10000)) { throw 'CLI did not exit.' }
                 }
             }
-            catch { [Console]::Error.WriteLine('Cannot confirm editor shutdown.'); $code = 2; $publish = $false }
-            finally { $session.Dispose() }
+            catch { [Console]::Error.WriteLine('Cannot confirm CLI shutdown.'); $publish = $false }
+            finally { $brain.Dispose() }
+        }
+        if ($null -ne $session) {
+            try {
+                if ($confirmed -and !$session.HasExited) {
+                    if (!$shutdownUntil) {
+                        [IO.File]::WriteAllText($stop, '')
+                        $shutdownUntil = [Environment]::TickCount64 + 60000
+                    }
+                    $remaining = [int][Math]::Max(0L, $shutdownUntil - [Environment]::TickCount64)
+                    [void]$session.WaitForExit($remaining)
+                }
+            }
+            catch { [Console]::Error.WriteLine($_.Exception.Message); $publish = $false }
+            finally {
+                try {
+                    if (!$session.HasExited) {
+                        $session.Kill($true)
+                        if (!$session.WaitForExit(10000)) { throw 'Editor did not exit.' }
+                    }
+                }
+                catch { [Console]::Error.WriteLine('Cannot confirm editor shutdown.'); $publish = $false }
+                finally { $session.Dispose() }
+            }
         }
     }
-    # On Ctrl+C, pwsh -File can skip everything after finally and return zero.
-    if (!$publish) { exit 2 }
+    if ($publish) {
+        [IO.File]::Move($xml, (Join-Path $Results 'junit.xml'))
+        $status = $code
+    }
 }
-try { [IO.File]::Move($xml, (Join-Path $Results 'junit.xml')) }
-catch { [Console]::Error.WriteLine('Cannot publish the validated JUnit file.'); $code = 2 }
-exit $code
+catch { [Console]::Error.WriteLine($_.Exception.Message) }
+finally {
+    # pwsh -File can skip all remaining statements on Ctrl+C, including after a nested cleanup.
+    exit $status
+}

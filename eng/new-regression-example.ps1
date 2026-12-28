@@ -79,7 +79,9 @@ finally {
             if (!$session.WaitForExit(10000)) { throw 'Cannot confirm example editor shutdown.' }
         }
     }
-    finally { $session.Dispose() }
-    if ($interrupted) { exit 2 }
+    finally {
+        $session.Dispose()
+        if ($interrupted) { exit 2 }
+    }
 }
 Write-Output "Prepared $Project"
