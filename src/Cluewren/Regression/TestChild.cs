@@ -23,7 +23,7 @@ public sealed class TestChild : IDisposable
     int _permission;
     int? _awaiting;
     bool _disposed;
-    bool _failedWrite;
+    bool _pipeFailed;
 
     TestChild(WindowsContainer process, FileStream claim, string folder, Guid trial, int requestId, FileStream log)
     {
@@ -138,27 +138,39 @@ public sealed class TestChild : IDisposable
 
     public async Task<ChildMessage> Receive(CancellationToken ct)
     {
-        TestError.Require(_awaiting == null && !_failedWrite);
-        if (_write != null)
+        TestError.Require(!_pipeFailed, Reason.CleanupError);
+        TestError.Require(_awaiting == null);
+        try
         {
-            // A cancellation can interrupt the wait after a complete reply has entered the pipe.
-            // Settle it under the cleanup deadline before reading the child's next request.
-            await _write.WaitAsync(ct);
-            _write = null;
+            if (_write != null)
+            {
+                // A cancellation can interrupt the wait after a complete reply has entered the pipe.
+                // Settle it under the cleanup deadline before reading the child's next request.
+                await _write.WaitAsync(ct);
+                _write = null;
+            }
+            _read ??= Task.Run(Read);
+            var bytes = await _read.WaitAsync(ct);
+            _read = null;
+            if (bytes == null)
+                throw new TestError(Reason.ChildExit);
+            var message = _order.Accept(bytes, _permission);
+            _awaiting = message.Seq;
+            return message;
         }
-        _read ??= Task.Run(Read);
-        var bytes = await _read.WaitAsync(ct);
-        _read = null;
-        if (bytes == null)
-            throw new TestError(Reason.ChildExit);
-        var message = _order.Accept(bytes, _permission);
-        _awaiting = message.Seq;
-        return message;
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch
+        {
+            // Without an accepted envelope there is no sequence number for a teardown reply.
+            _pipeFailed = true;
+            _process.Kill();
+            throw;
+        }
     }
 
     public async Task Reply(int permission, object? payload, CancellationToken ct)
     {
-        TestError.Require(_awaiting != null && permission >= _permission && permission <= 3 && !_failedWrite);
+        TestError.Require(_awaiting != null && permission >= _permission && permission <= 3 && !_pipeFailed);
         ct.ThrowIfCancellationRequested();
         int seq = _awaiting!.Value;
         _permission = permission;
@@ -172,7 +184,7 @@ public sealed class TestChild : IDisposable
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch
         {
-            _failedWrite = true;
+            _pipeFailed = true;
             _process.Kill();
             throw;
         }

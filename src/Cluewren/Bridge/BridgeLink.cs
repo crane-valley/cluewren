@@ -26,7 +26,7 @@ public sealed class BridgeLink : IGameLink
     readonly Queue<(long Id, byte[] Frame)> _sent = new();
     readonly Queue<(long Id, byte[] Frame)> _replay = new();
     (long Id, byte[] Frame)? _unsent;
-    // The id, the room check and the queue go together: ids leave in queue order, which Rewind relies on. What a harness
+    // The id, the room check and the queue go together: ids leave in queue order, which replay relies on. What a harness
     // child has the link send is taken only while less than MaxQueuedBytes waits; the brain's own frames (releasing input,
     // pausing, ending a run) always are. With the replay window that bounds what the link holds for a child.
     readonly Lock _queue = new();
@@ -72,11 +72,7 @@ public sealed class BridgeLink : IGameLink
 
     internal PluginInfo Plugin => _plugin;
 
-    public JsonElement Hello
-    {
-        get => _plugin.Hello;
-        internal set => _plugin = new(value);
-    }
+    public JsonElement Hello => _plugin.Hello;
 
     public bool WithoutEditor => _plugin.WithoutEditor;
 
@@ -99,7 +95,7 @@ public sealed class BridgeLink : IGameLink
 
     public ChannelReader<JsonDocument> Messages => _messages.Reader;
 
-    internal int Generation;
+    internal int Generation = 1;
 
     internal volatile bool Suspended;
 
@@ -126,8 +122,9 @@ public sealed class BridgeLink : IGameLink
                 returned = true;
                 return new GameAnswer(document);
             }
-            var status = frame.TryGetProperty("status", out var s) && s.TryGetInt32(out var code) ? code : 400;
-            var error = frame.TryGetProperty("error", out var e) ? e.GetString() : null;
+            var status = frame.TryGetProperty("status", out var s) && s.ValueKind == JsonValueKind.Number &&
+                s.TryGetInt32(out var code) ? code : 400;
+            var error = frame.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
             document.Dispose();
             throw new GameException(status, error ?? "error");
         }
@@ -292,7 +289,7 @@ public sealed class BridgeLink : IGameLink
     // A send can succeed after the plugin's 1012 close left it, while the socket still reads Open, so only the plugin
     // knows what arrived. Runs between pumps: no send loop is alive.
     // False when a request the plugin didn't get is no longer kept: going on would leave a gap nobody sees.
-    internal bool Rewind(long? received)
+    internal bool Resume(PluginInfo plugin, long? received)
     {
         if (_droppedThrough > (received ?? 0))
             return false;
@@ -320,17 +317,27 @@ public sealed class BridgeLink : IGameLink
         _unsent = null;
         foreach (var frame in later)
             _replay.Enqueue(frame);
+        _plugin = plugin;
+        Interlocked.Increment(ref Generation);
+        Suspended = false;
         return true;
     }
 
     void Feed(JsonDocument frame)
     {
         var root = frame.RootElement;
-        var kind = root.TryGetProperty("type", out var type) ? type.GetString() : null;
-        if (root.TryGetProperty("t", out var t) && t.ValueKind == JsonValueKind.Number)
-            Interlocked.Exchange(ref _gameTime, BitConverter.DoubleToInt64Bits(t.GetDouble()));
-        if (kind == "response" && root.TryGetProperty("id", out var id) && id.TryGetInt64(out var rid)
-            && _pending.TryRemove(rid, out var waiting))
+        if (root.ValueKind != JsonValueKind.Object ||
+            root.TryGetProperty("type", out var type) && type.ValueKind != JsonValueKind.String)
+        {
+            frame.Dispose();
+            throw new JsonException("Invalid bridge message.");
+        }
+        var kind = type.ValueKind == JsonValueKind.String ? type.GetString() : null;
+        if (root.TryGetProperty("t", out var t) && t.ValueKind == JsonValueKind.Number &&
+            t.TryGetDouble(out var time) && double.IsFinite(time))
+            Interlocked.Exchange(ref _gameTime, BitConverter.DoubleToInt64Bits(time));
+        if (kind == "response" && root.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number &&
+            id.TryGetInt64(out var rid) && _pending.TryRemove(rid, out var waiting))
         {
             if (!waiting.TrySetResult(frame))
                 frame.Dispose();

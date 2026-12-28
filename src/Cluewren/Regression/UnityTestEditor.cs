@@ -43,7 +43,7 @@ public sealed class UnityTestEditor : ITestEditor
     long _pulse;
     string? _baseline;
     int _finishSeconds;
-    bool _refreshCancelled;
+    long _finishRefreshBy;
 
     UnityTestEditor(BridgeServer server, BridgeLink link, TestLease lease)
     {
@@ -68,11 +68,7 @@ public sealed class UnityTestEditor : ITestEditor
         {
             lease = await TestLease.Acquire(Rendezvous.DefaultFolder, server.Scope, runId, server.Url, secret, ct);
             var link = await server.NextLinkAsync(ct);
-            while (Volatile.Read(ref link.Generation) == 0)
-            {
-                Require(link.Closed == null, Reason.ConnectionError);
-                await Task.Delay(10, ct);
-            }
+            Require(link.Closed == null, Reason.ConnectionError);
             return new UnityTestEditor(server, link, lease);
         }
         catch
@@ -100,9 +96,11 @@ public sealed class UnityTestEditor : ITestEditor
     // Call only while holding _state. A domain reload can outlast the normal ten-second heartbeat.
     void CheckLink()
     {
+        // Resume publishes the new generation before clearing Suspended.
+        bool suspended = _link.Suspended;
         var generation = Volatile.Read(ref _link.Generation);
         Require(_link.Closed == null, Reason.ConnectionError);
-        if (_link.Suspended || generation != _generation)
+        if (suspended || generation != _generation)
             Require(Environment.TickCount64 < _transitionUntil, Reason.ConnectionError);
         if (generation != _generation)
         {
@@ -110,7 +108,7 @@ public sealed class UnityTestEditor : ITestEditor
             _lastReply = Environment.TickCount64;
             _generation = generation;
         }
-        Require(_link.Suspended || Environment.TickCount64 - _lastReply < 10000, Reason.ConnectionError);
+        Require(suspended || Environment.TickCount64 - _lastReply < 10000, Reason.ConnectionError);
     }
 
     async Task Watch()
@@ -228,7 +226,7 @@ public sealed class UnityTestEditor : ITestEditor
         lock (_state) _transitionUntil = action == "start" ? until + 30000 : until;
         bool complete = false;
         bool CanPoll(TestError error) => error.Reason == Reason.ConnectionError && _link.Closed == null &&
-            !Lost.IsCancellationRequested && !limit.IsCancellationRequested;
+            !Lost.IsCancellationRequested;
         try
         {
             var ct = limit.Token;
@@ -288,7 +286,10 @@ public sealed class UnityTestEditor : ITestEditor
         }
         finally
         {
-            if (!complete)
+            // Cancelling an import does not stop Unity reloading. Finish within the original refresh deadline.
+            if (!complete && action == "refresh" && token.IsCancellationRequested)
+                _finishRefreshBy = until;
+            else if (!complete)
                 lock (_state) _transitionUntil = Math.Min(_transitionUntil, Environment.TickCount64 + 30000);
         }
     }
@@ -306,23 +307,12 @@ public sealed class UnityTestEditor : ITestEditor
         }
         _finishSeconds = 5;
         Require(check.State == "ready" && check.Id == _lease.RunId.ToString(), Reason.ProfileUnavailable);
-        try { await Change("refresh", Guid.NewGuid(), new { }, "completed", 180, ct); }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            _finishSeconds = 30;
-            _refreshCancelled = true;
-            throw;
-        }
+        await Change("refresh", Guid.NewGuid(), new { }, "completed", 180, ct);
+        // Finish waits for any baseline scan in progress and rechecks the default save location itself.
+        _finishSeconds = 60;
         using var baseline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         baseline.CancelAfter(TimeSpan.FromSeconds(60));
-        TestBaseline data;
-        try { data = await Request<TestBaseline>("baseline", new { }, baseline.Token); }
-        catch (OperationCanceledException) when (baseline.IsCancellationRequested)
-        {
-            // The editor dispatches finish after the synchronous baseline scan.
-            _finishSeconds = 60;
-            throw;
-        }
+        var data = await Request<TestBaseline>("baseline", new { }, baseline.Token);
         static bool Hash(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
         Require(data.EngineVersion == _lease.Editor.EngineVersion && data.PluginVersion == _lease.Editor.PluginVersion &&
             Hash(data.BaselineHash) && Hash(data.HookHash) && Hash(data.GetterHash) && data.SourceHashes is { Count: > 0 } &&
@@ -368,18 +358,26 @@ public sealed class UnityTestEditor : ITestEditor
         {
             if (_finishSeconds > 0)
             {
-                // A cancelled refresh may be inside a domain reload. Keep its bounded resume window.
-                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(_finishSeconds));
+                bool refreshing = _finishRefreshBy != 0;
+                long remaining = refreshing ? _finishRefreshBy - Environment.TickCount64 : _finishSeconds * 1000L;
+                Require(remaining > 0, Reason.CleanupError);
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromMilliseconds(remaining));
                 while (true)
                 {
+                    if (refreshing && _link.Suspended)
+                    {
+                        Require(_link.Closed == null && !Lost.IsCancellationRequested, Reason.ConnectionError);
+                        await Task.Delay(100, cleanup.Token);
+                        continue;
+                    }
                     try
                     {
                         var ack = await Request<Status>("finish", new { }, cleanup.Token,
-                            _refreshCancelled ? 5 : _finishSeconds);
+                            refreshing ? 5 : _finishSeconds);
                         Require(ack.State == "finished" && ack.Id == _lease.RunId.ToString(), Reason.CleanupError);
                         break;
                     }
-                    catch (TestError e) when (_refreshCancelled && !cleanup.IsCancellationRequested &&
+                    catch (TestError e) when (refreshing && !cleanup.IsCancellationRequested &&
                         _link.Closed == null && !Lost.IsCancellationRequested &&
                         e.Reason is Reason.EditorBusy or Reason.ConnectionError)
                     {

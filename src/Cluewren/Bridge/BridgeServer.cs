@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net;
 using System.Net.WebSockets;
 using System.Reflection;
@@ -33,7 +32,7 @@ public sealed class BridgeServer : IAsyncDisposable
     readonly byte[] _secret;
     readonly TimeSpan _resumeWindow;
     readonly WebApplication _app;
-    readonly ConcurrentDictionary<string, BridgeLink> _sessions = new();
+    readonly Dictionary<string, BridgeLink> _sessions = new();
     readonly Channel<BridgeLink> _connected = Channel.CreateUnbounded<BridgeLink>();
     readonly CancellationTokenSource _stopping = new();
     readonly List<string> _refused = [];
@@ -149,20 +148,21 @@ public sealed class BridgeServer : IAsyncDisposable
         var (link, hello) = welcomed;
         using (hello)
         {
-            var generation = Interlocked.Increment(ref link.Generation);
-            link.Suspended = false;
             var status = await link.PumpAsync(socket, _stopping.Token).ConfigureAwait(false);
-            if (Volatile.Read(ref link.Generation) != generation)
-                return;
-            // A domain reload can tear the socket down before the 1012 close frame gets out, so only a clean close is final.
-            if (status != WebSocketCloseStatus.NormalClosure)
+            int generation;
+            lock (_sessions)
             {
+                if (link.Closed != null) return;
+                // A domain reload can tear the socket down before the 1012 close frame gets out.
+                if (status == WebSocketCloseStatus.NormalClosure)
+                {
+                    End(link, $"the plugin disconnected ({socket.CloseStatusDescription})");
+                    return;
+                }
+                generation = link.Generation;
                 link.Suspended = true;
-                _ = ExpireAsync(link, generation);
-                return;
             }
-            _sessions.TryRemove(link.Session, out _);
-            End(link, $"the plugin disconnected ({socket.CloseStatusDescription})");
+            _ = ExpireAsync(link, generation);
         }
     }
 
@@ -175,15 +175,15 @@ public sealed class BridgeServer : IAsyncDisposable
         catch (OperationCanceledException)
         {
         }
-        if (Volatile.Read(ref link.Generation) == generation && link.Suspended)
-        {
-            _sessions.TryRemove(link.Session, out _);
-            End(link, "the plugin didn't come back after reloading");
-        }
+        lock (_sessions)
+            if (link.Generation == generation && link.Suspended)
+                End(link, "the plugin didn't come back after reloading");
     }
 
-    static void End(BridgeLink link, string why)
+    // Called under the session lock, never during socket I/O.
+    void End(BridgeLink link, string why)
     {
+        if (!_sessions.Remove(link.Session)) return;
         link.Close(why);
         link.Project?.Dispose();
     }
@@ -248,8 +248,19 @@ public sealed class BridgeServer : IAsyncDisposable
                 return null;
             }
 
-            var resumable = root.TryGetProperty("resume", out var resume) && resume.GetString() is { } id
-                && _sessions.TryGetValue(id, out var found) && found.Suspended ? found : null;
+            BridgeLink? resumable = null;
+            int generation = 0;
+            if (root.TryGetProperty("resume", out var resume) && resume.GetString() is { } id)
+            {
+                lock (_sessions)
+                {
+                    if (_sessions.TryGetValue(id, out var found) && found.Suspended)
+                    {
+                        resumable = found;
+                        generation = found.Generation;
+                    }
+                }
+            }
             if (resumable is not null
                 && (EngineOf(root) != resumable.Engine || resumable.Project is not { } held || !held.Is(verified)))
             {
@@ -274,35 +285,44 @@ public sealed class BridgeServer : IAsyncDisposable
 
             if (resumable is not null)
             {
-                if (!resumable.Rewind(root.TryGetProperty("received", out var received) && received.TryGetInt64(out var seen)
-                    ? seen : null))
+                var plugin = new BridgeLink.PluginInfo(root);
+                long? last = root.TryGetProperty("received", out var received) && received.TryGetInt64(out var seen)
+                    ? seen : null;
+                const string gone = "the game came back after requests it missed were no longer kept";
+                bool gap = false;
+                // While waiting for proof this generation could expire, resume, or even suspend again.
+                lock (_sessions)
                 {
-                    const string gone = "the game came back after requests it missed were no longer kept";
-                    _sessions.TryRemove(resumable.Session, out _);
-                    End(resumable, gone);
-                    // A plain close, not an error frame: the plugin has been welcomed and ends as for any lost brain.
+                    deadline.Token.ThrowIfCancellationRequested();
+                    if (resumable.Closed == null && resumable.Suspended && resumable.Generation == generation)
+                    {
+                        if (resumable.Resume(plugin, last))
+                            return (resumable, hello);
+                        End(resumable, gone);
+                        gap = true;
+                    }
+                }
+                if (gap)
                     Note($"{Shown(project)}: {gone}");
-                    await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "resume refused", deadline.Token)
-                        .ConfigureAwait(false);
+                // The plugin has already been welcomed. A stale connection never ends the current owner.
+                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "resume refused", deadline.Token)
+                    .ConfigureAwait(false);
+                hello.Dispose();
+                return null;
+            }
+            var link = new BridgeLink(session, root) { Project = verified };
+            lock (_sessions)
+            {
+                deadline.Token.ThrowIfCancellationRequested();
+                _sessions.Add(session, link);
+                kept = true;
+                if (!_connected.Writer.TryWrite(link))
+                {
+                    End(link, "the editor's hand-over to the run didn't finish");
                     hello.Dispose();
                     return null;
                 }
-                resumable.Hello = root;
-                return (resumable, hello);
             }
-            var link = new BridgeLink(session, root) { Project = verified };
-            _sessions[session] = link;
-            try
-            {
-                await _connected.Writer.WriteAsync(link, deadline.Token).ConfigureAwait(false);
-            }
-            catch
-            {
-                _sessions.TryRemove(session, out _);
-                End(link, "the editor's hand-over to the run didn't finish");
-                throw;
-            }
-            kept = true;
             return (link, hello);
         }
         catch (Exception e) when (e is WebSocketException or OperationCanceledException or JsonException
@@ -419,8 +439,9 @@ public sealed class BridgeServer : IAsyncDisposable
         try
         {
             await _stopping.CancelAsync().ConfigureAwait(false);
-            foreach (var link in _sessions.Values)
-                End(link, "the agent service stopped");
+            lock (_sessions)
+                foreach (var link in _sessions.Values.ToArray())
+                    End(link, "the agent service stopped");
             await _app.StopAsync().ConfigureAwait(false);
             await _app.DisposeAsync().ConfigureAwait(false);
         }
