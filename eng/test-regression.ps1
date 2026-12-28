@@ -31,6 +31,28 @@ public static class CluewrenInputDesktop {
     [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desk);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
     static extern bool GetUserObjectInformation(IntPtr desk, int index, StringBuilder value, uint size, out uint needed);
+    delegate bool Visit(IntPtr window, IntPtr context);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Visit next, IntPtr context);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint owner);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    static extern int GetWindowText(IntPtr window, StringBuilder text, int max);
+    public static string StartupDialog(int pid) {
+        // The blocking dialog can be owned by the splash screen or hidden from MainWindowTitle.
+        string match = "";
+        EnumWindows((window, _) => {
+            uint owner;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner != pid) return true;
+            var title = new StringBuilder(512);
+            if (GetWindowText(window, title, title.Capacity) > 0) {
+                var value = title.ToString();
+                if (value.Contains("Recovering Scene Backups", StringComparison.OrdinalIgnoreCase) ||
+                    value.Contains("Editor Software Terms", StringComparison.OrdinalIgnoreCase)) match = value;
+            }
+            return match.Length == 0;
+        }, IntPtr.Zero);
+        return match;
+    }
     public static bool Available() {
         var desk = OpenInputDesktop(0, false, 1);
         if (desk == IntPtr.Zero) return false;
@@ -142,9 +164,14 @@ try {
             !(Test-Path -LiteralPath (Join-Path $Project 'Assets') -PathType Container)) {
             throw 'Use a prepared Unity project with Assets, ProjectSettings/ProjectVersion.txt and Packages/manifest.json. For the sample, run eng/new-regression-example.ps1 first.'
         }
-        $installed = $version.ProductVersion.Split('_')[0]
-        $recorded = Get-Content -LiteralPath $projectVersion -Raw
-        if ($recorded -notmatch '(?m)^m_EditorVersion:[ \t]*(\S+)' -or $Matches[1] -cne $installed) {
+        $installed, $revision = $version.ProductVersion.Split('_', 2)
+        $recorded = [IO.File]::ReadAllLines($projectVersion)
+        $versions = @($recorded -cmatch '^\s*m_EditorVersion\s*:')
+        $builds = @($recorded -cmatch '^\s*m_EditorVersionWithRevision\s*:')
+        if (!$installed -or $versions.Count -ne 1 -or
+            ($versions[0] -creplace '^\s*m_EditorVersion\s*:\s*', '').Trim() -cne $installed -or
+            $builds.Count -gt 1 -or ($builds.Count -and (!$revision -or
+                ($builds[0] -creplace '^\s*m_EditorVersionWithRevision\s*:\s*', '').Trim() -cne "$installed ($revision)"))) {
             throw "Use the editor recorded in $projectVersion. Prepare upgrades separately."
         }
         $executable = (Get-Command $Cli -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
@@ -176,7 +203,7 @@ try {
             ![Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($ids, $errors), 10000)) {
             throw 'Timed out listing the test cases.'
         }
-        if ($brain.ExitCode -ne 0) { throw "Cannot list test cases. $($errors.Result)" }
+        if ($brain.ExitCode -ne 0) { throw 'Cannot list test cases. Run test --list on the worker for details.' }
         $selected = @($ids.Result -split '\r?\n' | Where-Object { $_.Length })
         $brain.Dispose()
         $brain = $null
@@ -213,11 +240,11 @@ try {
         $until = [Environment]::TickCount64 + 900000
         while (!(Test-Path -LiteralPath $signal)) {
             if ($session.HasExited) { throw "Unity exited with $($session.ExitCode). See $log." }
-            $session.Refresh()
-            if ($session.MainWindowTitle -match 'Recovering Scene Backups') {
+            $dialog = [CluewrenInputDesktop]::StartupDialog($session.Id)
+            if ($dialog -match 'Recovering Scene Backups') {
                 throw 'Unity is waiting for scene recovery. Use a fresh project copy.'
             }
-            if ($session.MainWindowTitle -match 'Editor Software Terms') {
+            if ($dialog -match 'Editor Software Terms') {
                 throw 'Review the Unity Editor Software Terms interactively before using this editor in CI.'
             }
             if ([Environment]::TickCount64 -ge $until) { throw "The editor did not become ready in 15 minutes. See $log." }
@@ -247,11 +274,10 @@ try {
         [IO.File]::WriteAllText((Join-Path $Results 'cli.log'), $stdout + $stderr)
         if ($timedOut) { throw 'The test exceeded its recovery allowance.' }
         if (!$drained) { throw 'Timed out reading the CLI output.' }
-        [Console]::Out.Write($stdout)
-        [Console]::Error.Write($stderr)
         $run = [regex]::Matches($stdout, '(?m)^CLUEWREN_RUN_ID=([0-9a-f-]{36})\r?$')
         if ($run.Count -ne 1) { throw 'No unique run ID. Check the suite and output directory.' }
         $id = [guid]::ParseExact($run[0].Groups[1].Value, 'D').ToString('D')
+        [Console]::Out.WriteLine("CLUEWREN_RUN_ID=$id")
         $report = Join-Path $Project ".cluewren/runs/$id/results.json"
         $expected = @{ ExpectedProject = $Project; ExpectedCases = $selected; Repeat = $Repeat }
         & (Join-Path $PSScriptRoot 'assert-regression-reports.ps1') -Report $report -Xml $xml -RunId $id -ExitCode $brain.ExitCode @expected
@@ -269,7 +295,7 @@ try {
     finally {
         if ($null -ne $brain) {
             try {
-                if (!$brain.HasExited) {
+                if ($null -ne $brain.Id -and !$brain.HasExited) {
                     $brain.Kill($true)
                     if (!$brain.WaitForExit(10000)) { throw 'CLI did not exit.' }
                 }
@@ -298,7 +324,7 @@ try {
             catch { [Console]::Error.WriteLine($_.Exception.Message); $publish = $false }
             finally {
                 try {
-                    if (!$session.HasExited) {
+                    if ($null -ne $session.Id -and !$session.HasExited) {
                         $session.Kill($true)
                         if (!$session.WaitForExit(10000)) { throw 'Editor did not exit.' }
                     }

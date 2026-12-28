@@ -37,7 +37,7 @@ try {
         throw 'Choose a project folder outside the example.'
     }
     [void](New-Item -ItemType Directory -Path $Project)
-    foreach ($part in 'Assets', 'CluewrenTests', '.gitattributes') {
+    foreach ($part in 'Assets', '.gitattributes') {
         Copy-Item -LiteralPath (Join-Path $source $part) -Destination (Join-Path $Project $part) -Recurse
     }
     if ($WithBug) {
@@ -77,6 +77,8 @@ try {
             throw "Missing $asset. See $log."
         }
     }
+    # An interrupted import must not leave a runnable suite in an incomplete project.
+    Copy-Item -LiteralPath (Join-Path $source 'CluewrenTests') -Destination (Join-Path $Project 'CluewrenTests') -Recurse
     $interrupted = $false
 }
 catch {
@@ -85,7 +87,7 @@ catch {
 }
 finally {
     try {
-        if ($null -ne $session -and !$session.HasExited) {
+        if ($null -ne $session -and $null -ne $session.Id -and !$session.HasExited) {
             $session.Kill($true)
             if (!$session.WaitForExit(10000)) { throw 'Cannot confirm example editor shutdown.' }
         }

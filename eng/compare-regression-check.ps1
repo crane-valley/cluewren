@@ -11,20 +11,35 @@ Set-StrictMode -Version Latest
 
 function Read-Check([string] $Path, [int] $Code, [string] $Status, [string] $Last) {
     $run = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable
-    if ($run.schemaVersion -ne 1 -or $run.complete -isnot [bool] -or !$run.complete -or
-        $run.exitCode -isnot [long] -or $run.exitCode -ne $Code -or $run.suiteErrors.Count -or
-        $run.interrupted -or !$run.attempts.Count -or $run.mode -cne 'stateless') {
+    if ($run.schemaVersion -isnot [long] -or $run.schemaVersion -ne 1 -or $run.complete -isnot [bool] -or !$run.complete -or
+        $run.exitCode -isnot [long] -or $run.exitCode -ne $Code -or $run.suiteErrors -isnot [array] -or $run.suiteErrors.Count -or
+        $run.interrupted -isnot [bool] -or $run.interrupted -or $run.attempts -isnot [array] -or
+        $run.attempts.Count -notin 1..100 -or $run.mode -isnot [string] -or $run.mode -cne 'stateless' -or
+        $run.runId -isnot [string] -or ![guid]::TryParseExact($run.runId, 'D', [ref]([guid]::Empty))) {
         throw "Use a complete run of the selected case with exit code $Code."
+    }
+    foreach ($key in 'cliVersion', 'kitVersion') {
+        if ($run[$key] -isnot [string] -or [string]::IsNullOrWhiteSpace($run[$key])) { throw "Missing $key." }
     }
     $ids = $null
     $number = 0
     foreach ($attempt in $run.attempts) {
         $number++
         $items = $attempt.items
-        if ($attempt.caseId -cne $Case -or $attempt.number -ne $number -or $attempt.status -cne $Status -or
-            $items.Count -lt 2 -or $items[-1].state -cne $Last -or
-            @($items[0..($items.Count - 2)] | Where-Object state -CNE 'met').Count) {
+        if ($attempt.caseId -isnot [string] -or $attempt.caseId -cne $Case -or
+            $attempt.number -isnot [long] -or $attempt.number -ne $number -or
+            $attempt.status -isnot [string] -or $attempt.status -cne $Status -or
+            $items -isnot [array] -or $items.Count -lt 2) {
             throw "Expected every attempt at $Case to be $Status after meeting all prerequisites."
+        }
+        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        for ($i = 0; $i -lt $items.Count; $i++) {
+            $item = $items[$i]
+            $expected = if ($i -eq $items.Count - 1) { $Last } else { 'met' }
+            if ($item.id -isnot [string] -or $item.id -cnotmatch '^[a-z0-9-]+$' -or !$seen.Add($item.id) -or
+                $item.state -isnot [string] -or $item.state -cne $expected) {
+                throw "Unexpected item or prerequisite in $Case."
+            }
         }
         $order = $items.id -join '/'
         if ($null -ne $ids -and $order -cne $ids) { throw 'Item IDs changed within one run.' }
@@ -42,13 +57,15 @@ function Read-Check([string] $Path, [int] $Code, [string] $Status, [string] $Las
         if ($run.baseline[$key] -isnot [string] -or [string]::IsNullOrWhiteSpace($run.baseline[$key])) { throw "Missing $key." }
     }
     foreach ($key in 'hookHash', 'getterHash') {
-        if ($run.baseline[$key] -cnotmatch '^[a-f0-9]{64}$') { throw "Missing $key." }
+        if ($run.baseline[$key] -isnot [string] -or $run.baseline[$key] -cnotmatch '^[a-f0-9]{64}$') { throw "Missing $key." }
     }
     foreach ($key in 'suite.json', "$Case/harness.cs.txt", "$Case/lib.cs.txt") {
-        if (!$run.inputHashes.Contains($key) -or
-            ($null -eq $run.inputHashes[$key] -and $key -cne "$Case/lib.cs.txt") -or
-            ($null -ne $run.inputHashes[$key] -and $run.inputHashes[$key] -cnotmatch '^[a-f0-9]{64}$')) {
-            throw "Missing or invalid input hash for $key."
+        if (!$run.inputHashes.Contains($key)) { throw "Missing input hash for $key." }
+    }
+    foreach ($entry in $run.inputHashes.GetEnumerator()) {
+        if ($null -eq $entry.Value -and $entry.Key.EndsWith('/lib.cs.txt', [StringComparison]::Ordinal)) { continue }
+        if ($entry.Value -isnot [string] -or $entry.Value -cnotmatch '^[a-f0-9]{64}$') {
+            throw "Invalid input hash for $($entry.Key)."
         }
     }
     return $run

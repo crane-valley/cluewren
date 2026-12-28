@@ -163,29 +163,20 @@ For `--junit`, create a dedicated local directory outside the game and specify a
 
 Use a reviewed revision on a protected branch and an isolated, licensed machine. Never expose the editor worker to external pull requests. Run the editor under an unlocked interactive desktop. Complete any licensing or first-run dialogs separately. Give the job enough time for the initial import, the suite budget and shutdown. Use the CLI and Unity package from the same build. Match the editor version in `ProjectSettings/ProjectVersion.txt` and perform upgrades separately. Point the example creator's `-Plugin` at the extracted `com.cranevalley.cluewren` directory to exercise a packaged build.
 
+Run the following command from the repository root with the paths from the example above. Supply a new results directory for each job. Set the job command to run `pwsh -File` directly so the worker receives the script's exit code.
+
 ```powershell
-#Requires -Version 7.3
-param([string] $game, [string] $unity = $env:CLUEWREN_UNITY, [string] $cli = 'cluewren.exe')
-$ErrorActionPreference = 'Stop'
-$status = 2
-try {
-    $job = Join-Path 'D:\Jobs' ([guid]::NewGuid().ToString('N'))
-    & ./eng/test-regression.ps1 -Project $game -Results $job -Unity $unity -Cli $cli -Repeat 2
-    if (Test-Path -LiteralPath (Join-Path $job 'junit.xml') -PathType Leaf) {
-        $status = $LASTEXITCODE
-    }
-}
-catch { [Console]::Error.WriteLine($_.Exception.Message) }
-finally { exit $status }
+$job = Join-Path 'D:\Jobs' ([guid]::NewGuid().ToString('N'))
+pwsh -NoProfile -File ./eng/test-regression.ps1 -Project "$game" -Results "$job" -Unity "$unity" -Cli "$cli" -Repeat 2
 ```
 
-Save the block as `ci.ps1`. From the repository root, run `pwsh -File ./ci.ps1 -game D:\Games\ChestCheck -unity "$unity" -cli "$cli"` with the paths from the example above. Use a prepared project with `Assets`, `ProjectSettings/ProjectVersion.txt` and `Packages/manifest.json`. Keep the outer `finally` and omit `[CmdletBinding()]` and `[Parameter()]` on the script itself. PowerShell can otherwise return zero on Ctrl+C. The example returns 2 if interrupted before a verified report is available. The script checks paths and case selection before starting Unity in windowed mode.
+Use a prepared project with `Assets`, `ProjectSettings/ProjectVersion.txt` and `Packages/manifest.json`. The script checks the editor version, project paths and case selection before starting Unity in windowed mode.
 
-Cancelling the wrapper can force the CLI to stop. If interrupted before clean shutdown and validation, the wrapper returns 2 and keeps any partial output private. Once it commits a verified report it returns the CLI result. For a graceful interruption with exit code 130, run the CLI directly and press Ctrl+C once. Treat a PowerShell startup or parameter binding error as a job failure. An exit code of 1 identifies a failed expectation only with a matching verified report.
+Cancelling the script can force the CLI to stop. If interrupted before clean shutdown and validation, the script returns 2 and keeps any partial output private. Once it commits a verified report it returns the CLI result. For a graceful interruption with exit code 130, run the CLI directly and press Ctrl+C once. Treat a PowerShell startup or parameter binding error as a job failure. An exit code of 1 identifies a failed expectation only with a matching verified report.
 
 The script waits up to 15 minutes for the matching editor to signal readiness, including the initial import. For a larger game, finish the import separately in a clean disposable copy and close Unity first. The script checks the project, selected cases, repeat order, run ID and exit code. It compares each JSON outcome with JUnit and closes its editor.
 
-Use a new job path each time. Publish only `junit.xml`. The script gives it that name after report validation and a clean shutdown. Discard any `junit.unverified` file. Keep the editor log and CLI log on the worker. If the editor or runner is killed, discard this run and inspect the local partial result. Configure the CI worker to reap any leftover processes if it forcibly stops PowerShell. Repeat from a fresh copy. The script leaves any scene backups in place for manual recovery.
+Use a new job path each time. Publish only `junit.xml`. The script gives it that name after report validation and a clean shutdown. Discard any `junit.unverified` file. Keep the editor log and CLI log on the worker. The job console prints the run ID. Check `cli.log` in the results directory for detailed diagnostics. If the editor or runner is killed, discard this run and inspect the local partial result. Configure the CI worker to reap any leftover processes if it forcibly stops PowerShell. Repeat from a fresh copy. The script leaves any scene backups in place for manual recovery.
 
 ## Troubleshooting
 
