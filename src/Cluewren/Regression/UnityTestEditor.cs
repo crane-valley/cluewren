@@ -42,6 +42,7 @@ public sealed class UnityTestEditor : ITestEditor
     long _pulse;
     string? _baseline;
     bool _acquired;
+    bool _refreshCancelled;
 
     UnityTestEditor(BridgeServer server, BridgeLink link, TestLease lease)
     {
@@ -294,7 +295,12 @@ public sealed class UnityTestEditor : ITestEditor
         var check = await Request<Status>("acquire", new { }, acquisition);
         Require(check.State == "ready" && check.Id == _lease.RunId.ToString(), Reason.ProfileUnavailable);
         _acquired = true;
-        await Change("refresh", Guid.NewGuid(), new { }, "completed", 180, ct);
+        try { await Change("refresh", Guid.NewGuid(), new { }, "completed", 180, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            _refreshCancelled = true;
+            throw;
+        }
         using var baseline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         baseline.CancelAfter(TimeSpan.FromSeconds(60));
         var data = await Request<TestBaseline>("baseline", new { }, baseline.Token);
@@ -342,8 +348,21 @@ public sealed class UnityTestEditor : ITestEditor
         {
             if (_acquired)
             {
-                var ack = await Request<Status>("finish", new { }, CancellationToken.None, 5);
-                Require(ack.State == "finished" && ack.Id == _lease.RunId.ToString(), Reason.CleanupError);
+                // A cancelled refresh may be inside a domain reload. Keep its bounded resume window.
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(_refreshCancelled ? 30 : 5));
+                while (true)
+                {
+                    try
+                    {
+                        var ack = await Request<Status>("finish", new { }, cleanup.Token);
+                        Require(ack.State == "finished" && ack.Id == _lease.RunId.ToString(), Reason.CleanupError);
+                        break;
+                    }
+                    catch (TestError e) when (_refreshCancelled && e.Reason == Reason.EditorBusy)
+                    {
+                        await Task.Delay(100, cleanup.Token);
+                    }
+                }
             }
         }
         finally

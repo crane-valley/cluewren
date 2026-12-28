@@ -264,6 +264,23 @@ public sealed class RegressionCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Oversized_input_stops_the_suite_and_still_runs_teardown()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        File.WriteAllText(Harness, RegressionChildTests.Source
+            .Replace("TestInput.Key(\"e\",", "TestInput.Key(new string('a', 70000),")
+            .Replace("public override TestDefinition",
+                "public override void Teardown() => throw new Exception(); public override TestDefinition"));
+
+        Assert.Equal(2, await Invoke("--repeat", "2"));
+        var attempts = Report().GetProperty("attempts");
+        Assert.Equal("forbidden_operation", attempts[0].GetProperty("reason").GetString());
+        Assert.Equal(1, attempts[0].GetProperty("cleanup").GetProperty("teardownErrors").GetInt32());
+        Assert.Equal("notRun", attempts[1].GetProperty("status").GetString());
+        Assert.Equal(1, _editor.Restored);
+    }
+
+    [Fact]
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     public async Task A_suite_deadline_during_preparation_is_not_a_user_interrupt()
     {

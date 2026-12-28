@@ -372,19 +372,28 @@ public sealed class WindowsContainer : ISandboxProcess
 
     public void Kill() => TerminateJobObject(_job, 1);
 
-    public void Dispose()
+    public void Dispose() => Close(ExitWaitMilliseconds);
+
+    internal bool Close(uint waitMilliseconds)
     {
         if (Interlocked.Exchange(ref _closed, 1) != 0)
-            return;
+            return true;
         Kill();
         // TerminateJobObject only starts the kill: until the process is gone it still maps the harness assembly in the run
         // folder. Bounded, since the kill is already issued and closing the job kills again.
-        WaitForSingleObject(_process, ExitWaitMilliseconds);
-        Input.Dispose();
-        Output.Dispose();
-        Error.Dispose();
-        CloseHandle(_process);
-        CloseHandle(_job);
+        bool exited = WaitForSingleObject(_process, waitMilliseconds) == 0;
+        try
+        {
+            Input.Dispose();
+            Output.Dispose();
+            Error.Dispose();
+        }
+        finally
+        {
+            CloseHandle(_process);
+            CloseHandle(_job);
+        }
+        return exited;
     }
 
     [StructLayout(LayoutKind.Sequential)]

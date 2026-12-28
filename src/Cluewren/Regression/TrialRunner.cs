@@ -117,10 +117,12 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
                             result.Record(e.Reason);
                         }
                     }
-                    cleanup = await child.Finish(finishing.Token);
-                    result.Cleanup(cleanup);
+                    await child.Finish(finishing.Token);
                 }
                 catch (Exception e) { RecoveryFailure(result, e); }
+                cleanup = child.ReceivedCleanup;
+                if (cleanup != null)
+                    result.Cleanup(cleanup);
                 try { child.Dispose(); }
                 catch (Exception e) { RecoveryFailure(result, e); }
             }

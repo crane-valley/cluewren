@@ -153,6 +153,7 @@ public sealed class TrialJudge
                 "no_policy" => Reason.NoPolicy,
                 "invalid_read_id" => Reason.InvalidReadId,
                 "kit_exception" => Reason.KitException,
+                "forbidden_operation" => Reason.ForbiddenOperation,
                 _ => throw new TestError(Reason.InvalidResult),
             });
             return;

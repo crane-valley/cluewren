@@ -164,7 +164,16 @@ sealed class TestRunner(JsonElement init, LineReader input, LineWriter output)
                         return;
                     }
                     if (options.Length == 1)
-                        Ask("input", options[0]);
+                    {
+                        var option = options[0];
+                        // Reject unbounded strings before an oversized frame can prevent the stop handshake.
+                        if (option.Kind.Length > 64 || option.Control.Length > 64 || option.InteractionKey?.Length > 64)
+                        {
+                            Fault("forbidden_operation");
+                            return;
+                        }
+                        Ask("input", option);
+                    }
                     continue;
                 }
                 var report = new

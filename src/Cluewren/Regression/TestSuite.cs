@@ -93,7 +93,8 @@ public sealed record TestSuite(int SchemaVersion, string KitVersion, string Prof
     public TestPlan Select(string? id, int repeat, int? seconds)
     {
         var cases = Cases.Where(c => id == null || c.Id == id).ToArray();
-        TestError.Require(repeat is >= 1 and <= MaxAttempts && cases.Length > 0 &&
+        TestError.Require(cases.Length > 0, Reason.InvalidSuite, "Unknown case. Choose an exact ID from test --list.");
+        TestError.Require(repeat is >= 1 and <= MaxAttempts &&
             repeat * cases.Length <= MaxAttempts, Reason.InvalidSuite, "Select 1 to 100 attempts.");
         var attempts = Enumerable.Range(1, repeat)
             .SelectMany(number => cases.Select(test => new Attempt(test, number, Guid.NewGuid()))).ToArray();

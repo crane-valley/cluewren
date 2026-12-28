@@ -181,12 +181,14 @@ public sealed class TestChild : IDisposable
         }
     }
 
+    public CleanupReport? ReceivedCleanup { get; private set; }
+
     public async Task<CleanupReport> Finish(CancellationToken ct)
     {
         await Reply(3, null, ct);
         var message = await Receive(ct);
         TestError.Require(message.Kind == "cleanupCompleted");
-        var report = message.Body<CleanupReport>();
+        var report = ReceivedCleanup = message.Body<CleanupReport>();
         _read = Task.Run(Read);
         TestError.Require(await _read.WaitAsync(ct) == null);
         _read = null;
@@ -205,20 +207,25 @@ public sealed class TestChild : IDisposable
         _disposed = true;
         _process.Kill();
         Task[] tasks = [_diagnostics, _read ?? Task.CompletedTask, _write ?? Task.CompletedTask];
-        bool stopped, retired;
-        try { stopped = Task.WaitAll(tasks, 1500); }
-        catch (AggregateException) { stopped = tasks.All(t => t.IsCompleted); }
+        bool exited = false, retired = false;
+        try { Task.WaitAll(tasks, 1500); }
+        catch (AggregateException) { }
         finally
         {
             // Closing stderr early must not release the exclusive log handle while the harness is alive.
-            try { _process.Dispose(); }
+            // Leave time to restore the editor even when Windows is slow to terminate the child.
+            try { exited = _process.Close(1500); }
             finally
             {
                 try { _log.Dispose(); }
-                finally { retired = WindowsContainer.TryRelease(_claim, _folder); }
+                finally
+                {
+                    if (exited) retired = WindowsContainer.TryRelease(_claim, _folder);
+                    else _claim.Dispose();
+                }
             }
         }
-        if (!retired || !stopped)
+        if (!retired || !tasks.All(t => t.IsCompleted))
             throw new TestError(Reason.CleanupError, "Could not retire the test container.");
     }
 }
