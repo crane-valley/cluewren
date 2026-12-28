@@ -40,6 +40,16 @@ namespace Cluewren.Tests
             return commands;
         }
 
+        [Test]
+        public void A_command_while_the_game_is_held_is_a_gate_error()
+        {
+            var scene = new RegressionScene("Assets/Test.unity", Guid.NewGuid().ToString("N"));
+            var commands = new RegressionCommands(scene);
+            Assert.IsFalse(commands.BeforeCommand(null, "player", "move"));
+            Assert.AreEqual("gate_error", commands.Failure);
+            Assert.Throws<RegressionFailure>(() => commands.Enable());
+        }
+
         [TestCase(null, "door")]
         [TestCase("chest", "door")]
         [TestCase("exit", "box")]
@@ -181,6 +191,33 @@ namespace Cluewren.Tests
             {
                 Object.DestroyImmediate(root);
                 AssetDatabase.DeleteAsset(path);
+            }
+        }
+
+        [Test]
+        public void Dynamic_prefabs_include_their_original_dependencies()
+        {
+            string prefix = "Assets/Regression-" + Guid.NewGuid().ToString("N");
+            string materialPath = prefix + ".mat";
+            string prefabPath = prefix + ".prefab";
+            var root = new GameObject("Dynamic");
+            try
+            {
+                var material = new Material(Shader.Find("Hidden/InternalErrorShader"));
+                AssetDatabase.CreateAsset(material, materialPath);
+                root.AddComponent<MeshRenderer>().sharedMaterial = material;
+                var prefab = PrefabUtility.SaveAsPrefabAsset(root, prefabPath);
+                var dependencies = RegressionBaseline.Dependencies(Array.Empty<string>(), new Object[] { prefab });
+                CollectionAssert.Contains(dependencies, prefabPath);
+                CollectionAssert.Contains(dependencies, materialPath);
+                Assert.Throws<RegressionFailure>(() => RegressionBaseline.Dependencies(Array.Empty<string>(), new Object[] { root }));
+                Assert.Throws<RegressionFailure>(() => RegressionBaseline.Dependencies(Array.Empty<string>(), new Object[] { null }));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                AssetDatabase.DeleteAsset(prefabPath);
+                AssetDatabase.DeleteAsset(materialPath);
             }
         }
 

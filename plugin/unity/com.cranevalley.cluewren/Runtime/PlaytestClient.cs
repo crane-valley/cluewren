@@ -107,7 +107,8 @@ namespace Cluewren
         public IPlaytestHost Host { get; }
 
         public string Url { get; private set; } = "";
-        public bool Connected { get; private set; }
+        volatile bool connected;
+        public bool Connected { get => connected; private set => connected = value; }
         public bool WantConnected { get; private set; }
         public bool Connecting => socket != null && !Connected;
         public string SessionId { get; private set; }
@@ -864,7 +865,11 @@ namespace Cluewren
         void Welcomed(Dictionary<string, object> welcome, byte[] brainNonce)
         {
             var proof = Handshake.Prove(secret, Handshake.PluginRole, pluginNonce, brainNonce);
-            Put(Json.Write(new Dictionary<string, object> { ["type"] = "proof", ["proof"] = Convert.ToBase64String(proof) }));
+            var proofText = Json.Write(new Dictionary<string, object> { ["type"] = "proof", ["proof"] = Convert.ToBase64String(proof) });
+#if UNITY_EDITOR
+            if (Regression == null)
+#endif
+                Put(proofText);
             secret = null;
             pluginNonce = null;
             handshakeDeadline = 0;
@@ -897,7 +902,10 @@ namespace Cluewren
             SetConnected(true);
             // (only now, for a brain that has proved itself: the devices, as these held answers)
 #if UNITY_EDITOR
-            if (Regression == null)
+            // The peer starts its heartbeat clock as soon as it receives the proof.
+            // Publish the regression owner to the receive thread first, including after reload.
+            if (Regression != null) Put(proofText);
+            else
 #endif
                 Hands.EnsureDevices();
             foreach (var r in heldResponses) Put(r);

@@ -87,6 +87,45 @@ namespace Cluewren.Tests
         }
 #endif
 
+        sealed class RegressionChannel : IRegressionChannel
+        {
+            public string Session;
+            public Invite Invitation() => null;
+            public void Hello(Dictionary<string, object> hello) { }
+            public void Welcomed(string session) => Session = session;
+            public bool Heartbeat(string text) => false;
+            public void Handle(long id, string op, Dictionary<string, object> args) { }
+        }
+
+        [Test]
+        public void RegressionHeartbeatIsReadyBeforeThePeerReceivesProof()
+        {
+            var channel = new RegressionChannel();
+            var client = new PlaytestClient(new Host()) { Regression = channel };
+            var sent = new List<string>();
+            var ready = false;
+            client.TestWire = text =>
+            {
+                sent.Add(text);
+                if (Json.Str(Json.ParseObject(text), "type") == "proof")
+                    ready = client.Connected && channel.Session == "test-session";
+            };
+            try
+            {
+                client.Connect();
+                client.TestOpen(Range(0));
+                var nonce = Convert.FromBase64String((string)Json.ParseObject(sent.Single())["nonce"]);
+                client.TestReceive(Json.Write(new Dictionary<string, object>
+                {
+                    ["type"] = "welcome", ["session"] = "test-session",
+                    ["nonce"] = Convert.ToBase64String(Range(64)),
+                    ["proof"] = Convert.ToBase64String(Handshake.Prove(Range(0), Handshake.BrainRole, nonce, Range(64)))
+                }));
+                Assert.IsTrue(ready);
+            }
+            finally { client.Shutdown(); }
+        }
+
         [Test]
         public void TheHelloSpeaksProtocol2AndBindsItsProjectFolderToTheSecret()
         {

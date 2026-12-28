@@ -196,10 +196,16 @@ namespace Cluewren.Editor
         Object[] mutable;
         string[] dependencies;
 
-        static IEnumerable<string> Dependencies(RegressionScene scene) =>
-            AssetDatabase.GetDependencies(scene.Path, true).Append(scene.Path)
+        internal static string[] Dependencies(IEnumerable<string> scenePaths, Object[] additional)
+        {
+            foreach (var asset in additional)
+                Require(asset != null && EditorUtility.IsPersistent(asset) &&
+                    !string.IsNullOrEmpty(AssetDatabase.GetAssetPath(asset)), "baseline_changed");
+            var roots = scenePaths.Concat(additional.Select(AssetDatabase.GetAssetPath)).Distinct().ToArray();
+            return AssetDatabase.GetDependencies(roots, true).Concat(roots)
                 .Where(path => path != "Resources/unity_builtin_extra" && path != "Library/unity default resources")
-                .Distinct();
+                .Distinct().ToArray();
+        }
 
         internal static IEnumerable<Object> Originals(string path)
         {
@@ -228,15 +234,14 @@ namespace Cluewren.Editor
             if (mutable == null)
             {
                 var additional = profile.AdditionalAssets().ToArray();
-                dependencies = scenes.SelectMany(Dependencies).Concat(additional.Select(AssetDatabase.GetAssetPath))
-                    .Distinct().ToArray();
+                dependencies = Dependencies(scenes.Select(scene => scene.Path), additional);
                 mutable = dependencies.Where(path => !path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
                     .SelectMany(Originals).Concat(additional).Distinct().ToArray();
             }
             return MutableHash(mutable);
         }
 
-        void CollectDependencies(IDictionary<string, string> entries, bool checkShaders, long importStart)
+        void CollectDependencies(IDictionary<string, string> entries, bool checkShaders, long importStart, HashSet<string> generated)
         {
             foreach (var path in dependencies)
             {
@@ -245,7 +250,8 @@ namespace Cluewren.Editor
                 {
                     CheckImport(path);
                     Require(File.GetLastWriteTimeUtc(physical).Ticks <= importStart &&
-                        File.GetLastWriteTimeUtc(physical + ".meta").Ticks <= importStart, "refresh_failed");
+                        (generated.Contains(path + ".meta") || File.GetLastWriteTimeUtc(physical + ".meta").Ticks <= importStart),
+                        "refresh_failed");
                 }
                 entries["file:" + path] = FileDigest(physical);
                 entries["meta:" + path] = FileDigest(physical + ".meta");
@@ -348,13 +354,14 @@ namespace Cluewren.Editor
             }
             Require(hookSources.Count > 0 && getterSources.Count > 0, "baseline_changed");
             entries["mutable"] = MutableAssets();
-            CollectDependencies(entries, shaders, importStart);
+            var generated = new HashSet<string>(missingMeta ?? Array.Empty<string>(), StringComparer.Ordinal);
+            CollectDependencies(entries, shaders, importStart, generated);
             var inputs = CompileInputs(out _);
             entries["inputs"] = HashEntries(inputs);
             if (shaders)
             {
                 // Unity creates metadata for new scripts during import. All existing metadata must match.
-                foreach (string name in missingMeta ?? Array.Empty<string>()) inputs.Remove(name);
+                foreach (string name in generated) inputs.Remove(name);
                 Require(HashEntries(inputs) == beforeImport, "refresh_failed");
             }
             entries["sources"] = HashEntries(sources);
@@ -368,7 +375,7 @@ namespace Cluewren.Editor
             };
         }
 
-        internal string Persistence(string trial)
+        internal string Persistence(string trial, string expectedStore)
         {
             Require(profile.Stateless, "profile_unavailable");
             Require(!string.IsNullOrWhiteSpace(Application.persistentDataPath), "profile_unavailable");
@@ -384,9 +391,19 @@ namespace Cluewren.Editor
             CheckPath(original);
             CheckPath(save);
             Require(!File.Exists(save) && (!Directory.Exists(save) || !Directory.EnumerateFileSystemEntries(save).Any()), "persistence_error");
-            var values = new Dictionary<string, string> { ["dedicated"] = save, ["default"] = original };
-            Tree(values, original, AnalyticsFolder(original));
+            Require(DefaultStore() == expectedStore, "persistence_error");
+            var values = new Dictionary<string, string> { ["dedicated"] = save };
             Tree(values, save);
+            return HashEntries(values);
+        }
+
+        internal static string DefaultStore()
+        {
+            Require(!string.IsNullOrWhiteSpace(Application.persistentDataPath), "profile_unavailable");
+            var original = Path.GetFullPath(Application.persistentDataPath).TrimEnd('\\', '/');
+            CheckPath(original);
+            var values = new Dictionary<string, string> { ["default"] = original };
+            Tree(values, original, AnalyticsFolder(original));
             var key = @"Software\Unity\UnityEditor\" + Application.companyName + "\\" + Application.productName;
             using (var prefs = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Default))
             using (var prefsRoot = prefs.OpenSubKey(key))

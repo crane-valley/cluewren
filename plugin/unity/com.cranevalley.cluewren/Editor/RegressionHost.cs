@@ -247,7 +247,7 @@ namespace Cluewren.Editor
                 if (!baseline.Profile.ReadyAndHeld) return;
                 ValidateSettings();
                 Require(baseline.Registry == state.registry && baseline.Assemblies() == state.assemblies, "registry_mismatch");
-                Require(baseline.Persistence(state.trial) == state.saves, "persistence_error");
+                Require(baseline.Persistence(state.trial, state.store) == state.saves, "persistence_error");
                 Require(baseline.MutableAssets() == state.mutable, "baseline_changed");
                 state.releasePending = true;
                 Persist();
@@ -352,9 +352,11 @@ namespace Cluewren.Editor
             if (state.saves.Length > 0)
             {
                 var current = new RegressionBaseline();
-                Require(current.Persistence(state.trial) == state.saves, "persistence_error");
+                Require(current.Persistence(state.trial, state.store) == state.saves, "persistence_error");
                 Require(Json.Str(current.Snapshot(false, state.settings), "baselineHash") == state.baseline, "baseline_changed");
             }
+            else if (state.store.Length > 0)
+                Require(RegressionBaseline.DefaultStore() == state.store, "persistence_error");
             Reset();
         }
 
@@ -455,6 +457,7 @@ namespace Cluewren.Editor
                     state.baseline = Json.Str(snapshot, "baselineHash");
                     state.assemblies = baseline.Assemblies();
                     state.mutable = baseline.MutableAssets();
+                    state.store = RegressionBaseline.DefaultStore();
                     state.phase = "ready";
                     Persist();
                     return snapshot;
@@ -462,7 +465,7 @@ namespace Cluewren.Editor
                     Require(state.phase == "ready" && Guid.TryParseExact(id, "D", out _), "invalid_result");
                     ValidateBaseline();
                     checkedAssets = false;
-                    state.saves = baseline.Persistence(id);
+                    state.saves = baseline.Persistence(id, state.store);
                     state.trial = id;
                     state.phase = "prepared";
                     Persist();
@@ -518,7 +521,7 @@ namespace Cluewren.Editor
                     Require((state.phase == "restored" || state.phase == "prepared") && id == state.trial, "invalid_result");
                     Require(!state.verificationFailed, "baseline_changed");
                     ValidateBaseline();
-                    Require(state.saves == baseline.Persistence(id), "persistence_error");
+                    Require(state.saves == baseline.Persistence(id, state.store), "persistence_error");
                     trial = null;
                     state.trial = state.saves = state.definition = state.failure = "";
                     state.phase = "ready";
@@ -527,12 +530,15 @@ namespace Cluewren.Editor
                 case "regression.finish":
                     // Only a successful verify may consume a prepared trial's restoration record.
                     Require(state.trial.Length == 0 && state.saves.Length == 0 && !state.verificationFailed &&
+                        !state.releaseFailed && state.phase != "blocked" &&
                         !state.releasePending && !state.playRequested && !EditorApplication.isPlaying &&
                         !EditorApplication.isPlayingOrWillChangePlaymode &&
                         state.phase != "starting" && state.phase != "stopping" && state.phase != "recovering" &&
                         (state.phase != "refreshing" || Idle && (state.failure.Length > 0 || !state.refreshIssued ||
                             state.imported && !state.compiling && state.editorCompilation != generation)), "editor_busy");
                     RestoreScene();
+                    if (state.store.Length > 0)
+                        Require(RegressionBaseline.DefaultStore() == state.store, "persistence_error");
                     state.phase = "finishing";
                     Persist();
                     return Status(state.run, "finished");

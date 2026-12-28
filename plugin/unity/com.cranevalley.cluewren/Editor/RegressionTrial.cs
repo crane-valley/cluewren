@@ -18,7 +18,7 @@ namespace Cluewren.Editor
         internal bool Waiting => awaiting != null;
         string awaiting;
         int operation;
-        bool matched, active;
+        bool matched, active, closed;
 
         internal RegressionCommands(RegressionScene scene) => this.scene = scene;
 
@@ -28,8 +28,24 @@ namespace Cluewren.Editor
             allowed.Add(key);
         }
 
-        internal void Enable() => active = true;
-        internal void Close() => active = false;
+        internal void Enable()
+        {
+            Require(!closed && Failure == null, Failure ?? "gate_error");
+            active = true;
+        }
+
+        internal void Close()
+        {
+            active = false;
+            closed = true;
+        }
+
+        bool Accepting()
+        {
+            if (closed || Failure != null) return false;
+            if (!active) Failure = "gate_error";
+            return active;
+        }
 
         internal void Begin(int id, string key)
         {
@@ -43,7 +59,7 @@ namespace Cluewren.Editor
 
         internal bool BeforeCommand(Guid? token, string target, string command)
         {
-            if (!active || Failure != null) return false;
+            if (!Accepting()) return false;
             if (!Waiting && token == null &&
                 !scene.Interactions.Values.Any(i => i.Target == target && i.Command == command))
                 return true;
@@ -59,7 +75,7 @@ namespace Cluewren.Editor
 
         internal void Report(Guid token, string result, long frame)
         {
-            if (!active || Failure != null) return;
+            if (!Accepting()) return;
             if (!matched || !Waiting || token != Correlation || !scene.Interactions[awaiting].Results.Contains(result))
             {
                 Failure = "invalid_result";
@@ -145,11 +161,21 @@ namespace Cluewren.Editor
         internal Map ReleaseGate()
         {
             Check();
-            Require(!releaseFrame.HasValue && pending == null && profile.ReleaseGate(), "gate_error");
-            frame = UnityEngine.Time.frameCount;
-            releaseFrame = frame;
+            Require(!releaseFrame.HasValue && pending == null, "gate_error");
             commands.Enable();
-            return new Map { ["trialId"] = id, ["gateReleaseFrame"] = frame };
+            try
+            {
+                Require(profile.ReleaseGate(), "gate_error");
+                frame = UnityEngine.Time.frameCount;
+                releaseFrame = frame;
+                Check();
+                return new Map { ["trialId"] = id, ["gateReleaseFrame"] = frame };
+            }
+            catch
+            {
+                commands.Close();
+                throw;
+            }
         }
 
         internal void Request(long request, Map data, bool sample)
@@ -251,13 +277,13 @@ namespace Cluewren.Editor
                 {
                     if (!UnityEditor.EditorApplication.isPlaying || !UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode ||
                         SceneManager.sceneCount != 1 || SceneManager.GetActiveScene() != original)
-                        failure = "scene_changed";
+                        failure ??= "scene_changed";
                     else if (!profile.Stateless)
-                        failure = "profile_unavailable";
+                        failure ??= "profile_unavailable";
                     else if (!releaseFrame.HasValue && !profile.ReadyAndHeld)
-                        failure = "gate_error";
+                        failure ??= "gate_error";
                 }
-                catch (Exception) { failure = "profile_unavailable"; }
+                catch (Exception) { failure ??= "profile_unavailable"; }
                 frozen = true;
                 commands.Close();
                 pending = null;

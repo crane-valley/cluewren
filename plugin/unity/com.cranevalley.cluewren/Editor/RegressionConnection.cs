@@ -21,7 +21,7 @@ namespace Cluewren.Editor
             public string editor = "", project = "", settings = "", session = "", run = "", trial = "", phase = "idle";
             public string previous = "", previousGuid = "", registry = "", baseline = "", assemblies = "", saves = "";
             public string refresh = "", scene = "", definition = "", failure = "";
-            public string inputs = "", mutable = "";
+            public string inputs = "", mutable = "", store = "";
             public string[] missingMeta;
             public long editorBorn, parentBorn, received, until, importStart;
             public int pid, parent, startedIn, stable, editorCompilation;
