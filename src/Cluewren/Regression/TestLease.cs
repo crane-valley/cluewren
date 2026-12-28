@@ -166,14 +166,8 @@ public sealed class TestLease : IDisposable
 
     void Locked(Action action)
     {
-        string path = LocalFolder.Full(Path.Combine(_invites.Root, _name + ".lock"));
         FileStream? pin = null;
-        Retry(() =>
-        {
-            if (File.Exists(path))
-                LocalFolder.Check(!File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint));
-            pin = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        });
+        Retry(() => pin = _invites.OpenExclusive(_name + ".lock", create: true));
         using (pin)
             action();
     }
@@ -198,8 +192,15 @@ public sealed class TestLease : IDisposable
 
     public void Verify()
     {
-        Require(!_disposed && Alive(Editor.Pid, Editor.Born) &&
-            Read<TestInvitation>(_invites, _name) == _invitation, Reason.ConnectionError);
+        try
+        {
+            Require(!_disposed && Alive(Editor.Pid, Editor.Born) &&
+                Read<TestInvitation>(_invites, _name) == _invitation, Reason.ConnectionError);
+        }
+        catch (TestError e) when (e.Reason == Reason.EditorBusy)
+        {
+            throw new TestError(Reason.ConnectionError, "Could not verify editor ownership.", e);
+        }
     }
 
     public void Dispose()

@@ -225,15 +225,25 @@ public sealed class UnityTestEditor : ITestEditor
         try
         {
             var ct = limit.Token;
-            try
+            async Task Send()
             {
-                var accepted = await Request<Status>(action, new { id, until, payload }, ct, 5);
-                Require(accepted.Id == id.ToString() && accepted.State == "accepted", Reason.ProtocolError);
+                while (_link.Suspended)
+                {
+                    Require(_link.Closed == null && !Lost.IsCancellationRequested, Reason.ConnectionError);
+                    await Task.Delay(50, ct);
+                }
+                lock (_state) CheckLink();
+                try
+                {
+                    var accepted = await Request<Status>(action, new { id, until, payload }, ct, 5);
+                    Require(accepted.Id == id.ToString() && accepted.State == "accepted", Reason.ProtocolError);
+                }
+                catch (TestError e) when (CanPoll(e))
+                {
+                    // The acknowledgement can be lost when Unity starts a domain reload.
+                }
             }
-            catch (TestError e) when (CanPoll(e))
-            {
-                // An accepted request can trigger a domain reload before its acknowledgement leaves the editor.
-            }
+            await Send();
             while (true)
             {
                 await Task.Delay(100, ct);
@@ -244,7 +254,10 @@ public sealed class UnityTestEditor : ITestEditor
                 Require(result.Id == id.ToString(), Reason.ProtocolError);
                 if (result.State == expected)
                     break;
-                Require(result.State == "running", Reason.ProtocolError);
+                if (action == "stop" && result.State == "notStarted")
+                    await Send();
+                else
+                    Require(result.State == "running", Reason.ProtocolError);
             }
             lock (_state)
             {
@@ -268,7 +281,8 @@ public sealed class UnityTestEditor : ITestEditor
         {
             // A cancelled start can still be reloading when recovery asks the editor to stop.
             if (!complete)
-                lock (_state) _transitionUntil = Math.Min(until, Environment.TickCount64 + 30000);
+                lock (_state) _transitionUntil = action == "start" ? Environment.TickCount64 + 30000 :
+                    Math.Min(until, Environment.TickCount64 + 30000);
         }
     }
 

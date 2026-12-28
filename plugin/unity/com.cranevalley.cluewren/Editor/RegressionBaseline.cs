@@ -1,0 +1,312 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Win32;
+using UnityEditor;
+using UnityEditor.Compilation;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using static Cluewren.Editor.RegressionFailure;
+using Map = System.Collections.Generic.Dictionary<string, object>;
+using Object = UnityEngine.Object;
+using PackageInfo = UnityEditor.PackageManager.PackageInfo;
+
+namespace Cluewren.Editor
+{
+    internal sealed class RegressionBaseline
+    {
+        readonly RegressionProfile profile;
+        readonly RegressionScene[] scenes;
+        internal readonly string Registry;
+        internal RegressionProfile Profile => profile;
+
+        internal RegressionBaseline()
+        {
+            var providers = TypeCache.GetTypesDerivedFrom<RegressionProfile>().Where(t => !t.IsAbstract && !t.IsGenericType).ToArray();
+            Require(providers.Length == 1, "profile_unavailable");
+            profile = (RegressionProfile)Activator.CreateInstance(providers[0]);
+            Require(profile.Stateless && profile.PlayerPrefsKeys != null, "profile_unavailable");
+            scenes = profile.Scenes().OrderBy(s => s.Path, StringComparer.Ordinal).ToArray();
+            Require(scenes.Length > 0 && scenes.Select(s => s.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() == scenes.Length &&
+                scenes.Select(s => s.Guid).Distinct(StringComparer.OrdinalIgnoreCase).Count() == scenes.Length, "registry_mismatch");
+            foreach (var scene in scenes)
+            {
+                Require(scene.Path.StartsWith("Assets/", StringComparison.Ordinal) && scene.Path.EndsWith(".unity", StringComparison.Ordinal) &&
+                    scene.Path.IndexOfAny(new[] { '\\', '~', ':' }) < 0 &&
+                    !scene.Path.Split('/').Any(s => s.Length == 0 || s.EndsWith(".") || s.EndsWith(" ")) &&
+                    AssetDatabase.GUIDToAssetPath(scene.Guid) == scene.Path &&
+                    AssetDatabase.AssetPathToGUID(scene.Path) == scene.Guid, "registry_mismatch");
+                CheckPath(scene.Path);
+            }
+            Registry = Digest(Json.Write(scenes.Select(s => s.Describe()).ToList()));
+        }
+
+        internal RegressionScene Scene(string map)
+        {
+            var scene = scenes.SingleOrDefault(s => s.Path == map);
+            Require(scene != null, "registry_mismatch");
+            return scene;
+        }
+
+        internal static void CheckSettings()
+        {
+            Require(PlayerSettings.runInBackground && (!EditorSettings.enterPlayModeOptionsEnabled ||
+                (EditorSettings.enterPlayModeOptions & (EnterPlayModeOptions.DisableDomainReload |
+                    EnterPlayModeOptions.DisableSceneReload)) == 0), "profile_unavailable");
+        }
+
+        internal static void CheckEdit()
+        {
+            CheckSettings();
+            Require(!EditorApplication.isPlayingOrWillChangePlaymode && !EditorApplication.isCompiling &&
+                !EditorApplication.isUpdating && !EditorUtility.scriptCompilationFailed, "profile_unavailable");
+            for (var i = 0; i < EditorSceneManager.sceneCount; i++)
+                Require(!EditorSceneManager.GetSceneAt(i).isDirty, "profile_unavailable");
+            var stage = PrefabStageUtility.GetCurrentPrefabStage();
+            Require(stage == null || !stage.scene.isDirty, "profile_unavailable");
+            foreach (var asset in Resources.FindObjectsOfTypeAll<Object>())
+                if (asset != null && EditorUtility.IsPersistent(asset) && EditorUtility.IsDirty(asset) &&
+                    AssetDatabase.GetAssetPath(asset).StartsWith("Assets/", StringComparison.Ordinal))
+                    throw new RegressionFailure("profile_unavailable");
+        }
+
+        internal static string Settings()
+        {
+            var data = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            foreach (var path in new[] { "Packages/manifest.json", "Packages/packages-lock.json" }
+                .Concat(Directory.GetFiles("ProjectSettings", "*", SearchOption.AllDirectories)))
+                data.Add(path.Replace('\\', '/'), FileDigest(path));
+            return Digest(Json.Write(data.ToDictionary(p => p.Key, p => (object)p.Value)));
+        }
+
+        static string Hex(byte[] bytes) => BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
+
+        static string FileDigest(string path)
+        {
+            using (var hash = SHA256.Create())
+            using (var input = File.OpenRead(path))
+                return Hex(hash.ComputeHash(input));
+        }
+
+        static string Digest(string content)
+        {
+            using (var hash = SHA256.Create())
+                return Hex(hash.ComputeHash(Encoding.UTF8.GetBytes(content)));
+        }
+
+        static void CheckPath(string path)
+        {
+            for (var item = Path.GetFullPath(path); !string.IsNullOrEmpty(item); item = Path.GetDirectoryName(item))
+                if (Directory.Exists(item) || File.Exists(item))
+                    Require((File.GetAttributes(item) & FileAttributes.ReparsePoint) == 0, "profile_unavailable");
+        }
+
+        static string Physical(string path)
+        {
+            if (File.Exists(path)) return path;
+            var package = PackageInfo.FindForAssetPath(path);
+            Require(package != null && path.StartsWith(package.assetPath + "/", StringComparison.Ordinal), "baseline_changed");
+            return Path.Combine(package.resolvedPath, path.Substring(package.assetPath.Length + 1));
+        }
+
+        static void CollectAsset(Object asset, IDictionary<string, string> entries)
+        {
+            Require(asset != null && EditorUtility.IsPersistent(asset) && !EditorUtility.IsDirty(asset), "baseline_changed");
+            Require(AssetDatabase.TryGetGUIDAndLocalFileIdentifier(asset, out string guid, out long fileId) &&
+                !string.IsNullOrWhiteSpace(guid), "baseline_changed");
+            entries["asset:" + guid + ":" + fileId] = Digest(EditorJsonUtility.ToJson(asset));
+        }
+
+        static void CollectScene(RegressionScene scene, IDictionary<string, string> entries, bool checkShaders)
+        {
+            foreach (var path in AssetDatabase.GetDependencies(scene.Path, true).Append(scene.Path).Distinct())
+            {
+                if (path == "Resources/unity_builtin_extra" || path == "Library/unity default resources") continue;
+                string physical = Physical(path);
+                CheckPath(physical);
+                entries["file:" + path] = FileDigest(physical);
+                entries["meta:" + path] = FileDigest(physical + ".meta");
+                if (path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)) continue;
+                foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(path))
+                {
+                    if (asset is Material || asset is ScriptableObject) CollectAsset(asset, entries);
+                    if (!checkShaders) continue;
+                    if (asset is Shader shader)
+                        Require(!ShaderUtil.ShaderHasError(shader), "baseline_changed");
+                    if (asset is ComputeShader compute)
+                        Require(!ShaderUtil.GetComputeShaderMessages(compute).Any(m => m.severity.ToString() == "Error"), "baseline_changed");
+                }
+            }
+        }
+
+        static string HashEntries(IEnumerable<KeyValuePair<string, string>> entries)
+        {
+            var text = new StringBuilder();
+            foreach (var pair in entries.OrderBy(p => p.Key, StringComparer.Ordinal))
+                text.Append(pair.Key.Length).Append(':').Append(pair.Key).Append(pair.Value.Length).Append(':').Append(pair.Value);
+            return Digest(text.ToString());
+        }
+
+        static IEnumerable<System.Reflection.Assembly> Loaded() =>
+#if UNITY_6000_6_OR_NEWER
+            UnityEngine.Assemblies.CurrentAssemblies.GetLoadedAssemblies().Where(a => !a.IsDynamic);
+#else
+            AppDomain.CurrentDomain.GetAssemblies().Where(a => !a.IsDynamic);
+#endif
+
+        static bool Platform(string name) => name == "mscorlib" || name == "netstandard" || name == "System" ||
+            name.StartsWith("System.", StringComparison.Ordinal) || name.StartsWith("Microsoft.", StringComparison.Ordinal) ||
+            name.StartsWith("Unity.", StringComparison.Ordinal) || name.StartsWith("UnityEngine", StringComparison.Ordinal) ||
+            name.StartsWith("UnityEditor", StringComparison.Ordinal);
+
+        internal string Assemblies()
+        {
+            var result = new Dictionary<string, string>();
+            var targets = new HashSet<string>(CompilationPipeline.GetAssemblies(AssembliesType.Editor)
+                .Where(a => !Platform(a.name) || a.sourceFiles.Any(f => f.StartsWith("Assets/", StringComparison.Ordinal)))
+                .Select(a => a.name));
+            foreach (var assembly in Loaded())
+            {
+                string name = assembly.GetName().Name;
+#if UNITY_6000_7_OR_NEWER
+                string path = assembly.GetLoadedAssemblyPath();
+#else
+                string path = assembly.Location;
+#endif
+                if (!targets.Contains(name) && assembly != profile.GetType().Assembly &&
+                    (string.IsNullOrEmpty(path) || !path.Replace('\\', '/').StartsWith(
+                        EditorHost.Instance.ProjectDir.Replace('\\', '/') + "/", StringComparison.OrdinalIgnoreCase))) continue;
+                result.Add(name, assembly.ManifestModule.ModuleVersionId.ToString("N"));
+            }
+            Require(result.ContainsKey(profile.GetType().Assembly.GetName().Name), "baseline_changed");
+            return HashEntries(result);
+        }
+
+        internal Map Snapshot(bool shaders, string settings)
+        {
+            CheckEdit();
+            Require(profile.Stateless, "profile_unavailable");
+            var entries = new Dictionary<string, string>
+            {
+                ["registry"] = Registry, ["settings"] = settings, ["assemblies"] = Assemblies(),
+                ["preferences"] = Digest(Json.Write(profile.PlayerPrefsKeys.OrderBy(k => k, StringComparer.Ordinal).ToList()))
+            };
+            var getters = new HashSet<string>(scenes.SelectMany(s => s.Reads.Values)
+                .Select(read => read.Owner.Assembly.GetName().Name));
+            var hook = profile.GetType().Assembly.GetName().Name;
+            var sources = new Dictionary<string, string>();
+            var hookSources = new Dictionary<string, string>();
+            var getterSources = new Dictionary<string, string>();
+            foreach (var assembly in CompilationPipeline.GetAssemblies(AssembliesType.Editor))
+            {
+                bool adapter = assembly.name == hook || getters.Contains(assembly.name);
+                if (!adapter && Platform(assembly.name) && !assembly.sourceFiles.Any(f => f.StartsWith("Assets/", StringComparison.Ordinal)))
+                    continue;
+                foreach (var source in assembly.sourceFiles)
+                {
+                    var name = source.Replace('\\', '/');
+                    string path = Physical(name);
+                    string hash = FileDigest(path);
+                    sources[name] = hash;
+                    if (assembly.name == hook) hookSources[name] = hash;
+                    if (getters.Contains(assembly.name)) getterSources[name] = hash;
+                }
+            }
+            Require(hookSources.Count > 0 && getterSources.Count > 0, "baseline_changed");
+            foreach (var scene in scenes) CollectScene(scene, entries, shaders);
+            foreach (var asset in profile.AdditionalAssets()) CollectAsset(asset, entries);
+            entries["sources"] = HashEntries(sources);
+            return new Map
+            {
+                ["project"] = PlayerSettings.productGUID.ToString(), ["engineVersion"] = Application.unityVersion,
+                ["pluginVersion"] = PlaytestClient.PluginVersion, ["baselineHash"] = HashEntries(entries),
+                ["hookHash"] = HashEntries(hookSources), ["getterHash"] = HashEntries(getterSources),
+                ["sourceHashes"] = sources.ToDictionary(p => p.Key, p => (object)p.Value),
+                ["scenes"] = scenes.Select(s => s.Describe()).ToList()
+            };
+        }
+
+        internal string Persistence(string trial)
+        {
+            Require(profile.Stateless, "profile_unavailable");
+            var original = Path.GetFullPath(Application.persistentDataPath).TrimEnd('\\', '/');
+            var given = profile.SaveRoot(trial);
+            Require(!string.IsNullOrWhiteSpace(given) && Path.IsPathRooted(given), "profile_unavailable");
+            var save = Path.GetFullPath(given).TrimEnd('\\', '/');
+            Require(!save.Contains("~") && !original.Contains("~") &&
+                !save.StartsWith(@"\\", StringComparison.Ordinal) && !original.StartsWith(@"\\", StringComparison.Ordinal) &&
+                !(original + "\\").StartsWith(save + "\\", StringComparison.OrdinalIgnoreCase) &&
+                !(save + "\\").StartsWith(original + "\\", StringComparison.OrdinalIgnoreCase), "profile_unavailable");
+            CheckPath(original);
+            CheckPath(save);
+            Require(!File.Exists(save) && (!Directory.Exists(save) || !Directory.EnumerateFileSystemEntries(save).Any()), "persistence_error");
+            var values = new Dictionary<string, string> { ["dedicated"] = save, ["default"] = original };
+            Tree(values, original, AnalyticsFolder(original));
+            Tree(values, save);
+            var key = @"Software\Unity\UnityEditor\" + Application.companyName + "\\" + Application.productName;
+            using (var prefs = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Default))
+            using (var prefsRoot = prefs.OpenSubKey(key))
+                if (prefsRoot != null) Preferences(values, prefsRoot);
+            return HashEntries(values);
+        }
+
+        static string AnalyticsFolder(string root)
+        {
+            // The on-disk product GUID uses Unity's serialization order, unlike the public System.Guid.
+            const string prefix = "productGUID: ";
+            var line = File.ReadLines("ProjectSettings/ProjectSettings.asset").Select(x => x.Trim())
+                .SingleOrDefault(x => x.StartsWith(prefix, StringComparison.Ordinal));
+            if (line == null || !Guid.TryParseExact(line.Substring(prefix.Length), "N", out var guid)) return null;
+            return Path.Combine(root, "Unity", "local." + guid.ToString("N"), "Editor", "Analytics");
+        }
+
+        internal static bool EditorAnalyticsEntry(string path, string analytics, bool directory)
+        {
+            if (analytics == null) return false;
+            if (!directory) return path == Path.Combine(analytics, "values");
+            return path == analytics || path == Path.Combine(analytics, "ArchivedEvents") ||
+                path == Path.GetDirectoryName(analytics) || path == Path.GetDirectoryName(Path.GetDirectoryName(analytics)) ||
+                path == Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(analytics)));
+        }
+
+        static void Tree(IDictionary<string, string> values, string folder, string analytics = null)
+        {
+            if (!Directory.Exists(folder)) return;
+            if (!EditorAnalyticsEntry(folder, analytics, true)) values["dir:" + folder] = "";
+            foreach (var path in Directory.EnumerateFileSystemEntries(folder))
+            {
+                var attr = File.GetAttributes(path);
+                Require((attr & FileAttributes.ReparsePoint) == 0, "persistence_error");
+                if ((attr & FileAttributes.Directory) != 0) Tree(values, path, analytics);
+                else if (!EditorAnalyticsEntry(path, analytics, false)) values["save:" + path] = FileDigest(path);
+            }
+        }
+
+        // Unity updates these exact session counters and identifiers even in an empty scene.
+        internal static bool EditorSessionValue(string name, RegistryValueKind kind) =>
+            kind == RegistryValueKind.Binary && (name == "unity_connect.mega_session_id_h1802243016" ||
+                name == "unity_connect.session_id_h4145606137" || name == "unity_connect.installation_id_h932087899" ||
+                name == "unity.player_session_count_h922449978" ||
+                name == "unity.player_sessionid_h1351336811");
+
+        static void Preferences(IDictionary<string, string> values, RegistryKey parent, bool root = true)
+        {
+            if (!root) values["key:" + parent.Name] = "";
+            foreach (string name in parent.GetValueNames())
+            {
+                var kind = parent.GetValueKind(name);
+                if (root && EditorSessionValue(name, kind)) continue;
+                var value = parent.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                var text = value is byte[] bytes ? Hex(bytes) : value is string[] items ? Json.Write(items.ToList()) : value?.ToString();
+                Require(text != null, "persistence_error");
+                values["pref:" + parent.Name + "\\" + name] = kind + ":" + Digest(text);
+            }
+            foreach (string name in parent.GetSubKeyNames())
+                using (var sub = parent.OpenSubKey(name)) Preferences(values, sub, false);
+        }
+    }
+}

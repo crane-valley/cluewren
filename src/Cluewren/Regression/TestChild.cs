@@ -71,7 +71,8 @@ public sealed class TestChild : IDisposable
             process = WindowsContainer.Start(spec, contained: true, requireCpuCeiling: true);
             // No source is loaded before the first request. The real lowbox token includes inherited group grants.
             TestAccess.Verify(process, spec, project, junit, ct);
-            child = new TestChild(process, claim, trial.Root, id, requestId, trial.Create("compiler.log"));
+            using var work = new LocalFolder(trial.Child("work"));
+            child = new TestChild(process, claim, trial.Root, id, requestId, work.Create("compiler.log"));
             child.Write(new { type = "regression-v1", trialId = id, requestId });
             return child;
         }

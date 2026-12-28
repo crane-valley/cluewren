@@ -14,12 +14,8 @@ static class TestAccess
     const uint BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000;
     const int TokenIsAppContainer = 29;
 
-    static readonly FileSystemRights[] Writes =
-    [
-        FileSystemRights.WriteData, FileSystemRights.AppendData, FileSystemRights.WriteAttributes,
-        FileSystemRights.WriteExtendedAttributes, FileSystemRights.Delete, FileSystemRights.ChangePermissions,
-        FileSystemRights.TakeOwnership, FileSystemRights.DeleteSubdirectoriesAndFiles,
-    ];
+    const FileSystemRights Writes = FileSystemRights.Write | FileSystemRights.Delete |
+        FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
 
     public static void Verify(WindowsContainer child, ChildSpec spec, string project, string? junit,
         CancellationToken cancellation)
@@ -72,23 +68,29 @@ static class TestAccess
             throw new TestError(Reason.IsolationError, "The test requires an AppContainer.");
         var originals = Directory.EnumerateFiles(spec.RunFolder, "*.cs").ToArray();
         TestError.Require(originals.Length > 0 && deny.Contains(runs), Reason.IsolationError);
-        WindowsIdentity.RunImpersonated(token, () =>
+        if (!DuplicateToken(token, 2, out var impersonation))
+            throw new Win32Exception();
+        using (impersonation)
         {
             foreach (var path in deny)
             {
                 cancellation.ThrowIfCancellationRequested();
-                // A single failed MAXIMUM_ALLOWED probe proves there are no usable grants.
-                // Some roots permit traversal only. Check those one right at a time.
-                using var probe = Open(path, (FileSystemRights)0x02000000);
-                if (probe.IsInvalid && Marshal.GetLastPInvokeError() == 5)
-                    continue;
-                Refuse(path, FileSystemRights.ReadData);
-                RefuseWrites(path);
+                Refuse(impersonation, path, FileSystemRights.ReadData | Writes, optional: path != runs &&
+                    path != project && path != junit);
             }
-            RefuseWrites(spec.RunFolder);
+            Refuse(impersonation, spec.RunFolder, Writes);
+            foreach (var source in originals)
+                Refuse(impersonation, source, Writes);
+            Refuse(impersonation, Path.Combine(spec.RunFolder, WindowsContainer.ClaimFile), Writes);
+            var runtime = Path.GetDirectoryName(spec.ChildDll)!;
+            Refuse(impersonation, runtime, Writes);
+            foreach (var file in Directory.EnumerateFiles(runtime))
+                Refuse(impersonation, file, Writes);
+        }
+        WindowsIdentity.RunImpersonated(token, () =>
+        {
             foreach (var source in originals)
             {
-                RefuseWrites(source);
                 using var read = File.OpenRead(source);
             }
             using var writable = Open(spec.WorkFolder, FileSystemRights.CreateFiles);
@@ -96,19 +98,47 @@ static class TestAccess
         });
     }
 
-    static void RefuseWrites(string path)
+    // Checking a descriptor avoids implicit extra rights requested by file opens. In particular,
+    // a write-only grant is a problem even when opening the file for read attributes would fail.
+    static void Refuse(SafeAccessTokenHandle token, string path, FileSystemRights forbidden, bool optional = false)
     {
-        foreach (var right in Writes)
-            Refuse(path, right);
+        const uint ownerGroupDacl = 7, maximumAllowed = 0x02000000;
+        int result = GetNamedSecurityInfo(path, 1, ownerGroupDacl, 0, 0, 0, 0, out var descriptor);
+        if (optional && result is 2 or 3)
+            return;
+        if (result != 0)
+            throw new Win32Exception(result);
+        try
+        {
+            var mapping = new GenericMapping { Read = 0x120089, Write = 0x120116, Execute = 0x1200a0, All = 0x1f01ff };
+            uint size = 256;
+            if (!AccessCheck(descriptor, token, maximumAllowed, ref mapping, out _, ref size, out var access, out var allowed))
+                throw new Win32Exception();
+            if (allowed && (access & forbidden) != 0)
+                throw new TestError(Reason.IsolationError, $"Unexpected access to {Path.GetFileName(path)}.");
+        }
+        finally { LocalFree(descriptor); }
     }
 
-    static void Refuse(string path, FileSystemRights right)
-    {
-        using var handle = Open(path, right);
-        var error = Marshal.GetLastPInvokeError();
-        if (!handle.IsInvalid || error != 5)
-            throw new TestError(Reason.IsolationError, $"Cannot confirm denial of {right} on {Path.GetFileName(path)} ({error}).");
-    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct GenericMapping { public uint Read, Write, Execute, All; }
+
+    [StructLayout(LayoutKind.Sequential, Size = 256)]
+    struct Privileges { }
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool DuplicateToken(SafeAccessTokenHandle source, int level, out SafeAccessTokenHandle token);
+
+    [DllImport("advapi32.dll", EntryPoint = "GetNamedSecurityInfoW", CharSet = CharSet.Unicode)]
+    static extern int GetNamedSecurityInfo(string path, int type, uint information,
+        nint owner, nint group, nint dacl, nint sacl, out nint descriptor);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool AccessCheck(nint descriptor, SafeAccessTokenHandle token, uint desired, ref GenericMapping mapping,
+        out Privileges privileges, ref uint length, out FileSystemRights granted, out bool allowed);
+
+    [DllImport("kernel32.dll")]
+    static extern nint LocalFree(nint data);
 
     static SafeFileHandle Open(string path, FileSystemRights right) =>
         CreateFile(path, (uint)right, FileShare.ReadWrite | FileShare.Delete, 0, FileMode.Open,

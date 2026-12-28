@@ -185,14 +185,18 @@ public sealed class LocalFolder : IDisposable
             (!exact || Path.GetFileName(path) == Path.GetFileName(final)));
     }
 
-    internal FileStream? OpenExclusive(string name)
+    internal FileStream? OpenExclusive(string name, bool create = false)
     {
         CheckPart(name);
         var path = Full(Path.Combine(Root, name));
-        var handle = CreateFile(path, 0xc0000000u, FileShare.None, 0, FileMode.Open, OpenReparsePoint, 0);
+        var handle = CreateFile(path, 0xc0000000u, FileShare.None, 0,
+            create ? FileMode.OpenOrCreate : FileMode.Open, OpenReparsePoint, 0);
         if (handle.IsInvalid)
         {
+            int error = Marshal.GetLastPInvokeError();
             handle.Dispose();
+            if (create)
+                throw new IOException("Cannot acquire the editor lock.", new System.ComponentModel.Win32Exception(error));
             return null;
         }
         try

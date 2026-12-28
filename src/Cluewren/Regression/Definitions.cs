@@ -82,7 +82,7 @@ public static class Definitions
         Require(input.HoldMs is >= 1 and <= 30000 && (input.InteractionKey == null || TestSuite.Id(input.InteractionKey)) &&
             input.Kind switch
             {
-                "key" or "input" => input.Control.Length is >= 1 and <= 64 &&
+                "key" or "input" => input.Control is { Length: >= 1 and <= 64 } &&
                     input.Control.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') && input.X == 0 && input.Y == 0,
                 "move" => input.Control == "" && input.InteractionKey == null &&
                     input.X is >= -1000 and <= 1000 && input.Y is >= -1000 and <= 1000,

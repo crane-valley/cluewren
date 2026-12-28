@@ -77,7 +77,7 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
         {
             // Each step gets the time left from the same close instant, even after Ctrl+C.
             using var closing = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            if (started)
+            if (observing)
             {
                 using var release = Limit(closing.Token, 5000);
                 try { await editor.Freeze(attempt.Id, release.Token); }
@@ -145,11 +145,12 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
         try
         {
             var result = await call(limit.Token);
+            token.ThrowIfCancellationRequested();
             if (Results.Timeout(Environment.TickCount64, end, individual, failure) is { } timeout)
                 throw new TestError(timeout);
             return result;
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested || Environment.TickCount64 >= end)
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
             throw new TestError(end <= individual ? Reason.ScenarioTimeout : failure);
         }

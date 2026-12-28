@@ -1,4 +1,6 @@
 using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Cluewren.Kit;
 using Cluewren.Regression;
 
@@ -29,7 +31,7 @@ public sealed class RegressionChildTests : IDisposable
         """;
 
     [SupportedOSPlatform("windows")]
-    TestChild Start(string source, CancellationToken ct)
+    TestChild Start(string source, CancellationToken ct, string? junit = null)
     {
         string project = Directory.CreateDirectory(Path.Combine(_root, "game")).FullName;
         string attempts = Directory.CreateDirectory(Path.Combine(project, ".cluewren", "runs")).FullName;
@@ -39,7 +41,7 @@ public sealed class RegressionChildTests : IDisposable
         File.WriteAllText(Path.Combine(tests, "suite.json"), RegressionSuiteTests.Manifest);
         File.WriteAllText(Path.Combine(folder, "harness.cs"), source);
         using var trial = new LocalFolder(folder);
-        return TestChild.Start(project, trial, id, 1, null, ct);
+        return TestChild.Start(project, trial, id, 1, junit, ct);
     }
 
     [Fact]
@@ -84,5 +86,45 @@ public sealed class RegressionChildTests : IDisposable
         Assert.DoesNotContain("Microsoft.CodeAnalysis", play);
         Assert.DoesNotContain("Cluewren.TestChild", play);
         Assert.Contains("Microsoft.CodeAnalysis.CSharp", test);
+    }
+
+    [SupportedOSPlatform("windows")]
+    [Theory]
+    [InlineData("Assets", FileSystemRights.WriteData)]
+    [InlineData("CluewrenTests", FileSystemRights.ReadData)]
+    [InlineData(".cluewren/runs", FileSystemRights.DeleteSubdirectoriesAndFiles)]
+    [InlineData(".cluewren/memory", FileSystemRights.ReadData)]
+    [InlineData("junit", FileSystemRights.CreateFiles)]
+    public void A_broad_package_grant_blocks_execution_even_if_the_xml_does_not_exist(string name, FileSystemRights right)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var path = name == "junit" ? Path.Combine(_root, name) : Path.Combine(_root, "game", name);
+        var info = Directory.CreateDirectory(path);
+        var acl = info.GetAccessControl();
+        acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier("S-1-15-2-1"), right, AccessControlType.Allow));
+        info.SetAccessControl(acl);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var error = Assert.Throws<TestError>(() =>
+        {
+            using var child = Start(Source, timeout.Token, name == "junit" ? path : null);
+        });
+        Assert.Equal(Reason.IsolationError, error.Reason);
+        Assert.Empty(Directory.EnumerateFiles(_root, ".container", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void Reclaiming_abandoned_profiles_never_takes_a_live_claim_or_adds_one_to_a_report()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var runs = new LocalFolder(_root);
+        using var report = runs.NewDirectory(Guid.NewGuid());
+        using var active = runs.NewDirectory(Guid.NewGuid());
+        string data = Path.Combine(report.Root, "results.json");
+        File.WriteAllText(data, "incomplete");
+        using var claim = active.Create(".container");
+        TestChild.RetireLeftovers(runs);
+        Assert.Equal("incomplete", File.ReadAllText(data));
+        Assert.False(File.Exists(Path.Combine(report.Root, ".container")));
+        Assert.True(File.Exists(Path.Combine(active.Root, ".container")));
     }
 }

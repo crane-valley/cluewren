@@ -1,0 +1,417 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using UnityEditor;
+using UnityEditor.Compilation;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using static Cluewren.Editor.RegressionFailure;
+using Map = System.Collections.Generic.Dictionary<string, object>;
+
+namespace Cluewren.Editor
+{
+    internal sealed partial class RegressionHost
+    {
+        bool invokeRefresh, enter, exit, refreshing;
+        string lastError, startupSettings;
+        long stableSince;
+        HashSet<string> targets;
+        int importErrors;
+
+        void Subscribe()
+        {
+            CompilationPipeline.compilationStarted += _ =>
+            {
+                if (state.phase != "refreshing") return;
+                targets ??= new HashSet<string>(CompilationPipeline.GetAssemblies(AssembliesType.Editor).Select(a => a.name));
+                state.stable = 0;
+                Persist();
+            };
+            CompilationPipeline.assemblyCompilationFinished += (path, messages) =>
+            {
+                if (state.phase != "refreshing") return;
+                if (messages.Any(m => m.type == CompilerMessageType.Error)) state.failure = "refresh_failed";
+                if (targets != null && targets.Contains(Path.GetFileNameWithoutExtension(path)))
+                    state.compiling = state.compiled = true;
+                Persist();
+            };
+            Application.logMessageReceivedThreaded += (_, __, type) =>
+            {
+                if (Volatile.Read(ref refreshing) && (type == LogType.Error || type == LogType.Exception))
+                    Interlocked.Increment(ref importErrors);
+            };
+        }
+
+        static bool Idle => !EditorApplication.isCompiling && !EditorApplication.isUpdating;
+
+        void Tick()
+        {
+            if (quitting) return;
+            try
+            {
+                if (state.phase == "recovering") { RestoreOrWait(); return; }
+                if (state.run.Length == 0 && startup < 3)
+                {
+                    if (!Idle || EditorApplication.isPlayingOrWillChangePlaymode)
+                    {
+                        startup = 0;
+                        startupSettings = null;
+                        return;
+                    }
+                    if (startup < 2)
+                    {
+                        if (startup == 0)
+                        {
+                            startupSettings = RegressionBaseline.Settings();
+                            stableSince = Now;
+                        }
+                        ++startup;
+                        return;
+                    }
+                    // The package manager can finish saving its project settings after the first idle updates.
+                    if (Now - stableSince < 1000) return;
+                    if (startupSettings != RegressionBaseline.Settings())
+                    {
+                        startup = 0;
+                        return;
+                    }
+                    ++startup;
+                    if (EditorUtility.scriptCompilationFailed ||
+                        !UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages().Any(p => p.name == "com.cranevalley.cluewren"))
+                        throw new RegressionFailure("profile_unavailable");
+                    if (state.settings.Length == 0) state.settings = startupSettings;
+                    ValidateSettings();
+                    Persist();
+                    Advertise("ready");
+                }
+                if (state.run.Length > 0 && !Alive(state.parent, state.parentBorn)) { Recover(); return; }
+                CheckConnection();
+                if (client == null || !client.Connected || state.run.Length == 0) return;
+                if (state.phase == "starting" || state.phase == "stopping" || state.phase == "refreshing")
+                {
+                    if (Now >= state.until) { Recover(); return; }
+                    EditorApplication.QueuePlayerLoopUpdate();
+                    Progress();
+                }
+                if (state.phase == "held" || state.phase == "playing")
+                {
+                    if (!EditorApplication.isPlaying) throw new RegressionFailure("scene_changed");
+                    trial.Tick(client, Now);
+                }
+            }
+            catch (Exception e)
+            {
+                var problem = e is RegressionFailure ? e.Message : "profile_unavailable";
+                if (problem == "baseline_changed") RestartRequired();
+                if (state.run.Length > 0 && state.failure.Length == 0)
+                {
+                    state.failure = problem;
+                    Persist();
+                }
+                if (state.run.Length == 0 && advertised == null) startup = 0;
+                if (lastError != e.Message)
+                {
+                    lastError = e.Message;
+                    Debug.LogError("[Cluewren] Regression editor: " + e);
+                }
+            }
+        }
+
+        void ValidateSettings()
+        {
+            RegressionBaseline.CheckSettings();
+            Require(state.settings == RegressionBaseline.Settings(), "baseline_changed");
+        }
+
+        void Progress()
+        {
+            if (state.failure.Length > 0 && state.phase != "stopping") return;
+            if (state.phase == "refreshing")
+            {
+                if (invokeRefresh)
+                {
+                    invokeRefresh = false;
+                    state.refreshIssued = true;
+                    Persist();
+                    Volatile.Write(ref refreshing, true);
+                    try
+                    {
+                        AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+                        state.imported = true;
+                    }
+                    catch (Exception) { state.failure = "refresh_failed"; }
+                    finally
+                    {
+                        Volatile.Write(ref refreshing, false);
+                        if (Volatile.Read(ref importErrors) != 0) state.failure = "refresh_failed";
+                        Persist();
+                    }
+                    return;
+                }
+                if (EditorUtility.scriptCompilationFailed) throw new RegressionFailure("refresh_failed");
+                if (!Idle || !state.imported || (state.compiling && (!state.compiled || state.startedIn == generation)))
+                {
+                    state.stable = 0;
+                    return;
+                }
+                if (++state.stable >= 3)
+                {
+                    ValidateSettings();
+                    state.phase = "completed";
+                    Persist();
+                }
+                return;
+            }
+            if (state.phase == "starting")
+            {
+                if (enter)
+                {
+                    enter = false;
+                    Require(EditorHost.PrepareStartScene(state.scene), "registry_mismatch");
+                    state.playRequested = true;
+                    Persist();
+                    EditorApplication.EnterPlaymode();
+                    return;
+                }
+                if (generation == state.startedIn || !EditorApplication.isPlaying || !Idle) return;
+                if (baseline == null) baseline = new RegressionBaseline();
+                if (!baseline.Profile.ReadyAndHeld) return;
+                ValidateSettings();
+                Require(baseline.Registry == state.registry && baseline.Assemblies() == state.assemblies, "registry_mismatch");
+                Require(baseline.Persistence(state.trial) == state.saves, "persistence_error");
+                trial = new RegressionTrial(baseline.Profile, baseline.Scene(state.scene), state.trial,
+                    Json.ParseObject(state.definition));
+                state.phase = "held";
+                Persist();
+                return;
+            }
+            if (exit)
+            {
+                exit = false;
+                if (state.playRequested && EditorApplication.isPlayingOrWillChangePlaymode)
+                {
+                    EditorApplication.ExitPlaymode();
+                    return;
+                }
+            }
+            if (EditorApplication.isPlayingOrWillChangePlaymode || !Idle) return;
+            RestoreScene();
+            state.phase = "restored";
+            state.playRequested = false;
+            Persist();
+        }
+
+        void RestoreScene()
+        {
+            EditorHost.RestoreStartScene();
+            var restored = EditorSceneManager.playModeStartScene;
+            string path = restored == null ? "" : AssetDatabase.GetAssetPath(restored);
+            Require(path == state.previous && (path.Length == 0 || AssetDatabase.AssetPathToGUID(path) == state.previousGuid),
+                "baseline_changed");
+            ValidateSettings();
+        }
+
+        void Recover()
+        {
+            if (state.phase == "recovering") return;
+            if (state.run.Length == 0 || state.phase == "finishing") { Reset(); return; }
+            state.phase = "recovering";
+            state.until = Now + 30000;
+            Persist();
+            Disconnect();
+            Advertise("recovering");
+            if (trial != null)
+            {
+                try { state.releaseFailed |= !trial.Freeze(); }
+                catch (Exception) { state.releaseFailed = true; }
+                Persist();
+            }
+            RestoreOrWait();
+        }
+
+        void RestoreOrWait()
+        {
+            if (Now >= state.until || state.releaseFailed) return;
+            EditorApplication.QueuePlayerLoopUpdate();
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                if (state.playRequested && EditorApplication.isPlaying) EditorApplication.ExitPlaymode();
+                return;
+            }
+            if (!Idle) return;
+            RestoreScene();
+            if (state.saves.Length > 0)
+            {
+                var current = new RegressionBaseline();
+                Require(current.Persistence(state.trial) == state.saves, "persistence_error");
+                Require(Json.Str(current.Snapshot(false, state.settings), "baselineHash") == state.baseline, "baseline_changed");
+            }
+            Reset();
+        }
+
+        static Map Status(string id, string status) => new Map { ["id"] = id, ["state"] = status };
+
+        void StartChange(Map data, string phase, int limit)
+        {
+            long until = (long)Json.Num(data, "until", 0);
+            Require(until > Now && until <= Now + limit * 1000L + 1000L, "invalid_result");
+            state.phase = phase;
+            state.until = until;
+            state.startedIn = generation;
+            state.stable = 0;
+            Persist();
+        }
+
+        public void Handle(long request, string op, Map args)
+        {
+            try
+            {
+                Require(client.Connected && Json.Str(args, "runId") == invitedRun && Volatile.Read(ref expired) == 0,
+                    "editor_busy");
+                if (activeRun != null && Now - Interlocked.Read(ref lastBeat) >= 10000)
+                {
+                    Interlocked.Exchange(ref expired, 1);
+                    throw new RegressionFailure("editor_busy");
+                }
+                var data = Json.Obj(args, "payload");
+                Require(data != null, "invalid_result");
+                if (op != "regression.acquire")
+                    Require(state.run == invitedRun && state.session == client.SessionId &&
+                        Alive(state.parent, state.parentBorn), "editor_busy");
+                var response = Dispatch(request, op, data);
+                if (response != null) client.Respond(request, response);
+            }
+            catch (Exception e)
+            {
+                if (e is RegressionFailure && e.Message == "baseline_changed") RestartRequired();
+                if (!(e is RegressionFailure)) Debug.LogError("[Cluewren] Regression command failed: " + e);
+                client.RespondError(request, e is RegressionFailure ? e.Message : "invalid_result");
+            }
+        }
+
+        Map Dispatch(long request, string op, Map data)
+        {
+            string id = Json.Str(data, "id");
+            bool stopping = op == "regression.status" && Json.Str(data, "action") == "stop";
+            if (!stopping && state.failure.Length > 0 && op != "regression.freeze" && op != "regression.stop" &&
+                op != "regression.verify" && op != "regression.finish" && state.phase != "stopping" && state.phase != "restored")
+                throw new RegressionFailure(state.failure);
+
+            switch (op)
+            {
+                case "regression.acquire":
+                    Require(state.run.Length == 0 && state.phase == "idle" && !SessionState.GetBool(Restart, false), "editor_busy");
+                    RegressionBaseline.CheckEdit();
+                    ValidateSettings();
+                    var previous = EditorSceneManager.playModeStartScene;
+                    state.previous = previous != null ? AssetDatabase.GetAssetPath(previous) : "";
+                    state.previousGuid = previous != null ? AssetDatabase.AssetPathToGUID(state.previous) : "";
+                    state.run = invitedRun;
+                    state.parent = invited.Pid;
+                    state.parentBorn = invitedBorn;
+                    state.session = client.SessionId;
+                    state.phase = "acquired";
+                    Persist();
+                    Advertise("busy");
+                    return Status(state.run, "ready");
+                case "regression.refresh":
+                    if (state.refresh == id && id.Length > 0) return Status(id, "accepted");
+                    Require(state.phase == "acquired" && Guid.TryParseExact(id, "D", out _), "invalid_result");
+                    state.refresh = id;
+                    StartChange(data, "refreshing", 180);
+                    invokeRefresh = true;
+                    return Status(id, "accepted");
+                case "regression.status":
+                    var action = Json.Str(data, "action");
+                    Require(id == (action == "refresh" ? state.refresh : state.trial) && id.Length > 0, "invalid_result");
+                    if (stopping && state.phase != "stopping" && state.phase != "restored")
+                        return Status(id, "notStarted");
+                    return Status(id, state.phase == "starting" || state.phase == "stopping" || state.phase == "refreshing"
+                        ? "running" : state.phase);
+                case "regression.baseline":
+                    Require(state.phase == "completed", "invalid_result");
+                    ValidateSettings();
+                    baseline = new RegressionBaseline();
+                    var snapshot = baseline.Snapshot(true, state.settings);
+                    state.registry = baseline.Registry;
+                    state.baseline = Json.Str(snapshot, "baselineHash");
+                    state.assemblies = baseline.Assemblies();
+                    state.phase = "ready";
+                    Persist();
+                    return snapshot;
+                case "regression.before":
+                    Require(state.phase == "ready" && Guid.TryParseExact(id, "D", out _), "invalid_result");
+                    ValidateBaseline();
+                    state.trial = id;
+                    state.saves = baseline.Persistence(id);
+                    state.phase = "prepared";
+                    Persist();
+                    return new Map { ["baselineHash"] = state.baseline };
+                case "regression.start":
+                    Require(state.phase == "prepared" && id == state.trial, "invalid_result");
+                    RegressionBaseline.CheckEdit();
+                    var description = Json.Obj(data, "payload");
+                    state.scene = baseline.Scene(Json.Str(description, "startMap")).Path;
+                    state.definition = Json.Write(Json.Obj(description, "definition"));
+                    StartChange(data, "starting", 120);
+                    enter = true;
+                    return Status(id, "accepted");
+                case "regression.release":
+                    Require(state.phase == "held" && id == state.trial, "gate_error");
+                    var gate = trial.ReleaseGate();
+                    state.phase = "playing";
+                    Persist();
+                    return gate;
+                case "regression.apply":
+                    Require(state.phase == "playing" && Json.Str(data, "trialId") == state.trial, "invalid_result");
+                    trial.Request(request, data, false);
+                    return null;
+                case "regression.sample":
+                    Require((state.phase == "held" || state.phase == "playing") && id == state.trial, "invalid_result");
+                    trial.Request(request, data, true);
+                    return null;
+                case "regression.freeze":
+                    Require(id == state.trial, "invalid_result");
+                    state.phase = "frozen";
+                    Persist();
+                    Require(trial == null || trial.Freeze(), "gate_error");
+                    return Status(id, "frozen");
+                case "regression.stop":
+                    Require(id.Length > 0 && id == state.trial, "invalid_result");
+                    if (state.phase == "stopping" || state.phase == "restored") return Status(id, "accepted");
+                    Require(trial == null || trial.Freeze(), "gate_error");
+                    StartChange(data, "stopping", 30);
+                    exit = true;
+                    return Status(id, "accepted");
+                case "regression.verify":
+                    Require((state.phase == "restored" || state.phase == "prepared") && id == state.trial, "invalid_result");
+                    ValidateBaseline();
+                    Require(state.saves == baseline.Persistence(id), "persistence_error");
+                    trial = null;
+                    state.trial = state.saves = state.definition = "";
+                    state.phase = "ready";
+                    Persist();
+                    return new Map { ["baselineHash"] = state.baseline };
+                case "regression.finish":
+                    Require(!state.playRequested && !EditorApplication.isPlayingOrWillChangePlaymode, "editor_busy");
+                    RestoreScene();
+                    state.phase = "finishing";
+                    Persist();
+                    return Status(state.run, "finished");
+                default:
+                    throw new RegressionFailure("invalid_result");
+            }
+        }
+
+        void ValidateBaseline()
+        {
+            ValidateSettings();
+            baseline = new RegressionBaseline();
+            Require(baseline.Registry == state.registry, "registry_mismatch");
+            var current = baseline.Snapshot(false, state.settings);
+            Require(Json.Str(current, "baselineHash") == state.baseline, "baseline_changed");
+        }
+    }
+}

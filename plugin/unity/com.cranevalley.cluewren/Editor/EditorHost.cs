@@ -54,6 +54,11 @@ namespace Cluewren.Editor
 
         static EditorHost()
         {
+            if (RegressionHost.Requested)
+            {
+                RegressionHost.Install();
+                return;
+            }
             EditorApplication.update += Update;
             AssemblyReloadEvents.beforeAssemblyReload += BeforeReload;
             EditorApplication.playModeStateChanged += OnPlayMode;
@@ -142,6 +147,7 @@ namespace Cluewren.Editor
 
         public static void Advertise()
         {
+            if (RegressionHost.Requested) return;
             if (Discovery.Id != null) return;
             Discovery.Advertise(EditorId(), Instance.ProjectDir, Instance.HostName);
             if (long.TryParse(SessionState.GetString(RefusedKey, ""), out var refused))
@@ -153,6 +159,7 @@ namespace Cluewren.Editor
 
         public static void Connect()
         {
+            if (RegressionHost.Requested) return;
             SessionState.EraseBool(DisconnectedKey);
             Unusable = null;
             Advertise();

@@ -79,8 +79,21 @@ namespace Cluewren
         void Exit(int code);
     }
 
+#if UNITY_EDITOR
+    public interface IRegressionChannel
+    {
+        Invite Invitation();
+        void Hello(Dictionary<string, object> hello);
+        bool Heartbeat(string text);
+        void Handle(long id, string op, Dictionary<string, object> args);
+    }
+#endif
+
     public sealed class PlaytestClient
     {
+#if UNITY_EDITOR
+        public IRegressionChannel Regression { get; set; }
+#endif
         public const int Protocol = 2;
         public const string PluginVersion = "0.3.3";
         const double MaxBackoff = 30.0;
@@ -223,7 +236,11 @@ namespace Cluewren
         {
             if (TestWire != null) return;  // (tests: no socket)
             CloseSocket(WebSocketCloseStatus.NormalClosure, "reconnect");
+#if UNITY_EDITOR
+            var invite = Regression != null ? Regression.Invitation() : Invites?.Look();
+#else
             var invite = Invites?.Look();
+#endif
             if (invite == null)
             {
                 Problem = Invites?.Problem ?? "";
@@ -291,7 +308,16 @@ namespace Cluewren
                     var text = Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length);
                     message.SetLength(0);
                     if (result.MessageType == WebSocketMessageType.Text)
+                    {
+#if UNITY_EDITOR
+                        if (Regression != null && Connected && gen == ConnectionGeneration && Regression.Heartbeat(text))
+                        {
+                            SendIfConnection(text, gen);
+                            continue;
+                        }
+#endif
                         incoming.Enqueue((gen, "text", text, 0));
+                    }
                 }
             }
             catch (Exception e)
@@ -465,6 +491,9 @@ namespace Cluewren
                 ["project_dir"] = projectDir,
                 ["mac"] = Convert.ToBase64String(Handshake.HelloMac(secret, pluginNonce, projectDir)),
             };
+#if UNITY_EDITOR
+            Regression?.Hello(hello);
+#endif
             var id = Host.ProjectId;
             if (!string.IsNullOrEmpty(id)) hello["project_id"] = id;
             if (!string.IsNullOrEmpty(resumeSession))
@@ -558,6 +587,14 @@ namespace Cluewren
                 OpenSocket();
             HandleReceived();
             CheckHandshake(now);
+#if UNITY_EDITOR
+            if (Regression != null)
+            {
+                LogCapture.Drain();
+                events.Clear();
+                return;
+            }
+#endif
             Hands.Tick(Connected, RunActive);
             if (!Connected)
             {
@@ -741,6 +778,9 @@ namespace Cluewren
             }
             if (m == null) return;
             var type = Json.Str(m, "type");
+#if UNITY_EDITOR
+            if (Regression != null && type != "request") return;
+#endif
             switch (type)
             {
                 case "request":
@@ -751,6 +791,13 @@ namespace Cluewren
                     var args = Json.Obj(m, "args") ?? new Dictionary<string, object>();
                     try
                     {
+#if UNITY_EDITOR
+                        if (Regression != null)
+                        {
+                            Regression.Handle(id, op, args);
+                            break;
+                        }
+#endif
                         Ops.Handle(this, id, op, args);
                     }
                     catch (RcError e)
@@ -845,7 +892,10 @@ namespace Cluewren
             Problem = "";
             SetConnected(true);
             // (only now, for a brain that has proved itself: the devices, as these held answers)
-            Hands.EnsureDevices();
+#if UNITY_EDITOR
+            if (Regression == null)
+#endif
+                Hands.EnsureDevices();
             foreach (var r in heldResponses) Put(r);
             heldResponses.Clear();
             Status("Connected to Cluewren");

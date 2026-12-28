@@ -1,0 +1,49 @@
+public sealed class ChestExit : RegressionHarness
+{
+    public override string StartMap { get; set; } = "Assets/Chest.unity";
+
+    public override TestDefinition Describe() => new(
+        [
+            TestRead.Bool("open"), TestRead.Bool("reward"), TestRead.Bool("unlocked"),
+            TestRead.Bool("arrived"), TestRead.Bool("travel-done"), TestRead.Int("effects"), TestRead.Int("delay"),
+        ],
+        [
+            TestItem.Initial("chest-closed-exit-locked", 0, 1, 2, 3, 4, 5, 6),
+            TestItem.Given("chest-opened", "chest", 0),
+            TestItem.Given("reward-resolved", "chest", 1),
+            TestItem.Given("exit-interacted", "exit"),
+            TestItem.Expect("exit-reached", "exit", 3, 4),
+        ]);
+
+    public override CheckState Check(string item, TestSample sample)
+    {
+        switch (item)
+        {
+            case "chest-closed-exit-locked":
+                return sample.Bool("open") == false && sample.Bool("reward") == false &&
+                    sample.Bool("unlocked") == false && sample.Bool("arrived") == false &&
+                    sample.Bool("travel-done") == false && sample.Int("effects") == 0 && sample.Int("delay") == 3
+                    ? CheckState.Met : CheckState.Mismatch;
+            case "chest-opened":
+                if (sample.Outcome("chest") == "blocked") return CheckState.Mismatch;
+                return sample.Bool("open") == true ? CheckState.Met : CheckState.Pending;
+            case "reward-resolved":
+                return sample.Bool("reward") == true ? CheckState.Met : CheckState.Pending;
+            case "exit-interacted":
+                return sample.Outcome("exit") != null ? CheckState.Met : CheckState.Pending;
+            case "exit-reached":
+                if (sample.Outcome("exit") == "locked") return CheckState.Mismatch;
+                if (sample.Bool("travel-done") != true) return CheckState.Pending;
+                return sample.Bool("arrived") == true ? CheckState.Met : CheckState.Mismatch;
+            default:
+                return CheckState.Unknown;
+        }
+    }
+
+    public override IReadOnlyList<TestInput> Options(string item, TestSample sample) => item switch
+    {
+        "chest-opened" when sample.Outcome("chest") == null => [TestInput.Key("e", "chest")],
+        "exit-interacted" when sample.Outcome("exit") == null => [TestInput.Key("e", "exit")],
+        _ => [],
+    };
+}

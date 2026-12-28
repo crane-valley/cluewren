@@ -359,9 +359,10 @@ public sealed class WindowsContainer : ISandboxProcess
     internal bool TryExitCode(out uint code)
     {
         code = 0;
-        if (WaitForSingleObject(_process, 0) == 258)
+        var state = WaitForSingleObject(_process, 0);
+        if (state == 258)
             return false;
-        if (!GetExitCodeProcess(_process, out code))
+        if (state != 0 || !GetExitCodeProcess(_process, out code))
             throw new Win32Exception();
         return true;
     }

@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "kitVersion": "0.3.3",
+  "profile": "stateless",
+  "cases": [
+    {
+      "id": "chest-exit",
+      "timeoutSeconds": 45,
+      "initial": "chest-closed-exit-locked",
+      "preconditions": ["chest-opened", "reward-resolved", "exit-interacted"],
+      "expectation": "exit-reached"
+    },
+    {
+      "id": "local-copy",
+      "timeoutSeconds": 15,
+      "initial": "original-delay",
+      "preconditions": [],
+      "expectation": "longer-delay"
+    }
+  ]
+}
