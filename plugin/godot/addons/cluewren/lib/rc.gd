@@ -28,7 +28,7 @@ const REFUSED_CLASSES := ["FileAccess", "DirAccess", "ConfigFile", "ZIPPacker", 
 	"UDPServer", "UDSServer", "DTLSServer", "ENetConnection", "WebRTCPeerConnection", "UPNP", "UPNPDevice",
 	"MultiplayerAPI", "MovieWriter", "ResourceImporter", "Expression", "GDExtension", "Thread", "ScriptLanguage",
 	"JavaClass", "JavaObject", "JavaScriptObject", "AudioEffectCapture", "AudioEffectRecord", "AudioStreamMicrophone",
-	"CameraFeed", "Translation"]
+	"CameraFeed", "Translation", "VisualShaderNode"]
 # A property is refused when its setter is.
 const REFUSED_MEMBERS := {
 	"Object": ["call", "callv", "call_deferred", "set", "set_deferred", "set_indexed", "get", "get_indexed",
@@ -46,6 +46,7 @@ const REFUSED_MEMBERS := {
 	"Animation": ["track_set_path", "track_insert_key", "track_set_key_value"],
 	"AnimationNodeStateMachineTransition": ["set_advance_expression"],
 	"RichTextLabel": ["append_text", "parse_bbcode", "set_text", "set_use_bbcode"],
+	"JSON": ["to_native"],
 	"Image": ["load", "load_from_file", "save_png", "save_jpg", "save_exr", "save_dds", "save_webp"],
 	"CompressedTexture2D": ["load"],
 	"CompressedTexture3D": ["load"],
@@ -58,12 +59,17 @@ const REFUSED_MEMBERS := {
 	"LinkButton": ["set_uri"],
 	"Shader": ["set_code"],
 	"ShaderInclude": ["set_code"],
+	"VisualShader": ["replace_node"],
 }
-# Properties ClassDB doesn't know, and the refused member each one sets. One ending in "/" is the start of a name.
+# Properties ClassDB gives no setter for -> [class, the refused member a write of one counts as]. A name ending in "/" is
+# the start of one, and an empty name stands for every such property of the class.
 const UNLISTED_PROPERTIES := {
-	"MultiplayerSpawner": ["scenes/", "_set_spawnable_scenes"],
-	"Animation": ["tracks/", "track_set_path"],
-	"RichTextLabel": ["bbcode_text", "set_text"],
+	"scenes/": ["MultiplayerSpawner", "_set_spawnable_scenes"],
+	"tracks/": ["Animation", "track_set_path"],
+	"bbcode_text": ["RichTextLabel", "set_text"],
+	"nodes/": ["VisualShader", "set_code"],
+	"varyings/": ["VisualShader", "set_code"],
+	"": ["InstancePlaceholder", "set"],
 }
 
 var host: Node  # the autoload: for the tree
@@ -162,10 +168,10 @@ func _decide(cls: String, member: String, op: String) -> String:
 		if member == "script":
 			return "Writing script is refused: rc doesn't change an object's code"
 		method = ClassDB.class_get_property_setter(cls, member) if _class_property(cls, member) else ""
-		for c in UNLISTED_PROPERTIES:
-			var name: String = UNLISTED_PROPERTIES[c][0]
-			if (member == name or name.ends_with("/") and member.begins_with(name)) and ClassDB.is_parent_class(cls, c):
-				method = UNLISTED_PROPERTIES[c][1]
+		for name: String in UNLISTED_PROPERTIES:
+			var named := method == "" if name == "" else member == name or name.ends_with("/") and member.begins_with(name)
+			if named and ClassDB.is_parent_class(cls, UNLISTED_PROPERTIES[name][0]):
+				method = UNLISTED_PROPERTIES[name][1]
 	elif op != "call":
 		return ""
 	if method == "":
