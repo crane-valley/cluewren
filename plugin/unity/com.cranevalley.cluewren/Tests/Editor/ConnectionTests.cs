@@ -104,6 +104,38 @@ namespace Cluewren.Tests
         }
 
         [Test]
+        public void ClosingAnOutboxDropsQueuedFramesAndRejectsLateProducers()
+        {
+            var previous = new PlaytestClient.Outbox(7);
+            var current = new PlaytestClient.Outbox(9);
+            Assert.IsTrue(previous.Add("pending", 7));
+            previous.Close();
+            previous.Close();
+            Assert.IsFalse(previous.Add("after close", 7));
+            Assert.IsFalse(current.Add("old heartbeat", 7));
+            Assert.IsTrue(current.Add("hello", 9));
+            using (var timeout = new System.Threading.CancellationTokenSource(2000))
+            {
+                Assert.IsEmpty(previous.Read(timeout.Token).ToArray());
+                Assert.AreEqual("hello", current.Read(timeout.Token).First().Text);
+            }
+            current.Close();
+        }
+
+        [Test]
+        public void ClosingAnEmptyOutboxWakesItsSender()
+        {
+            var queue = new PlaytestClient.Outbox(3);
+            using (var timeout = new System.Threading.CancellationTokenSource(2000))
+            {
+                var sender = System.Threading.Tasks.Task.Run(() => queue.Read(timeout.Token).Any());
+                queue.Close();
+                Assert.IsTrue(sender.Wait(1500));
+                Assert.IsFalse(sender.Result);
+            }
+        }
+
+        [Test]
         public void RegressionHeartbeatIsReadyBeforeThePeerReceivesProof()
         {
             var channel = new RegressionChannel();

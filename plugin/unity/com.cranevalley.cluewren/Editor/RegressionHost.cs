@@ -445,15 +445,22 @@ namespace Cluewren.Editor
                     RegressionBaseline.CheckEdit(beforeRefresh: true);
                     ValidateSettings();
                     var previous = EditorSceneManager.playModeStartScene;
-                    state.previous = previous != null ? AssetDatabase.GetAssetPath(previous) : "";
-                    state.previousGuid = previous != null ? AssetDatabase.AssetPathToGUID(state.previous) : "";
+                    var path = previous != null ? AssetDatabase.GetAssetPath(previous) : "";
+                    var guid = previous != null ? AssetDatabase.AssetPathToGUID(path) : "";
+                    // A rejected acquisition has no matching finish. Publish before taking ownership.
+                    try { Advertise("busy"); }
+                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                    {
+                        throw new RegressionFailure("profile_unavailable");
+                    }
+                    state.previous = path;
+                    state.previousGuid = guid;
                     state.run = invitedRun;
                     state.parent = invited.Pid;
                     state.parentBorn = invitedBorn;
                     state.session = client.SessionId;
                     state.phase = "acquired";
                     Persist();
-                    Advertise("busy");
                     return Status(state.run, "ready");
                 case "regression.refresh":
                     if (state.refresh == id && id.Length > 0) return Status(id, "accepted");

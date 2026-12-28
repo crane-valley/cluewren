@@ -174,6 +174,11 @@ public static class TestCommand
                     }
                 }
             }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !budget.IsCancellationRequested)
+            {
+                // The budget can expire while the editor is confirming a clean cancellation.
+                stopReason = Reason.Cancelled;
+            }
             finally
             {
                 try { await editor.DisposeAsync(); }

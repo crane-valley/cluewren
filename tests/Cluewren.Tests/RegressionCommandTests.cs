@@ -390,6 +390,24 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.True(_editor.Disposed);
     }
 
+    [Fact]
+    public async Task A_cancelled_initialization_finishes_without_starting_a_trial()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        _editor.Mode = "initialize-cancel-clean";
+        Assert.Equal(130, await Invoke("--repeat", "2", "--junit", Xml));
+        var report = Report();
+        Assert.True(report.GetProperty("interrupted").GetBoolean());
+        Assert.Empty(report.GetProperty("suiteErrors").EnumerateArray());
+        Assert.All(report.GetProperty("attempts").EnumerateArray(), attempt =>
+        {
+            Assert.Equal("notRun", attempt.GetProperty("status").GetString());
+            Assert.Equal("cancelled", attempt.GetProperty("reason").GetString());
+        });
+        Assert.Equal(0, _editor.Starts);
+        Assert.True(_editor.Disposed);
+    }
+
     [Theory]
     [InlineData("initialize-error", "connection_error")]
     [InlineData("initialize-cancel", "cancelled")]
@@ -470,7 +488,7 @@ public sealed class RegressionCommandTests : IDisposable
             Assert.NotEqual(acquisition, ct);
             if (Mode == "initialize-error") throw new IOException("Editor disconnected.");
             if (Mode == "initialize-timeout") throw new OperationCanceledException();
-            if (Mode is "initialize-cancel" or "initialize-cancel-timeout")
+            if (Mode is "initialize-cancel" or "initialize-cancel-timeout" or "initialize-cancel-clean")
             {
                 Cancel.Cancel();
                 ct.ThrowIfCancellationRequested();

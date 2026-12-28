@@ -147,7 +147,7 @@ namespace Cluewren
 
         // (close: the status of the close frame that ended a connection, 0 when it ended without one)
         readonly ConcurrentQueue<(int gen, string kind, string text, int close)> incoming = new ConcurrentQueue<(int, string, string, int)>();
-        readonly BlockingCollection<Outgoing> outgoing = new BlockingCollection<Outgoing>(new ConcurrentQueue<Outgoing>());
+        volatile Outbox outgoing;
         readonly List<object> events = new List<object>();
         readonly List<Pending> pending = new List<Pending>();
         readonly List<string> heldResponses = new List<string>();
@@ -235,6 +235,38 @@ namespace Cluewren
             Status("Disconnected");
         }
 
+        // A previous sender may still be waiting for work when the next socket sends its hello.
+        internal sealed class Outbox
+        {
+            readonly int generation;
+            readonly BlockingCollection<Outgoing> frames = new BlockingCollection<Outgoing>();
+
+            public Outbox(int generation) => this.generation = generation;
+
+            public bool Add(Outgoing frame, int owner)
+            {
+                lock (frames)
+                {
+                    if (owner != generation || frames.IsAddingCompleted) return false;
+                    frames.Add(frame);
+                    return true;
+                }
+            }
+
+            public IEnumerable<Outgoing> Read(CancellationToken ct) => frames.GetConsumingEnumerable(ct);
+
+            public void Close()
+            {
+                lock (frames)
+                {
+                    if (frames.IsAddingCompleted) return;
+                    frames.CompleteAdding();
+                    while (frames.TryTake(out var frame))
+                        if (frame.Bytes != null) ArrayPool<byte>.Shared.Return(frame.Bytes);
+                }
+            }
+        }
+
         void OpenSocket()
         {
             if (TestWire != null) return;  // (tests: no socket)
@@ -264,6 +296,8 @@ namespace Cluewren
             // A system-wide proxy must not carry a connection that is only ever meant for this machine.
             ws.Options.Proxy = null;
             ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+            var outbox = new Outbox(gen);
+            outgoing = outbox;
             socket = ws;
             cancel = new CancellationTokenSource();
             var ct = cancel.Token;
@@ -272,10 +306,10 @@ namespace Cluewren
             // The peer's deadline includes time spent waiting for the editor to process "open".
             if (Regression != null) handshakeDeadline = Now + HandshakeSeconds;
 #endif
-            Task.Run(() => RunSocket(ws, uri, gen, ct));
+            Task.Run(() => RunSocket(ws, uri, gen, outbox, ct));
         }
 
-        async Task RunSocket(ClientWebSocket ws, Uri url, int gen, CancellationToken ct)
+        async Task RunSocket(ClientWebSocket ws, Uri url, int gen, Outbox outbox, CancellationToken ct)
         {
             try
             {
@@ -283,11 +317,13 @@ namespace Cluewren
             }
             catch (Exception e)
             {
+                outbox.Close();
+                ws.Dispose();
                 incoming.Enqueue((gen, "failed", e.InnerException?.Message ?? e.Message, 0));
                 return;
             }
             incoming.Enqueue((gen, "open", null, 0));
-            var sender = Task.Run(() => SendLoop(ws, gen, ct));
+            var sender = Task.Run(() => SendLoop(ws, gen, outbox, ct));
             var buffer = new byte[1 << 16];
             var message = new MemoryStream();
             string why = "closed";
@@ -331,39 +367,44 @@ namespace Cluewren
             {
                 why = e.InnerException?.Message ?? e.Message;
             }
+            finally
+            {
+                outbox.Close();
+                ws.Dispose();
+            }
             incoming.Enqueue((gen, "closed", why, close));
-            try
-            {
-                await sender.ConfigureAwait(false);
-            }
-            catch
-            {
-                // (closing)
-            }
+            await sender.ConfigureAwait(false);
         }
 
-        async Task SendLoop(ClientWebSocket ws, int gen, CancellationToken ct)
+        async Task SendLoop(ClientWebSocket ws, int gen, Outbox outbox, CancellationToken ct)
         {
             try
             {
-                while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
+                foreach (var message in outbox.Read(ct))
                 {
-                    if (!outgoing.TryTake(out var message, 200, ct)) continue;
-                    if (gen != Volatile.Read(ref generation)) return;
                     var bytes = message.Bytes;
-                    var length = message.Length;
-                    if (bytes == null)
+                    try
                     {
-                        bytes = ArrayPool<byte>.Shared.Rent(Encoding.UTF8.GetMaxByteCount(message.Text.Length));
-                        length = Encoding.UTF8.GetBytes(message.Text, 0, message.Text.Length, bytes, 0);
+                        if (gen != Volatile.Read(ref generation) || ws.State != WebSocketState.Open) return;
+                        var length = message.Length;
+                        if (bytes == null)
+                        {
+                            bytes = ArrayPool<byte>.Shared.Rent(Encoding.UTF8.GetMaxByteCount(message.Text.Length));
+                            length = Encoding.UTF8.GetBytes(message.Text, 0, message.Text.Length, bytes, 0);
+                        }
+                        await ws.SendAsync(new ArraySegment<byte>(bytes, 0, length), WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
                     }
-                    await ws.SendAsync(new ArraySegment<byte>(bytes, 0, length), WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
-                    ArrayPool<byte>.Shared.Return(bytes);
+                    finally
+                    {
+                        if (bytes != null) ArrayPool<byte>.Shared.Return(bytes);
+                    }
                 }
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
             catch
             {
-                // (the receive loop tells)
+                // Wake a receive that would otherwise wait for the peer after a send failure.
+                ws.Dispose();
             }
         }
 
@@ -374,13 +415,11 @@ namespace Cluewren
             socket = null;
             cancel = null;
             ++generation;
-            while (outgoing.TryTake(out _))
-            {
-            }
-            if (ws == null) return;
+            outgoing?.Close();
+            outgoing = null;
             try
             {
-                if (ws.State == WebSocketState.Open)
+                if (ws?.State == WebSocketState.Open)
                     ws.CloseOutputAsync(status, why, CancellationToken.None).Wait(300);
             }
             catch
@@ -390,7 +429,7 @@ namespace Cluewren
             try
             {
                 c?.Cancel();
-                ws.Dispose();
+                ws?.Dispose();
             }
             catch
             {
@@ -434,7 +473,7 @@ namespace Cluewren
         void Put(string text)
         {
             if (TestWire != null) TestWire(text);
-            else outgoing.Add(text);
+            else outgoing?.Add(text, generation);
         }
 
         // -- tests: frames sent go to TestWire instead of a socket, and frames come in as from the brain -----------
@@ -462,9 +501,7 @@ namespace Cluewren
         /// <summary>Send a message already written as JSON, from any thread, only on the connection it was made for.</summary>
         public bool SendIfConnection(Outgoing message, int gen)
         {
-            if (!Connected || socket == null || gen != Volatile.Read(ref generation)) return false;
-            outgoing.Add(message);
-            return true;
+            return Connected && outgoing?.Add(message, gen) == true;
         }
 
         /// <summary>A response already written as JSON: sent now, or held until connected again (as Respond does).</summary>
