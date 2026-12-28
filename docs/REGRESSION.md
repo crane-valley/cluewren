@@ -165,6 +165,7 @@ Use a reviewed revision on a protected branch and an isolated, licensed machine.
 
 ```powershell
 #Requires -Version 7.3
+param([string] $game, [string] $unity = $env:CLUEWREN_UNITY, [string] $cli = 'cluewren.exe')
 $ErrorActionPreference = 'Stop'
 $status = 2
 try {
@@ -178,9 +179,9 @@ catch { [Console]::Error.WriteLine($_.Exception.Message) }
 finally { exit $status }
 ```
 
-Run this example as a plain PowerShell script. Keep the outer `finally` and omit `[CmdletBinding()]` and `[Parameter()]` on the script itself. PowerShell can otherwise return zero on Ctrl+C. The example returns 2 if interrupted before a verified report is available. The script checks paths and case selection before starting Unity in windowed mode.
+Save the block as `ci.ps1`. From the repository root, run `pwsh -File ./ci.ps1 -game D:\Games\ChestCheck -unity "$unity" -cli "$cli"` with the paths from the example above. Use a prepared project with `Assets`, `ProjectSettings/ProjectVersion.txt` and `Packages/manifest.json`. Keep the outer `finally` and omit `[CmdletBinding()]` and `[Parameter()]` on the script itself. PowerShell can otherwise return zero on Ctrl+C. The example returns 2 if interrupted before a verified report is available. The script checks paths and case selection before starting Unity in windowed mode.
 
-Cancelling the wrapper can force the CLI to stop. The wrapper then returns 2 and keeps any partial output private. For a graceful interruption with exit code 130, run the CLI directly and press Ctrl+C once. Treat a PowerShell startup or parameter binding error as a job failure. An exit code of 1 identifies a failed expectation only with a matching verified report.
+Cancelling the wrapper can force the CLI to stop. If interrupted before clean shutdown and validation, the wrapper returns 2 and keeps any partial output private. Once it commits a verified report it returns the CLI result. For a graceful interruption with exit code 130, run the CLI directly and press Ctrl+C once. Treat a PowerShell startup or parameter binding error as a job failure. An exit code of 1 identifies a failed expectation only with a matching verified report.
 
 The script waits up to 15 minutes for the matching editor to signal readiness, including the initial import. For a larger game, finish the import separately in a clean disposable copy and close Unity first. The script checks the project, selected cases, repeat order, run ID and exit code. It compares each JSON outcome with JUnit and closes its editor.
 

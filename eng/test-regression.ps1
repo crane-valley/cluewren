@@ -83,7 +83,6 @@ function Start-CluewrenProcess([ref] $Owner, [string] $File, [string[]] $Argumen
 }
 
 function Test-CluewrenStartupError([string] $Path, [ref] $Offset) {
-    if (!(Test-Path -LiteralPath $Path)) { return $false }
     try {
         $stream = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite,Delete')
         try {
@@ -99,10 +98,11 @@ function Test-CluewrenStartupError([string] $Path, [ref] $Offset) {
         }
         finally { $stream.Dispose() }
     }
-    catch [IO.IOException] { return $false }
+    catch [IO.IOException], [UnauthorizedAccessException] { return $false }
 }
 
 $status = 2
+$verified = $null
 try {
     $session = $null
     $brain = $null
@@ -137,12 +137,15 @@ try {
         $version = (Get-Item -LiteralPath $editor).VersionInfo
         if ($version.FileMajorPart -ne 6000) { throw 'Use a supported Unity 6 editor.' }
         $projectVersion = Join-Path $Project 'ProjectSettings/ProjectVersion.txt'
-        if (Test-Path -LiteralPath $projectVersion -PathType Leaf) {
-            $installed = $version.ProductVersion.Split('_')[0]
-            $recorded = Get-Content -LiteralPath $projectVersion -Raw
-            if ($recorded -notmatch '(?m)^m_EditorVersion:\s*(\S+)' -or $Matches[1] -cne $installed) {
-                throw "Use the editor recorded in $projectVersion. Prepare upgrades separately."
-            }
+        if (!(Test-Path -LiteralPath $projectVersion -PathType Leaf) -or
+            !(Test-Path -LiteralPath (Join-Path $Project 'Packages/manifest.json') -PathType Leaf) -or
+            !(Test-Path -LiteralPath (Join-Path $Project 'Assets') -PathType Container)) {
+            throw 'Use a prepared Unity project with Assets, ProjectSettings/ProjectVersion.txt and Packages/manifest.json. For the sample, run eng/new-regression-example.ps1 first.'
+        }
+        $installed = $version.ProductVersion.Split('_')[0]
+        $recorded = Get-Content -LiteralPath $projectVersion -Raw
+        if ($recorded -notmatch '(?m)^m_EditorVersion:[ \t]*(\S+)' -or $Matches[1] -cne $installed) {
+            throw "Use the editor recorded in $projectVersion. Prepare upgrades separately."
         }
         $executable = (Get-Command $Cli -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
         $Results = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Results)
@@ -305,13 +308,17 @@ try {
             }
         }
     }
-    if ($publish) {
-        [IO.File]::Move($xml, (Join-Path $Results 'junit.xml'))
-        $status = $code
-    }
+    if ($publish) { $verified = [IO.Path]::Combine($Results, 'junit.xml') }
 }
 catch { [Console]::Error.WriteLine($_.Exception.Message) }
 finally {
-    # pwsh -File can skip all remaining statements on Ctrl+C, including after a nested cleanup.
+    # pwsh -File can skip ordinary statements on Ctrl+C. Commit the verified report and its exit code together.
+    if ($null -ne $verified) {
+        try {
+            [IO.File]::Move($xml, $verified)
+            $status = $code
+        }
+        catch { [Console]::Error.WriteLine($_.Exception.Message) }
+    }
     exit $status
 }

@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory)][string] $Xml,
     [Parameter(Mandatory)][string] $RunId,
     [Parameter(Mandatory)][int] $ExitCode,
-    [string] $ExpectedProject,
+    [ValidateNotNullOrEmpty()][string] $ExpectedProject,
     [string[]] $ExpectedCases,
     [ValidateRange(1, 100)][int] $Repeat = 1
 )
