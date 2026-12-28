@@ -5,6 +5,7 @@ using Cluewren.Decisions;
 using Cluewren.Kit;
 using Cluewren.Mcp;
 using Cluewren.Sandbox;
+using Cluewren.Regression;
 
 const string Usage = """
     usage:
@@ -15,6 +16,9 @@ const string Usage = """
                                                  play <run folder>/harness.cs once, without an agent, in the
                                                  editor or built game of <folder> (default: this folder, inside
                                                  or around it)
+      cluewren test [--project <folder>] [--list | [--case <id>] [--repeat <n>]
+                    [--suite-timeout-seconds <n>] [--junit <new absolute file>]]
+                                                 run checked-in Unity tests on Windows 11 x64
       cluewren --version                         this build's version
     """;
 
@@ -36,6 +40,18 @@ switch (args.FirstOrDefault())
         return 0;
     case "run" when args.Length >= 2:
         return await RunHarness();
+    case "test":
+        using (var stop = new CancellationTokenSource())
+        {
+            void Cancel(object? sender, ConsoleCancelEventArgs e)
+            {
+                e.Cancel = true;
+                stop.Cancel();
+            }
+            Console.CancelKeyPress += Cancel;
+            try { return await TestCommand.Run(args[1..], Console.Out, Console.Error, stop.Token); }
+            finally { Console.CancelKeyPress -= Cancel; }
+        }
     case "--version":
         Console.WriteLine($"cluewren {McpServer.Version}");
         return 0;

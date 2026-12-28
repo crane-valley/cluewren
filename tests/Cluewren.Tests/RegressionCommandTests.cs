@@ -1,0 +1,288 @@
+using System.Text.Json;
+using System.Xml.Linq;
+using Cluewren.Kit;
+using Cluewren.Regression;
+
+namespace Cluewren.Tests;
+
+public sealed class RegressionCommandTests : IDisposable
+{
+    readonly string _root = Directory.CreateTempSubdirectory("cw-command-").FullName;
+    string Project => Path.Combine(_root, "project");
+    string Suite => Path.Combine(Project, "CluewrenTests", "suite.json");
+    string Xml => Path.Combine(_root, "output", "report.xml");
+    string Harness => Path.Combine(Project, "CluewrenTests", "chest", "harness.cs.txt");
+    readonly StringWriter _output = new();
+    readonly StringWriter _error = new();
+    readonly FakeEditor _editor = new();
+
+    public RegressionCommandTests()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Harness)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(Xml)!);
+        File.WriteAllText(Suite, RegressionSuiteTests.Manifest);
+        File.WriteAllText(Harness, RegressionChildTests.Source);
+    }
+
+    public void Dispose() => Directory.Delete(_root, true);
+
+    Task<int> Invoke(params string[] flags) => TestCommand.Run(["--project", Project, .. flags], _output, _error,
+        _editor.Cancel.Token, (_, _, _) =>
+        {
+            _editor.Connections++;
+            return Task.FromResult<ITestEditor>(_editor);
+        });
+
+    JsonElement Report()
+    {
+        var id = _output.ToString().Split(Environment.NewLine)[0].Split('=')[1];
+        var path = Path.Combine(Project, ".cluewren", "runs", Guid.Parse(id).ToString(), "results.json");
+        return JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(path));
+    }
+
+    [Theory]
+    [InlineData("--project .")]
+    [InlineData("--repeat 0")]
+    [InlineData("--repeat 101")]
+    [InlineData("--repeat 2 --repeat 3")]
+    [InlineData("--list --case chest")]
+    [InlineData("--list --junit anything")]
+    [InlineData("--case nobody")]
+    [InlineData("--suite-timeout-seconds 600")]
+    [InlineData("--repeat 1e0")]
+    [InlineData("--unsupported")]
+    public async Task Invalid_commands_never_connect(string command)
+    {
+        Assert.Equal(2, await Invoke(command.Split(' ')));
+        Assert.Equal(0, _editor.Connections);
+        Assert.False(Directory.Exists(Path.Combine(Project, ".cluewren")));
+    }
+
+    [Fact]
+    public async Task Listing_does_not_compile_or_start_a_run()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        File.WriteAllText(Harness, "not C#");
+        Assert.Equal(0, await Invoke("--list"));
+        Assert.Equal("chest", _output.ToString().Trim());
+        Assert.Equal(0, _editor.Connections);
+        Assert.False(Directory.Exists(Path.Combine(Project, ".cluewren")));
+    }
+
+    [Fact]
+    public async Task Early_failure_produces_a_safe_suite_error_and_never_overwrites()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        File.WriteAllText(Suite, "bad <local> text");
+        Assert.Equal(2, await Invoke("--junit", Xml));
+        var report = File.ReadAllText(Xml);
+        Assert.DoesNotContain("local", report);
+        Assert.Equal("__suite__", XDocument.Parse(report).Descendants("testcase").Single().Attribute("name")!.Value);
+        Assert.Equal(2, await Invoke("--junit", Xml));
+        Assert.Equal(report, File.ReadAllText(Xml));
+        Assert.Equal(2, await Invoke("--junit", Path.Combine(Project, "out.xml")));
+        Assert.False(File.Exists(Path.Combine(Project, "out.xml")));
+    }
+
+    [Fact]
+    public async Task Repeating_does_not_erase_a_failure_or_reload_the_harness()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        _editor.Change = () => File.WriteAllText(Harness, "not C#");
+        _editor.FailFirst = true;
+        int code = await Invoke("--junit", Xml, "--repeat", "2");
+        Assert.True(code == 1, $"{code} {_output} {_error}");
+        var report = Report();
+        Assert.True(report.GetProperty("complete").GetBoolean());
+        Assert.Equal(1, report.GetProperty("exitCode").GetInt32());
+        Assert.Equal("chest", report.GetProperty("inconsistentCases")[0].GetString());
+        var xml = XDocument.Load(Xml);
+        Assert.Single(xml.Descendants("failure"));
+        Assert.Empty(xml.Descendants("error"));
+        Assert.DoesNotContain(Project, xml.ToString());
+        Assert.Equal(2, _editor.Starts);
+        Assert.Equal(2, _editor.Frozen);
+        Assert.Equal(2, _editor.Restored);
+        Assert.True(_editor.Disposed);
+    }
+
+    [Theory]
+    [InlineData("success", 0, "passed")]
+    [InlineData("initial", 3, "inconclusive")]
+    [InlineData("disconnect", 2, "error")]
+    [InlineData("cancel", 130, "cancelled")]
+    [InlineData("teardown", 2, "error")]
+    [InlineData("dispose", 2, "passed")]
+    public async Task Runtime_results_include_cleanup_and_connection_failures(string mode, int expected, string status)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        _editor.Mode = mode;
+        if (mode == "teardown")
+            File.WriteAllText(Harness, RegressionChildTests.Source.Replace("public override TestDefinition",
+                "public override void Teardown() => throw new Exception(); public override TestDefinition"));
+        int code = await Invoke("--junit", Xml);
+        Assert.True(code == expected, $"{code} {_output} {_error}");
+        var report = Report();
+        Assert.Equal(expected, report.GetProperty("exitCode").GetInt32());
+        var attempt = report.GetProperty("attempts")[0];
+        Assert.Equal(status, attempt.GetProperty("status").GetString());
+        if (mode == "initial")
+        {
+            Assert.Equal("notEvaluated", attempt.GetProperty("items")[1].GetProperty("state").GetString());
+            Assert.Equal("ready", attempt.GetProperty("items")[1].GetProperty("blockedBy").GetString());
+        }
+        if (mode == "dispose")
+            Assert.Single(XDocument.Load(Xml).Descendants("error"));
+        Assert.Equal(1, _editor.Frozen);
+        Assert.Equal(1, _editor.Restored);
+    }
+
+    [Fact]
+    public async Task A_compiler_failure_reports_a_private_log_and_restores_the_editor_for_the_next_attempt()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        File.WriteAllText(Harness, "invalid source text");
+        Assert.Equal(2, await Invoke("--repeat", "2", "--junit", Xml));
+        var attempts = Report().GetProperty("attempts").EnumerateArray().ToArray();
+        Assert.Equal(2, attempts.Length);
+        Assert.All(attempts, attempt =>
+        {
+            Assert.Equal("compile_error", attempt.GetProperty("reason").GetString());
+            string log = attempt.GetProperty("diagnostics").GetString()!;
+            Assert.Equal($".cluewren/runs/{attempt.GetProperty("trialId").GetGuid():D}/work/compiler.log", log);
+            Assert.Contains("CS", File.ReadAllText(Path.Combine(Project, log)));
+            Assert.Contains(log, _error.ToString());
+        });
+        Assert.DoesNotContain("compiler.log", File.ReadAllText(Xml));
+        Assert.Equal(0, _editor.Starts);
+        Assert.Equal(2, _editor.Verified);
+    }
+
+    [Theory]
+    [InlineData("start-cancel", 130, "cancelled", 0)]
+    [InlineData("close-cancel", 130, "passed", 1)]
+    [InlineData("close-timeout", 2, "error", 1)]
+    public async Task Recovery_preserves_the_first_verdict_and_stops_the_remaining_attempts(
+        string mode, int expected, string status, int freezes)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        _editor.Mode = mode;
+        Assert.Equal(expected, await Invoke("--repeat", "2", "--junit", Xml));
+        var result = Report();
+        var attempts = result.GetProperty("attempts");
+        Assert.Equal(status, attempts[0].GetProperty("status").GetString());
+        Assert.Equal("notRun", attempts[1].GetProperty("status").GetString());
+        Assert.DoesNotContain("preparation_timeout", result.ToString());
+        Assert.Equal(freezes, _editor.Frozen);
+        Assert.Equal(1, _editor.Restored);
+        Assert.Equal(1, _editor.Verified);
+        Assert.Single(XDocument.Load(Xml).Descendants("skipped"));
+    }
+
+    [Fact]
+    public async Task An_external_file_winning_the_report_race_is_left_intact()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        _editor.Change = () => File.WriteAllText(Xml, "unrelated");
+        Assert.Equal(2, await Invoke("--junit", Xml));
+        var result = Report();
+        Assert.Equal("failed", result.GetProperty("junit").GetString());
+        Assert.Equal(2, result.GetProperty("exitCode").GetInt32());
+        Assert.Equal("unrelated", File.ReadAllText(Xml));
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(Xml)!));
+    }
+
+    [Fact]
+    public async Task The_first_on_disk_state_is_incomplete_until_the_run_closes()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        JsonElement snapshot = default;
+        _editor.Change = () => snapshot = Report();
+        Assert.Equal(0, await Invoke());
+        Assert.False(snapshot.GetProperty("complete").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, snapshot.GetProperty("exitCode").ValueKind);
+        Assert.Equal("running", snapshot.GetProperty("attempts")[0].GetProperty("status").GetString());
+        Assert.True(Report().GetProperty("complete").GetBoolean());
+    }
+
+    sealed class FakeEditor : ITestEditor
+    {
+        public readonly CancellationTokenSource Cancel = new();
+        public CancellationToken Lost => CancellationToken.None;
+        public int Connections, Starts, Frozen, Restored, Verified;
+        public Action? Change;
+        public bool FailFirst, Disposed;
+        public string Mode = "success";
+        long? _release;
+        Applied? _last;
+        bool _state;
+        readonly Dictionary<string, TestOutcome> _outcomes = [];
+
+        public Task<TestBaseline> Initialize(CancellationToken ct) =>
+            Task.FromResult(new TestBaseline("game", "6000.7.0f1", "1", "baseline", "hook", "getter", [],
+                [RegressionJudgeTests.Scene with { Path = "Assets/Chest.unity" }]));
+
+        public Task Before(Guid id, CancellationToken ct) => Task.CompletedTask;
+
+        public Task Start(Guid id, TestDescription definition, CancellationToken ct)
+        {
+            Starts++;
+            if (Mode == "start-cancel")
+            {
+                Cancel.Cancel();
+                ct.ThrowIfCancellationRequested();
+            }
+            _last = null;
+            _release = null;
+            _state = Mode == "initial";
+            _outcomes.Clear();
+            Change?.Invoke();
+            return Task.CompletedTask;
+        }
+
+        public Task<GateReleased> Release(Guid id, CancellationToken ct)
+        {
+            _release = 2;
+            return Task.FromResult(new GateReleased(id, 2));
+        }
+
+        public Task<Applied> Apply(ApplyInput operation, CancellationToken ct)
+        {
+            var key = operation.Input.InteractionKey!;
+            _state = key == "chest" || !FailFirst || Starts > 1;
+            string outcome = key == "chest" ? "opened" : _state ? "passed" : "locked";
+            _outcomes.Add(key, new(operation.OperationId, operation.MinApplyFrame, outcome));
+            _last = new(operation.TrialId, operation.OperationId, operation.MinApplyFrame, operation.MinApplyFrame + 1);
+            return Task.FromResult(_last);
+        }
+
+        public Task<TestSample> Sample(Guid id, long minFrame, CancellationToken ct)
+        {
+            if (Mode == "disconnect") throw new GameDisconnectedException("closed");
+            if (Mode == "cancel")
+            {
+                Cancel.Cancel();
+                ct.ThrowIfCancellationRequested();
+            }
+            return Task.FromResult(new TestSample(id, minFrame, _release, _last?.OperationId,
+                _last?.CompletedFrame, new() { ["state"] = JsonSerializer.SerializeToElement(_state) }, new(_outcomes)));
+        }
+
+        public Task Freeze(Guid id, CancellationToken ct) { Frozen++; return Task.CompletedTask; }
+        public Task Stop(Guid id, CancellationToken ct)
+        {
+            Restored++;
+            if (Mode == "close-cancel") Cancel.Cancel();
+            if (Mode == "close-timeout") throw new OperationCanceledException();
+            return Task.CompletedTask;
+        }
+        public Task Verify(Guid id, CancellationToken ct) { Verified++; return Task.CompletedTask; }
+        public ValueTask DisposeAsync()
+        {
+            Disposed = true;
+            Cancel.Dispose();
+            if (Mode == "dispose") throw new TestError(Reason.CleanupError);
+            return ValueTask.CompletedTask;
+        }
+    }
+}
