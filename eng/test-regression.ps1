@@ -1,8 +1,8 @@
 #Requires -Version 7.3
-[CmdletBinding()]
+# Keep the script non-advanced so pwsh -File honors exit from finally on Ctrl+C.
 param(
-    [Parameter(Mandatory)][string] $Project,
-    [Parameter(Mandatory)][string] $Results,
+    [string] $Project,
+    [string] $Results,
     [string] $Unity = $env:CLUEWREN_UNITY,
     [string] $Cli = 'cluewren.exe',
     [string] $Case,
@@ -109,6 +109,9 @@ $code = 2
 $confirmed = $false
 $publish = $false
 try {
+    if ($args.Count -or [string]::IsNullOrWhiteSpace($Project) -or [string]::IsNullOrWhiteSpace($Results)) {
+        throw 'Specify -Project and -Results, and check the script arguments.'
+    }
     Assert-CluewrenDesktop
     $Project = (Resolve-Path -LiteralPath $Project).Path
     if (!(Test-Path -LiteralPath (Join-Path $Project 'CluewrenTests/suite.json') -PathType Leaf)) {
@@ -268,9 +271,9 @@ finally {
             finally { $session.Dispose() }
         }
     }
+    # On Ctrl+C, pwsh -File can skip everything after finally and return zero.
+    if (!$publish) { exit 2 }
 }
-if ($publish) {
-    try { [IO.File]::Move($xml, (Join-Path $Results 'junit.xml')) }
-    catch { [Console]::Error.WriteLine('Cannot publish the validated JUnit file.'); $code = 2 }
-}
+try { [IO.File]::Move($xml, (Join-Path $Results 'junit.xml')) }
+catch { [Console]::Error.WriteLine('Cannot publish the validated JUnit file.'); $code = 2 }
 exit $code

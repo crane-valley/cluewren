@@ -166,18 +166,19 @@ Use a reviewed revision on a protected branch and an isolated, licensed machine.
 ```powershell
 #Requires -Version 7.3
 $ErrorActionPreference = 'Stop'
+$status = 2
 try {
     $job = Join-Path 'D:\Jobs' ([guid]::NewGuid().ToString('N'))
     & ./eng/test-regression.ps1 -Project $game -Results $job -Unity $unity -Cli $cli -Repeat 2
-    exit $LASTEXITCODE
+    if (Test-Path -LiteralPath (Join-Path $job 'junit.xml') -PathType Leaf) {
+        $status = $LASTEXITCODE
+    }
 }
-catch {
-    [Console]::Error.WriteLine($_.Exception.Message)
-    exit 2
-}
+catch { [Console]::Error.WriteLine($_.Exception.Message) }
+finally { exit $status }
 ```
 
-The script checks paths and case selection before starting Unity in windowed mode. It waits up to 15 minutes for the matching editor to signal readiness, including the initial import. For a larger game, finish the import separately in a clean disposable copy and close Unity first. The script checks the project, selected cases, repeat order, run ID and exit code. It compares each JSON outcome with JUnit and closes its editor. Use a new job path each time. Publish only `junit.xml`. The script gives it that name after report validation and a clean shutdown. Discard any `junit.unverified` file. Keep the editor log and CLI log on the worker. If the editor or runner is killed, discard this run and inspect the local partial result. Configure the CI worker to reap any leftover processes if it forcibly stops PowerShell. Repeat from a fresh copy. The script leaves any scene backups in place for manual recovery.
+Keep the outer `finally` when running this example as a CI script. It returns 2 if PowerShell is interrupted before a verified report is available. The script checks paths and case selection before starting Unity in windowed mode. It waits up to 15 minutes for the matching editor to signal readiness, including the initial import. For a larger game, finish the import separately in a clean disposable copy and close Unity first. The script checks the project, selected cases, repeat order, run ID and exit code. It compares each JSON outcome with JUnit and closes its editor. Use a new job path each time. Publish only `junit.xml`. The script gives it that name after report validation and a clean shutdown. Discard any `junit.unverified` file. Keep the editor log and CLI log on the worker. If the editor or runner is killed, discard this run and inspect the local partial result. Configure the CI worker to reap any leftover processes if it forcibly stops PowerShell. Repeat from a fresh copy. The script leaves any scene backups in place for manual recovery.
 
 ## Troubleshooting
 

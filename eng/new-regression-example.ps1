@@ -1,7 +1,7 @@
 #Requires -Version 7.3
-[CmdletBinding()]
+# Keep the script non-advanced so pwsh -File honors exit from finally on Ctrl+C.
 param(
-    [Parameter(Mandatory)][string] $Project,
+    [string] $Project,
     [string] $Unity = $env:CLUEWREN_UNITY,
     [string] $Plugin = (Join-Path $PSScriptRoot '../plugin/unity/com.cranevalley.cluewren'),
     [switch] $WithBug
@@ -9,6 +9,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if ($args.Count -or [string]::IsNullOrWhiteSpace($Project)) {
+    throw 'Specify -Project and check the script arguments.'
+}
 if (!$IsWindows -or [Environment]::OSVersion.Version.Build -lt 22000 -or
     [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64') {
     throw 'Use a dedicated Windows 11 x64 runner.'
@@ -50,6 +53,7 @@ foreach ($argument in '-batchmode', '-nographics', '-projectPath', $Project,
     '-executeMethod', 'DoorExample.Editor.CreateExample.Scenes', '-quit', '-logFile', $log) {
     $info.ArgumentList.Add($argument)
 }
+$interrupted = $true
 $session = [Diagnostics.Process]::Start($info)
 try {
     $limit = [Environment]::TickCount64 + 900000
@@ -62,6 +66,11 @@ try {
             throw "Missing $asset. See $log."
         }
     }
+    $interrupted = $false
+}
+catch {
+    $interrupted = $false
+    throw
 }
 finally {
     try {
@@ -71,5 +80,6 @@ finally {
         }
     }
     finally { $session.Dispose() }
+    if ($interrupted) { exit 2 }
 }
 Write-Output "Prepared $Project"
