@@ -34,7 +34,8 @@ const REFUSED_MEMBERS := {
 	"Object": ["call", "callv", "call_deferred", "set", "set_deferred", "set_indexed", "get", "get_indexed",
 		"set_script"],
 	"Node": ["propagate_call", "call_deferred_thread_group", "call_thread_safe", "set_deferred_thread_group",
-		"set_thread_safe", "rpc", "rpc_id"],
+		"set_thread_safe", "rpc", "rpc_id", "set_scene_file_path"],
+	"MultiplayerSpawner": ["add_spawnable_scene", "_set_spawnable_scenes"],
 	"Engine": ["get_singleton", "register_singleton", "unregister_singleton", "register_script_language",
 		"unregister_script_language"],
 	"RenderingServer": ["shader_set_code"],
@@ -151,6 +152,9 @@ func _decide(cls: String, member: String, op: String) -> String:
 		if member == "script":
 			return "Writing script is refused: rc doesn't change an object's code"
 		method = ClassDB.class_get_property_setter(cls, member) if _class_property(cls, member) else ""
+		# (a spawner's scenes one by one, in a game run from the editor: ClassDB knows no such property)
+		if member.begins_with("scenes/") and ClassDB.is_parent_class(cls, "MultiplayerSpawner"):
+			method = "_set_spawnable_scenes"
 	elif op != "call":
 		return ""
 	if method == "":
@@ -521,6 +525,7 @@ func _readable(p: Dictionary) -> bool:
 
 
 func _refused_path(obj: Object, name: String, write: bool) -> String:
+	name = name.trim_suffix(":")  # (a NodePath drops it: "script:" is script)
 	if ":" not in name:
 		return refused(obj, name, "write" if write else "read")
 	var parts := name.split(":")

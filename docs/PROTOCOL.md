@@ -499,7 +499,10 @@ separator, or a ".", ".." or empty segment makes a map none of the project's; th
 the user's own and is not restricted. In Godot, a map is a res:// or uid:// path, or a scene's file name without '/',
 '\', or ':'; a res:// map is a scene only when every segment after res:// is a plain name (no "." or "..", no empty
 segment, no '\' or ':'), and uid:// is turned into its res:// path through the engine's table first; an unknown map is
-answered 404. In Unreal, an allow-list is used: a map is taken only when its text is made of letters, digits, '_', '-',
+answered 404. A running Godot game asked to restart without a map reopens the scene it started in, or the one playing
+when that had no file, and answers 403 for a path in the data folders, as for a map, and 404 for any other that is
+neither such a scene nor a user:// path of plain names.
+In Unreal, an allow-list is used: a map is taken only when its text is made of letters, digits, '_', '-',
 '/' and at most one '.' (an object part, or .umap on a short name) and it is found among the project's levels in the
 engine's asset registry (levels under /Game and the project's plugins); the engine is given the package name found
 there, never the string as sent (keeping out URL options such as "Arena?listen" or hosts to travel to); an unknown

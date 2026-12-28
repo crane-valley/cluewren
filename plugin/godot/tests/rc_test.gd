@@ -27,8 +27,7 @@ class Errors extends Logger:
 const REVIEWED := {
 	"GLTFState.set_base_path": "a field of the state; GLTFDocument, which reads and writes files, is refused",
 	"GLTFState.set_filename": "a field of the state; GLTFDocument, which reads and writes files, is refused",
-	"Node.set_scene_file_path": "a name only; what a restart opens is checked against res://.godot/ and res://.cluewren/",
-	"MultiplayerSpawner.add_spawnable_scene": "a path argument under res://.godot/ or res://.cluewren/ is refused",
+	"GLTFState.set_scene_name": "a field of the state: the name of the scene and its root node, not a file",
 	"Resource.get_id_for_path": "reads an id",
 	"RenderingServer.texture_set_path": "a debug label",
 	"RenderingServer.shader_set_path_hint": "a debug label",
@@ -129,6 +128,7 @@ func _run() -> void:
 	c1_process()
 	c2_files()
 	outside_the_project()
+	scenes_opened_later()
 	c3_network()
 	c4_code()
 	c5_editor()
@@ -314,6 +314,41 @@ func refused_as_a_value(path: String) -> void:
 	probe.bag = {}
 
 
+func scenes_opened_later() -> void:
+	var kept := "res://tests/kept.tscn"
+	var other := "res://other.tscn"
+	var probe = root.get_node("Probe")
+	var spawner := MultiplayerSpawner.new()
+	spawner.name = "Spawner"
+	spawner.add_spawnable_scene(kept)
+	root.add_child(spawner)
+	probe.scene_file_path = kept
+	probe.bag = {"spawner": spawner}
+	for asked in [
+			["Node3D.set_scene_file_path", call_rc("/root/Probe", "set_scene_file_path", {"scene_file_path": other})],
+			["Node3D.scene_file_path", write("/root/Probe", "scene_file_path", other)],
+			["Node3D.scene_file_path", write("/root/Probe", "scene_file_path:", other)],
+			["MultiplayerSpawner.add_spawnable_scene", call_rc("/root/Spawner", "add_spawnable_scene", {"path": other})],
+			["MultiplayerSpawner._set_spawnable_scenes", call_rc("/root/Spawner", "_set_spawnable_scenes", {"scenes": [other]})],
+			["MultiplayerSpawner._spawnable_scenes", write("/root/Spawner", "_spawnable_scenes", [other])],
+			["MultiplayerSpawner.scenes/0", write("/root/Spawner", "scenes/0", other)],
+			["MultiplayerSpawner.scenes/0", write("/root/Spawner", "scenes/0:", other)],
+			["MultiplayerSpawner.scenes/0", write("/root/Probe", "bag:spawner:scenes/0", other)]]:
+		refuses("C2", asked[0], asked[1])
+		expect("C2", "%s by the member" % asked[0],
+			str(asked[1][1]).begins_with(asked[0] + " is refused: rc doesn't reach files"), asked[1])
+	expect("C2", "a node's scene path is as it was", probe.scene_file_path == kept, probe.scene_file_path)
+	expect("C2", "a spawner's scenes are as they were", spawner.get_spawnable_scene_count() == 1 and
+		spawner.get_spawnable_scene(0) == kept, spawner._spawnable_scenes)
+	var said := read("/root/Probe", "scene_file_path")
+	expect("ok", "a node's scene path read", said[0] and said[1].scene_file_path == kept, said)
+	said = read("/root/Spawner", "_spawnable_scenes")
+	expect("ok", "a spawner's scenes read", said[0] and said[1]._spawnable_scenes == [kept], said)
+	probe.scene_file_path = ""
+	probe.bag = {}
+	spawner.free()
+
+
 func c3_network() -> void:
 	refuses("C3", "HTTPRequest.request", call_rc("/root/HTTPRequest", "request", {"url": "https://example.com"}))
 	refuses("C3", "HTTPRequest read", read("/root/HTTPRequest", "download_file"))
@@ -326,6 +361,7 @@ func c3_network() -> void:
 func c4_code() -> void:
 	refuses("C4", "script:source_code read", read("/root/Probe", "script:source_code"))
 	refuses("C4", "script write", write("/root/Probe", "script", "res://tests/fixture.gd"))
+	refuses("C4", "script write as script:", write("/root/Probe", "script:", "res://tests/fixture.gd"))
 	for m in ["call", "callv", "call_deferred", "set", "get", "set_indexed", "set_script", "propagate_call", "rpc",
 			"call_thread_safe"]:
 		refuses("C4", "Node.%s" % m, call_rc("/root/Probe", m, ["score"]))
@@ -393,9 +429,9 @@ func c9_data_folder() -> void:
 		refuses("C9", "a res://%s/ target" % folder, read(scene))
 		refuses("C9", "a res://%s/ describe" % folder, rc.handle("describe", {"objectPath": scene}))
 		refuses("C9", "a res://%s/ string argument" % folder,
-			call_rc("/root/Probe", "set_scene_file_path", {"scene_file_path": scene}))
+			call_rc("/root/Probe", "echo", {"value": scene}))
 		refuses("C9", "a relative %s/ argument" % folder,
-			call_rc("/root/Probe", "set_scene_file_path", {"scene_file_path": scene.trim_prefix("res://")}))
+			call_rc("/root/Probe", "echo", {"value": scene.trim_prefix("res://")}))
 		for p in ["res://%s/x.tscn" % folder.to_upper(), "res://a/../%s/x.tscn" % folder,
 				ProjectSettings.globalize_path(scene), ProjectSettings.globalize_path(scene).replace("/", "\\")]:
 			expect("C9", "data_path %s" % p, Export.data_path(p))
@@ -636,7 +672,7 @@ func still_reachable() -> void:
 
 func census() -> void:
 	var words := ["path", "paths", "file", "files", "filename", "dir", "directory", "url", "uri", "host", "hostname",
-		"address", "program", "pck"]
+		"address", "program", "pck", "scene", "scenes"]
 	var singletons := {}
 	for s in Engine.get_singleton_list():
 		var o = Engine.get_singleton(s)

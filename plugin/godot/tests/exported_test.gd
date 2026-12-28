@@ -138,6 +138,15 @@ func the_pack_alone(game: Game) -> void:
 	for map in [scene, ResourceUID.id_to_text(id), "loose"]:
 		var r = game.dispatch(1, "session", {"action": "restart", "map": map})
 		expect("exported", "%s of the working directory is no scene" % map, r is Array and not r[0] and r[2] == 404, r)
+	var playing := Node.new()
+	playing.scene_file_path = scene
+	root.add_child(playing)
+	current_scene = playing
+	var again = game.dispatch(1, "session", {"action": "restart"})
+	expect("exported", "nor for a restart without a map", again is Array and not again[0] and again[2] == 404 and
+		current_scene == playing, again)
+	current_scene = null
+	playing.free()
 	rc._classes.clear()
 	ResourceUID.remove_id(id)
 	Binding._remove(here + "/levels")
