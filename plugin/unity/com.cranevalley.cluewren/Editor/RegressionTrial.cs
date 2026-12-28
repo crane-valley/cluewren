@@ -165,7 +165,7 @@ namespace Cluewren.Editor
             commands.Enable();
             try
             {
-                Require(profile.ReleaseGate(), "gate_error");
+                Require(profile.ReleaseGate(), commands.Failure ?? "gate_error");
                 frame = UnityEngine.Time.frameCount;
                 releaseFrame = frame;
                 Check();

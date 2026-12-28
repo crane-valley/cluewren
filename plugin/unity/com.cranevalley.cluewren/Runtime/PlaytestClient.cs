@@ -441,8 +441,9 @@ namespace Cluewren
 
         internal void TestReceive(string json) => HandleMessage(json);
 
-        internal void TestOpen(byte[] invited)
+        internal void TestOpen(byte[] invited, double deadline = 0)
         {
+            handshakeDeadline = deadline;
             secret = invited;
             SendHello();
         }
@@ -655,15 +656,16 @@ namespace Cluewren
         }
 
         // A peer that accepts the socket and never welcomes must not hold the next attempt back for ever.
-        void CheckHandshake(double now)
+        bool CheckHandshake(double now)
         {
-            if (handshakeDeadline <= 0 || now < handshakeDeadline) return;
+            if (handshakeDeadline <= 0 || now < handshakeDeadline) return false;
             handshakeDeadline = 0;
             CloseSocket(WebSocketCloseStatus.NormalClosure, "no welcome");
             lastFailure = $"No welcome from {Url} within {HandshakeSeconds:0} s";
             Problem = lastFailure;
             Status(Problem);
             ScheduleReconnect();
+            return true;
         }
 
         void HandleReceived()
@@ -772,6 +774,11 @@ namespace Cluewren
             }
             if (!Connected)
             {
+#if UNITY_EDITOR
+                // A main-thread stall can queue a welcome and its timeout close together.
+                // Discard that socket before consuming the reload session or sending its proof.
+                if (Regression != null && CheckHandshake(Now)) return;
+#endif
                 if (m != null && Json.Str(m, "type") == "welcome" && Proved(m, out var brainNonce)) Welcomed(m, brainNonce);
                 else if (m != null && Json.Str(m, "type") == "error" && m.TryGetValue("code", out var given) && RefusalCode(given) is { } code)
                     Refuse("Refused: " + Refusal(code), WebSocketCloseStatus.NormalClosure, "refused");

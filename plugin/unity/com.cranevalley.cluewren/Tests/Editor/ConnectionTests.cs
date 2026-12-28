@@ -127,6 +127,34 @@ namespace Cluewren.Tests
         }
 
         [Test]
+        public void AnExpiredWelcomeCannotConsumeTheReloadSession()
+        {
+            var channel = new RegressionChannel();
+            var sent = new List<string>();
+            var client = new PlaytestClient(new Host()) { Regression = channel, TestWire = sent.Add };
+            try
+            {
+                client.Resume("resume-me", false, received: 7);
+                client.TestOpen(Range(0), double.Epsilon);
+                var nonce = Convert.FromBase64String((string)Json.ParseObject(sent.Single())["nonce"]);
+                client.TestReceive(Json.Write(new Dictionary<string, object>
+                {
+                    ["type"] = "welcome", ["session"] = "resume-me",
+                    ["nonce"] = Convert.ToBase64String(Range(64)),
+                    ["proof"] = Convert.ToBase64String(Handshake.Prove(Range(0), Handshake.BrainRole, nonce, Range(64)))
+                }));
+                Assert.IsFalse(client.Connected);
+                Assert.IsNull(channel.Session);
+                Assert.AreEqual(1, sent.Count);
+                client.TestOpen(Range(0));
+                var retry = Json.ParseObject(sent.Last());
+                Assert.AreEqual("resume-me", retry["resume"]);
+                Assert.AreEqual(7.0, retry["received"]);
+            }
+            finally { client.Shutdown(); }
+        }
+
+        [Test]
         public void TheHelloSpeaksProtocol2AndBindsItsProjectFolderToTheSecret()
         {
             var sent = new List<string>();

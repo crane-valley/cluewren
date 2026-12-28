@@ -159,6 +159,8 @@ namespace Cluewren.Editor
                 }
                 else if (state.phase == "stopping" || problem == "baseline_changed" || problem == "persistence_error")
                 {
+                    if (state.phase == "stopping" && string.IsNullOrEmpty(state.stopFailure))
+                        state.stopFailure = problem;
                     state.verificationFailed |= state.trial.Length > 0;
                     Persist();
                     RestartRequired("The game, its save state or the restored editor changed.");
@@ -187,7 +189,7 @@ namespace Cluewren.Editor
 
         void Progress()
         {
-            if (state.failure.Length > 0 && state.phase != "stopping") return;
+            if (!string.IsNullOrEmpty(state.stopFailure) || state.failure.Length > 0 && state.phase != "stopping") return;
             if (state.phase == "refreshing")
             {
                 if (!state.refreshIssued)
@@ -366,6 +368,7 @@ namespace Cluewren.Editor
         {
             long until = (long)Json.Num(data, "until", 0);
             Require(until > Now && until <= Now + limit * 1000L + 1000L, "invalid_result");
+            if (phase == "refreshing") state.refresh = Json.Str(data, "id");
             state.phase = phase;
             state.until = until;
             state.startedIn = generation;
@@ -436,13 +439,13 @@ namespace Cluewren.Editor
                 case "regression.refresh":
                     if (state.refresh == id && id.Length > 0) return Status(id, "accepted");
                     Require(state.phase == "acquired" && Guid.TryParseExact(id, "D", out _), "invalid_result");
-                    state.refresh = id;
                     StartChange(data, "refreshing", 180);
                     return Status(id, "accepted");
                 case "regression.status":
                     var action = Json.Str(data, "action");
                     Require((action == "refresh" || action == "start" || action == "stop") &&
                         id == (action == "refresh" ? state.refresh : state.trial) && id.Length > 0, "invalid_result");
+                    if (stopping && !string.IsNullOrEmpty(state.stopFailure)) throw new RegressionFailure(state.stopFailure);
                     if (stopping && state.phase != "stopping" && state.phase != "restored")
                         return Status(id, "notStarted");
                     return Status(id, state.phase == "starting" || state.phase == "stopping" || state.phase == "refreshing"
