@@ -1,5 +1,5 @@
 # Fails when a user-facing document carries development history: see docs/writing-user-docs.md.
-param([string[]] $Path = @('README.md', 'SECURITY.md'))
+param([string[]] $Path = @('README.md', 'SECURITY.md', 'docs/REGRESSION.md'))
 $ErrorActionPreference = 'Stop'
 
 # Upgrade steps and compatibility statements name versions and what an older version left behind.

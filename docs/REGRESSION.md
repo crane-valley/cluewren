@@ -1,0 +1,163 @@
+# Regression checks in Unity
+
+Use `cluewren test` when a change must preserve a specific outcome in a scene. Each attempt starts in Edit Mode, opens the named scene, checks its starting state, then drives the game through its input handlers. A blocked prerequisite and a broken expectation give different results. No agent, decision model, account for a decision service or playtest memory is required.
+
+This is a source preview for Windows 11 x64 and Unity 6. Use matching CLI and Unity package builds that include regression support. Use a trusted, disposable copy of the game on a dedicated Windows account. The harness runs inside an AppContainer. Unity and the game's editor code run with your permissions. Keep cloud sync, persistence, purchases, analytics and third-party writes disabled from startup.
+
+## Try the chest and exit
+
+From the Cluewren repository root, use PowerShell 7.3 or later, the .NET 10 SDK and an installed, licensed editor. Choose a new game folder in an existing local directory. The example creates two scenes with no project of yours open.
+
+```powershell
+$unity = 'C:\Program Files\Unity\Hub\Editor\6000.3.27f2\Editor\Unity.exe'
+$game = 'D:\Games\ChestCheck'
+dotnet build Cluewren.slnx -c Release
+$cli = (Resolve-Path 'src/Cluewren/bin/Release/net10.0/cluewren.exe').Path
+./eng/new-regression-example.ps1 -Project $game -Unity $unity
+& $cli test --project $game --list
+./eng/test-regression.ps1 -Project $game -Unity $unity -Cli $cli -Case chest-exit -Results 'D:\Jobs\chest-fixed'
+```
+
+The example starts with a closed chest and a locked door. One button opens the chest and then operates the door. The check waits for the reward to resolve, whether or not it unlocks the door. It then observes whether the player arrives beyond the door. Run the example creator with `-WithBug` in a second new folder to leave the door locked after the reward. The last check reports `failed`. If the chest is inaccessible, the result is `inconclusive`.
+
+The other case, `local-copy`, opens a different scene and changes only a copy of the shared settings. Omit `-Case` and pass `-Repeat 2` to run both cases twice in declaration order. The first scene must see its original settings again.
+
+## Run your project
+
+1. Put the same Unity package build in a dedicated copy of your project. Add one Editor-only profile and your test inputs as described below. Use a separate product identity and save locations. Enable **Run In Background**, scene reload and domain reload. Save the open scenes, prefabs and assets. Close any editor using this copy.
+2. Open the project with both flags. Wait for `[Cluewren] Ready for regression tests.` The dedicated editor does not accept normal playtests. Keep it in Edit Mode while idle. Use a separate normal editor for exploration.
+3. Point the CLI at the exact project folder. The default is the current directory. Use absolute local paths on fixed drives, with room for generated names under the 260-character Windows path limit. Avoid aliases, links, network drives and shared output folders.
+
+```powershell
+& $unity -projectPath $game -CluewrenConnect -CluewrenRegression
+& $cli test --project $game --list
+& $cli test --project $game --case chest-exit --repeat 5
+& $cli test --project $game --junit 'D:\Jobs\run-42\results.xml'
+```
+
+`--list` checks the manifest and all source files without compiling or contacting Unity. It accepts only `--project`. Selection uses the exact case ID. Each pass runs the selected cases in order in the same editor, with a fresh child process per attempt. The CLI takes one snapshot of the inputs at the start. To change a check, edit it and start a new invocation. Restart the editor after changing project settings or dependencies.
+
+`--repeat` accepts 1 to 100. The total is at most 100 attempts. The observation timeout is per case, from 1 to 300 seconds. Allow additional time for import, compilation, loading and recovery. The automatic budget in seconds is the larger of 600 and 360 plus the sum of 340 and the observation timeout for each attempt. An explicit `--suite-timeout-seconds` must cover that budget and be between 600 and 86400. For ten 45-second attempts allow at least 4210 seconds.
+
+## Write a check
+
+Keep these inputs at the game root, outside the folders Unity compiles. Commit them with the scene, the game input hooks and the Editor-only profile. Keep generated files under `.cluewren` out of version control.
+
+```text
+CluewrenTests/
+  suite.json
+  chest-exit/
+    harness.cs.txt
+    lib.cs.txt          (optional, local to this case)
+```
+
+Use UTF-8 without a byte order mark, at most 1 MiB per file and 16 MiB total. Preserve the exact bytes on checkout with `CluewrenTests/** text eol=lf` in `.gitattributes`. Use lower-case letters, digits and single internal hyphens for distinct IDs, up to 48 characters. Avoid Windows device names. Unknown properties, duplicate keys and unreadable inputs stop the suite, including in cases outside your selection.
+
+```json
+{
+  "schemaVersion": 1,
+  "kitVersion": "0.3.3",
+  "profile": "stateless",
+  "cases": [
+    {
+      "id": "chest-exit",
+      "timeoutSeconds": 45,
+      "initial": "chest-closed-exit-locked",
+      "preconditions": ["chest-opened", "reward-resolved", "exit-interacted"],
+      "expectation": "exit-reached"
+    }
+  ]
+}
+```
+
+Match `kitVersion` to your CLI build. A case has one initial check, up to 31 ordered prerequisites and one expectation. Use separate cases for branches. A period of silence cannot establish that something never happens.
+
+The [example harness](../examples/UnityRegression/CluewrenTests/chest-exit/harness.cs.txt) shows how the checks and input choices work together. The smaller [local-copy check](../examples/UnityRegression/CluewrenTests/local-copy/harness.cs.txt) needs no input. To use it, add the following case to the `cases` array and put its harness in `CluewrenTests/local-copy/harness.cs.txt`.
+
+```json
+{
+  "id": "local-copy",
+  "timeoutSeconds": 15,
+  "initial": "original-delay",
+  "preconditions": [],
+  "expectation": "longer-delay"
+}
+```
+
+```csharp
+public sealed class Example : RegressionHarness
+{
+    public override string StartMap { get; set; } = "Assets/Other.unity";
+    public override TestDefinition Describe() => new(
+        [TestRead.Int("delay")],
+        [TestItem.Initial("original-delay", 0), TestItem.Expect("longer-delay", null, 0)]);
+
+    public override CheckState Check(string item, TestSample sample) =>
+        sample.Int("delay") is not int delay ? CheckState.Unknown :
+        delay == (item == "original-delay" ? 3 : 5) ? CheckState.Met : CheckState.Mismatch;
+}
+```
+
+- Declare one concrete harness with a public parameterless constructor. Use the exact saved scene path. Return the same item IDs, roles and order as the manifest. Read indices start at zero. A checked value is a Boolean or a signed 32-bit integer. Missing data cannot prove a result.
+- Return `Met` for an observed condition, `Mismatch` for its observed opposite and `Unknown` when the observation is unavailable. Keep waiting for another sample while an outcome can still arrive, as shown below. The initial check runs with gameplay held. Each next check needs a fresh sample. An expectation needs positive evidence such as arrival, a final refusal or a completed transition that left the player outside.
+- Supply at most one input for the current unresolved item. Zero options means wait for another sample. For a dialogue or interaction, associate the key with its first dependent item. Use it once. Related adjacent checks can reference the same outcome. Wait for the command to resolve without sending another input. If the outcome needs a second command, make the first command acknowledge its own completion before issuing the next. Movement without an interaction key needs no outcome.
+- Keep cleanup independent of gameplay. The child has no general-purpose game connection. It cannot load extra libraries or scripts. Keep diagnostics inside its working directory.
+
+For example, use the command's own response to distinguish waiting from a refusal.
+
+```csharp
+case "exit-reached":
+    if (sample.Outcome("exit") == "locked") return CheckState.Mismatch;
+    if (sample.Bool("travel-done") != true) return CheckState.Pending;
+    return sample.Bool("arrived") == true ? CheckState.Met : CheckState.Mismatch;
+```
+
+## Connect a game to the checks
+
+Use the [example profile](../examples/UnityRegression/Assets/Editor) as a starting point. Keep it in an Editor-only assembly referencing `Cluewren.Editor`. Keep your normal input path in the game. Build the following contract into your project.
+
+1. Expose one concrete `RegressionProfile`. Return `Stateless` only while the game actually blocks writes. Give each trial a unique, empty save directory outside the normal data directory. Declare every game preference key. Cluewren compares the project's Editor PlayerPrefs, default save location and trial location. It excludes the Editor's own session identifiers, counters and known local analytics metadata. Keep game data out of those locations. Use a unique product name and an account where nothing else writes these locations.
+2. Register each allowed scene using its canonical `Assets/...unity` path and asset GUID. Register side-effect-free Boolean and integer getters with stable IDs. Include mutable assets loaded dynamically in `AdditionalAssets`. Use copies during play. Keep the entire scenario in one scene. Additional scene loads and unloads invalidate it.
+3. Hold simulation, timers, movement and player input until the game is ready and the initial checks finish. Report readiness through `ReadyAndHeld`. Implement `ReleaseGate` to start progression. Accept inputs through `Press` and confirm release through `Release`. The input kind is `key`, `input`, `move` or `pointer`. Movement uses thousandths, pointer positions use pixels from the bottom left and a hold lasts 1 to 30000 ms.
+4. Map each interaction key to a unique pair of target and command IDs and a finite set of outcomes. Carry the supplied correlation ID with the actual input event. Once the game resolves the target, call `BeforeCommand` and reject the operation if it returns false. Do this ahead of any side effect. Carry the same ID through delayed work and report its final result once through `ReportOutcome`. Never infer a response from the most recently pressed button. A scene without target checks accepts observation only.
+5. Implement `Freeze` to release all held input, stop gameplay and detach callbacks. It must be safe to call during recovery. A changed baseline, an editor disconnect or unsafe recovery stops the remaining cases.
+
+The project needs to enforce these rules. Cluewren cannot detect every side effect in arbitrary game code. It compares the registered assets, scene dependencies, loaded assemblies and compile inputs. Include any additional mutable data your game depends on and isolate external systems.
+
+## Read the result
+
+| Exit | Meaning | Next step |
+| ---: | --- | --- |
+| 0 | Every attempt passed | Check that you have the current, complete report. |
+| 1 | An expectation failed after all prerequisites were met | Inspect the failed item and its observation. |
+| 2 | Invalid inputs, isolation, editor, runtime, recovery or output error | Resolve the reported error and run again. |
+| 3 | Initial state, a prerequisite, missing evidence or a timeout prevented a verdict | Check setup, observation and timing. |
+| 130 | Interrupted with clean recovery and no errors | Review completed attempts and repeat the interrupted work. |
+
+An error takes priority over interruption. Interruption takes priority over a failure, and a failure takes priority over an inconclusive attempt. A later pass never erases a failure.
+
+The CLI prints `CLUEWREN_RUN_ID=<uuid>`. Open `.cluewren/runs/<uuid>/results.json` for the input hashes, baseline, ordered checks, observations, reasons and skipped attempts. A trial has its own sibling directory. Compiler diagnostics live under `work/compiler.log` there. Keep JSON and logs private. A report with `complete` set to false is an intermediate snapshot. A complete report can still contain a failure or error.
+
+For `--junit`, create a dedicated local directory outside the game and specify a fresh XML filename. Existing files are never replaced. Expectation failures appear as `failure`, inconclusive or interrupted attempts as `error`, and unstarted attempts as `skipped`. A separate `__suite__` entry reports setup and invocation errors. The XML contains validated identifiers, reason codes, outcomes and timings. Treat a missing file, a mismatched run or a failed final write as an error.
+
+## Use a dedicated Windows worker
+
+Use a reviewed revision on a protected branch and an isolated, licensed machine. Never expose the editor worker to external pull requests. Run the editor under an unlocked interactive desktop. Complete any licensing or first-run dialogs separately. Give the job enough time for the initial import, the suite budget and shutdown. Use the CLI and Unity package from the same build. Point the example creator's `-Plugin` at the extracted `com.cranevalley.cluewren` directory to exercise a packaged build.
+
+```powershell
+$job = Join-Path 'D:\Jobs' ([guid]::NewGuid().ToString('N'))
+./eng/test-regression.ps1 -Project $game -Results $job -Unity $unity -Cli $cli -Repeat 2
+exit $LASTEXITCODE
+```
+
+The script launches its own editor, waits up to 15 minutes for the matching process to signal readiness, validates the run ID and exit code, compares each JSON outcome with JUnit and closes that editor. Use a new job path each time. Share `junit.xml` only after the script has validated the reports. Keep the editor log and CLI log on the worker. If the editor is killed, discard this run and inspect the local partial result. Repeat from a fresh copy.
+
+## Troubleshooting
+
+- `editor_not_found` or `incompatible_plugin`. Check the exact project path, both startup flags, package build and readiness message. An editor without regression support cannot advertise a dedicated session. If the CLI cannot find the editor, verify that both programs came from the same build.
+- `editor_busy`. Wait for the current owner to finish or recover. Close only the dedicated editor if it cannot recover, then restart it. Never delete a live lock or invitation. If a corrupt invitation persists, ask an administrator to confirm that both the target editor and owning CLI have exited, then quarantine only that editor's record in `%LOCALAPPDATA%\Cluewren\regression-v1\invites`. It contains connection material. Keep it private.
+- `profile_unavailable` or `baseline_changed`. Save dirty scenes, Prefab Mode changes and assets. Check the reload settings and the dedicated profile. Restart after changes. Check for scripts or packages writing settings during play.
+- `isolation_error`. Check AppContainer support, local paths and grants inherited from shared folders. Move the project and output to dedicated private locations. The test command always requires isolation.
+- `persistence_error`. Check which system is writing save data or PlayerPrefs, including package startup logic. Use a separate product identity and empty trial directories. Discard contaminated copies.
+- `target_mismatch`. Compare the actual resolved target and command with the registered interaction. Pass the correlation ID along the same path as the input, including asynchronous callbacks.
+- `scenario_timeout`. Check for a missing outcome, a held game or a condition that needs another command to resolve. Split the scenario or increase the observation budget if the delay is intentional.

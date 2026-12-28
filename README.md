@@ -14,13 +14,15 @@ The plugin connects out to the Cluewren process (the brain) on the same machine 
 
 - Windows 11 x64 only (Linux and macOS are not supported)
 - ASP.NET Core Runtime 10 (x64), which includes the .NET runtime (the .NET 10 SDK is needed only to build from source)
-- Claude Code or Codex CLI
-- A TypeSafe API key for the decision model (TypeSafe's Jev). TypeSafe is a separate service with its own account, pricing and terms; Cluewren grants no rights to it
+- Claude Code or Codex CLI for agent-led playtests
+- For model-driven play, a TypeSafe API key for the decision model (TypeSafe's Jev). TypeSafe is a separate service with its own account, pricing and terms; Cluewren grants no rights to it
 - One supported game engine:
   - Unity 6000.0 or later
   - Godot 4 (tested with 4.7.2)
   - Unreal Engine 5.8 and 5.9 (Win64 only, needs a C++ toolchain to build the plugin, plugin marked beta)
 - No administrator rights are needed
+
+The [Unity regression preview](docs/REGRESSION.md) runs checked-in tests locally without a coding agent or decision service. Use a CLI and Unity package from the same source build with this feature.
 
 ## Quick start
 
@@ -99,6 +101,7 @@ This requires the .NET 10 SDK. The binary is `src/Cluewren/bin/Release/net10.0/c
 - `cluewren connect codex --approve-tools`: set up Codex and write `default_tools_approval_mode = "approve"` so Codex calls Cluewren's tools without asking
 - `cluewren mcp`: the MCP server your agent starts
 - `cluewren run <run folder> [seconds] [--project <folder>]`: play `<run folder>/harness.cs` once, without an agent (default 30 seconds; `--project` specifies the game project folder). It prints the result and leaves the traces in `<run folder>/work`; it writes no `report.json`, which only an agent's run has
+- Use [`cluewren test`](docs/REGRESSION.md) to list, select or repeat saved checks in a dedicated Unity 6 editor and return a build result.
 - `cluewren --version`: this build's version
 - `cluewren --help`: the usage text
 
@@ -134,11 +137,13 @@ What stays local:
 
 An editor connects only after the brain invites it. The brain invites an open editor whose project is the agent's working folder, inside it, or contains it (or the exact `project` given).
 
-The compiled C# harness runs in a child process inside a Windows AppContainer with no network access, read access to its run folder, and write access only to the run's work folder (`.cluewren\runs\<id>\work`), held by a Job Object with a CPU ceiling of two logical processors' worth of the whole machine (a ceiling, not a reservation). It reaches the game and the decision model only through the cluewren process over stdio.
+For `cluewren test`, the AppContainer is mandatory. The editor runs the project's trusted game code and its registered input and observation hooks with your account's permissions. Use a disposable project on a dedicated account. See [Regression test isolation](SECURITY.md#regression-test-isolation).
+
+For `run` and MCP, the compiled C# harness runs in a child process inside a Windows AppContainer with no network access, read access to its run folder, and write access only to the run's work folder (`.cluewren\runs\<id>\work`), held by a Job Object with a CPU ceiling of two logical processors' worth of the whole machine (a ceiling, not a reservation). It reaches the game and the decision model only through the cluewren process over stdio.
 
 Input from the harness child is treated as untrusted: a line over 4 MiB, a line that is not JSON, a message of the wrong shape, a reply without value or error, or a `send` from the child ends the session and kills the child (the brain itself keeps running); per child the brain holds at most 512 items or 16 MiB across game requests and Jev requests being served and statuses waiting to be shown, past which the session ends. What the brain holds for the game on behalf of a child is bounded: 16 MiB waiting plus 32 MiB kept for replay; see SECURITY.md.
 
-If the container cannot be created, the default (`auto`) runs harness code in a plain child process created directly inside its job object with no keys in its environment, and says so in the run's tool results, in one line on the server's standard error (`cluewren: <run folder>: <note>`) and in `sandbox_note` in the run folder's report.json, whose `sandbox` field is `"appcontainer"`, `"process"`, or null when no harness code ran. That child can read the user's files and reach the network. Setting `CLUEWREN_SANDBOX=required` makes the container mandatory and refuses to run harness code without it.
+For `run` and MCP, if the container cannot be created, the default (`auto`) runs harness code in a plain child process created directly inside its job object with no keys in its environment, and says so in the run's tool results, in one line on the server's standard error (`cluewren: <run folder>: <note>`) and in `sandbox_note` in the run folder's report.json, whose `sandbox` field is `"appcontainer"`, `"process"`, or null when no harness code ran. That child can read the user's files and reach the network. Setting `CLUEWREN_SANDBOX=required` makes the container mandatory and refuses to run harness code without it.
 
 Windows 11 x64 is the only supported system. On other systems there is no container for harness code: with `CLUEWREN_SANDBOX` unset or `auto`, harness code runs in a plain child process, reported as above, that can read the user's files and reach the network (no CPU or memory limit); with `CLUEWREN_SANDBOX=required` it is refused.
 
@@ -151,6 +156,7 @@ For the threat model, verification steps and hardening guidance, see [SECURITY.m
 Files written outside the game project:
 - `%LOCALAPPDATA%\Cluewren\`: `keys.env` if created (plain text, protected by the folder's access list giving the current user only); `editors\` (adverts, present while an editor with the plugin, or a game started with its connect flag, is open); `invites\` (present while a run is active).
 - `%LOCALAPPDATA%\Cluewren-child\v2\<version>\`: a copy of the child runtime per version.
+- Regression tests keep separate editor adverts and invitations under `%LOCALAPPDATA%\Cluewren\regression-v1\` and the test compiler and child runtime under `%LOCALAPPDATA%\Cluewren-child\tests-v1\`.
 - The files `connect` writes (see Quick start step 3).
 
 Files written in the game project:

@@ -55,6 +55,16 @@ Each open editor with the plugin writes a small advert file `%LOCALAPPDATA%\Clue
 - Processes of the same Windows user are trusted: they can write adverts and read invites.
 - Godot: the addon starts `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -EncodedCommand <base64>` once per invite file (only when that file changes) to check that the invite and its folder are owned by the current user, are not links, and that the inviting process is running.
 
+### Regression test isolation
+
+Use `cluewren test` only with a reviewed project and a dedicated Windows account. Unity imports project code and runs editor extensions with that account's permissions. Review game code, dependencies, the registered getters and the input handlers. Keep production saves, cloud sync and external writes disabled. A comparison of save locations and preferences can detect a change after it happens. It cannot undo one.
+
+The dedicated editor advertises separately. It accepts one invitation for the exact project, checks process identities and remembers its owner across planned reloads. Use the same build of the CLI and Unity package. A normal playtest cannot claim this editor. The test command never falls back to a normal editor, a plain child process or a decision service.
+
+Each attempt compiles the saved C# inputs in a fresh Windows AppContainer with no network capability. The parent checks the child's effective file permissions before sending the first request. It supplies read-only copies of the test sources and allows the child to write under that attempt's work folder. The parent enforces a 64 KiB message limit, checks the trial and sequence numbers and accepts only the reads and inputs declared for this test. The general remote-call interface is unavailable. The game must check each resolved interaction before it changes state.
+
+Keep JSON reports, compiler logs and editor logs private. Only publish the [JUnit result](docs/REGRESSION.md#read-the-result) from the current job. Use a fresh local directory and require a matching process result. Do not run unreviewed changes on an editor runner or use it for a workflow triggered by an external pull request.
+
 ### Harness child input handling and resource limits
 
 - CPU ceiling: The child's job has a hard ceiling of two logical processors' worth of the whole machine. It is a ceiling, not a reservation: the child gets less when the machine is busy or when the brain itself runs in a CPU-limited job. Not set on machines with two or fewer logical processors. If it cannot be set, `CLUEWREN_SANDBOX=required` fails before any agent code runs; otherwise the run goes on and its notes say so.
@@ -200,3 +210,4 @@ For deployments in managed environments:
 - [ADR 0022](docs/adr/0022-a-build-has-the-bridge-only-when-asked.md): a build has the bridge only when asked
 - [ADR 0023](docs/adr/0023-the-data-folder-is-refused-by-its-name.md): the data folder is refused by its name
 - [ADR 0024](docs/adr/0024-an-exported-godot-game-is-told-its-project.md): an exported Godot game is told its project
+- [ADR 0025](docs/adr/0025-repeatable-tests-belong-to-the-game.md) describes how the game owns its regression cases.
