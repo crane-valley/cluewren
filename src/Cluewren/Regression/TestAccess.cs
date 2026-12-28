@@ -33,7 +33,7 @@ static class TestAccess
             catch (FileNotFoundException) { return; }
             catch (DirectoryNotFoundException) { return; }
             TestError.Require((attr & FileAttributes.ReparsePoint) == 0, Reason.IsolationError,
-                "A protected test directory contains a link.");
+                $"A protected test directory contains a link at {path}.");
             deny.Add(path);
             if ((attr & FileAttributes.Directory) == 0) return;
             directories.Add(path);

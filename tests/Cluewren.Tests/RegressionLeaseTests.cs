@@ -110,6 +110,39 @@ public sealed class RegressionLeaseTests : IDisposable
     }
 
     [Fact]
+    public async Task A_damaged_advert_can_be_ignored_only_when_its_process_is_gone()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        MakeAdvert();
+        var stale = Path.Combine(Rendezvous.EditorsFolder(Folder), "2147483647.json");
+        File.WriteAllText(stale, "{");
+        using var scope = ProjectScope.ExactlyAt(_root);
+        using var timeout = new CancellationTokenSource(5000);
+        Task<TestLease> Get() => TestLease.Acquire(_root, scope, Guid.NewGuid(), "ws://127.0.0.1:51234",
+            Handshake.NewSecret(), timeout.Token);
+        using (var lease = await Get())
+            lease.Verify();
+        Assert.Equal("{", File.ReadAllText(stale));
+        File.WriteAllText(Advert, "{");
+        Assert.Equal(Reason.EditorBusy, (await Assert.ThrowsAsync<TestError>(Get)).Reason);
+        Assert.False(File.Exists(Invite));
+    }
+
+    [Fact]
+    public async Task A_damaged_invite_during_release_is_a_cleanup_error()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        MakeAdvert();
+        using var scope = ProjectScope.ExactlyAt(_root);
+        using var timeout = new CancellationTokenSource(5000);
+        var lease = await TestLease.Acquire(_root, scope, Guid.NewGuid(), "ws://127.0.0.1:51234",
+            Handshake.NewSecret(), timeout.Token);
+        File.WriteAllText(Invite, "{");
+        Assert.Equal(Reason.CleanupError, Assert.Throws<TestError>(lease.Dispose).Reason);
+        Assert.Equal("{", File.ReadAllText(Invite));
+    }
+
+    [Fact]
     public async Task An_unrelated_advert_cannot_block_the_selected_project()
     {
         if (!OperatingSystem.IsWindows()) return;

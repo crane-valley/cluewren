@@ -107,8 +107,10 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
                             else
                             {
                                 TestError.Require(!observing && judge == null);
-                                if (late.Preparation(out _) is { } pending)
+                                if (late.Preparation(out var failure) is { } pending)
                                     Definitions.Match(attempt.Test, pending, baseline.Scenes);
+                                else
+                                    result.Record(failure);
                             }
                         }
                         catch (TestError e)

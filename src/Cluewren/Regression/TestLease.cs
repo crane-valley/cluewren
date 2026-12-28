@@ -40,13 +40,14 @@ public sealed class TestLease : IDisposable
 
     static string FileName(int pid) => pid.ToString(CultureInfo.InvariantCulture) + ".json";
 
-    static bool Alive(int pid, long born)
+    static bool Alive(int pid, long? born)
     {
-        Require(pid > 0 && born > 0, Reason.EditorBusy);
+        Require(pid > 0 && born is null or > 0, Reason.EditorBusy);
         try
         {
             using var process = Process.GetProcessById(pid);
-            return !process.HasExited && new DateTimeOffset(process.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds() == born;
+            return !process.HasExited && (born == null ||
+                new DateTimeOffset(process.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds() == born);
         }
         catch (ArgumentException) { return false; }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
@@ -80,16 +81,25 @@ public sealed class TestLease : IDisposable
             if (!int.TryParse(Path.GetFileNameWithoutExtension(name), NumberStyles.None,
                     CultureInfo.InvariantCulture, out var pid) || FileName(pid) != name)
                 continue;
-            var entry = Read<TestAdvert>(adverts, name);
-            if (entry == null)
+            TestAdvert? entry;
+            try
+            {
+                entry = Read<TestAdvert>(adverts, name);
+                if (entry == null)
+                    continue;
+                Require(!string.IsNullOrEmpty(entry.ProjectDir), Reason.EditorBusy);
+                using var admitted = project.Admit(entry.ProjectDir);
+                if (admitted == null)
+                    continue;
+                Require(entry.Pid == pid && Guid.TryParseExact(entry.EditorId, "N", out _), Reason.EditorBusy);
+                if (!Alive(pid, entry.Born))
+                    continue;
+            }
+            catch (TestError) when (!Alive(pid, null))
+            {
+                // A corrupt advert is ambiguous until the OS confirms its process is gone.
                 continue;
-            Require(!string.IsNullOrEmpty(entry.ProjectDir), Reason.EditorBusy);
-            using var admitted = project.Admit(entry.ProjectDir);
-            if (admitted == null)
-                continue;
-            Require(entry.Pid == pid && Guid.TryParseExact(entry.EditorId, "N", out _), Reason.EditorBusy);
-            if (!Alive(pid, entry.Born))
-                continue;
+            }
             Require(found == null, Reason.AmbiguousEditor);
             found = entry;
         }
@@ -216,6 +226,10 @@ public sealed class TestLease : IDisposable
                 Require(Read<TestInvitation>(_invites, _name) == _invitation, Reason.CleanupError);
                 Retry(() => File.Delete(Path.Combine(_invites.Root, _name)));
             });
+        }
+        catch (TestError e) when (e.Reason == Reason.EditorBusy)
+        {
+            throw new TestError(Reason.CleanupError, "Could not release the editor invitation.", e);
         }
         finally
         {

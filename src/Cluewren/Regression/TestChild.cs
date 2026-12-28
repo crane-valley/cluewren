@@ -9,6 +9,7 @@ namespace Cluewren.Regression;
 [SupportedOSPlatform("windows")]
 public sealed class TestChild : IDisposable
 {
+    const int ExitWait = 1500;
     readonly WindowsContainer _process;
     readonly string _folder;
     readonly FileStream _claim;
@@ -81,8 +82,7 @@ public sealed class TestChild : IDisposable
                 throw new TestError(Reason.OutputError, "Cannot create compiler diagnostics.", e);
             }
             child = new TestChild(process, claim, trial.Root, id, requestId, log);
-            try { child.Write(new { type = "regression-v1", trialId = id, requestId }); }
-            catch (IOException e) { throw new TestError(Reason.ChildExit, "The test process did not start.", e); }
+            child.Write(new { type = "regression-v1", trialId = id, requestId });
             return child;
         }
         catch (Exception failure)
@@ -90,14 +90,7 @@ public sealed class TestChild : IDisposable
             if (child != null)
                 child.Dispose();
             else
-            {
-                try { process?.Dispose(); }
-                finally
-                {
-                    if (!WindowsContainer.TryRelease(claim, trial.Root))
-                        throw new TestError(Reason.CleanupError, "Could not retire the test container.", failure);
-                }
-            }
+                Retire(process, claim, trial.Root, null, failure);
             throw;
         }
     }
@@ -124,9 +117,13 @@ public sealed class TestChild : IDisposable
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(message, TestJson.Format);
         TestError.Require(bytes.Length <= 65536);
-        _process.Input.Write(bytes);
-        _process.Input.WriteByte((byte)'\n');
-        _process.Input.Flush();
+        try
+        {
+            _process.Input.Write(bytes);
+            _process.Input.WriteByte((byte)'\n');
+            _process.Input.Flush();
+        }
+        catch (IOException e) { throw new TestError(Reason.ChildExit, "The test process closed its input.", e); }
     }
 
     byte[]? Read()
@@ -207,25 +204,29 @@ public sealed class TestChild : IDisposable
         _disposed = true;
         _process.Kill();
         Task[] tasks = [_diagnostics, _read ?? Task.CompletedTask, _write ?? Task.CompletedTask];
-        bool exited = false, retired = false;
-        try { Task.WaitAll(tasks, 1500); }
+        try { Task.WaitAll(tasks, ExitWait); }
         catch (AggregateException) { }
+        finally { Retire(_process, _claim, _folder, _log); }
+        if (!tasks.All(t => t.IsCompleted))
+            throw new TestError(Reason.CleanupError, "Could not close the test pipes.");
+    }
+
+    static void Retire(WindowsContainer? process, FileStream claim, string folder, FileStream? log,
+        Exception? failure = null)
+    {
+        // Keep the marker for the next run unless the process has actually exited.
+        bool exited = false, retired = false;
+        try { exited = process == null || process.Close(ExitWait); }
         finally
         {
-            // Closing stderr early must not release the exclusive log handle while the harness is alive.
-            // Leave time to restore the editor even when Windows is slow to terminate the child.
-            try { exited = _process.Close(1500); }
+            try { log?.Dispose(); }
             finally
             {
-                try { _log.Dispose(); }
-                finally
-                {
-                    if (exited) retired = WindowsContainer.TryRelease(_claim, _folder);
-                    else _claim.Dispose();
-                }
+                if (exited) retired = WindowsContainer.TryRelease(claim, folder);
+                else claim.Dispose();
             }
         }
-        if (!retired || !tasks.All(t => t.IsCompleted))
-            throw new TestError(Reason.CleanupError, "Could not retire the test container.");
+        if (!retired)
+            throw new TestError(Reason.CleanupError, "Could not retire the test container.", failure);
     }
 }
