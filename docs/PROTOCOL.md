@@ -239,8 +239,8 @@ exits with code 1.
 
 ## After the welcome: frame types in each direction
 
-All frames are WebSocket text frames holding one JSON object each. The brain reads frames of at most 16 MiB; a larger
-one drops the connection (see Resume).
+All frames are WebSocket text frames holding one JSON object each. The brain reads frames of at most 16 MiB. An
+oversized frame or invalid JSON ends the session.
 
 Brain to plugin:
 - request: `{ "type": "request", "id": 1, "op": "<op>", "args": {} }`. args is always an object.
@@ -293,9 +293,10 @@ abnormal close). In an ordinary Unreal editor (no connect flag) the log capture 
 brain's proof verifies.
 
 What the brain keeps for replay: frames sent on the socket, at most 1024 frames and 32 MiB; older ones are dropped.
-If resume's received is below the id of a dropped request (plugin missed a request that is not kept in the buffer),
-the brain ends the session: after welcome and proof it closes with a plain normal close (status 1000, reason
-"resume refused"), not an error frame, and the plugin ends as for any lost brain.
+For a suspended session, received must be a nonnegative integer at least as large as the last acknowledged id and
+any discarded request id. It cannot exceed the highest id the brain tried to send. A missing or invalid position ends
+the session after welcome and proof. The brain sends a normal close (status 1000, reason "resume refused") and the
+plugin ends as for any lost brain.
 
 What the brain queues: frames a harness child had it send (requests and statuses from harness code) are taken only
 while less than 16 MiB waits to be sent; past that they are refused. The brain's own frames (releasing input, pausing,

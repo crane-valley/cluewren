@@ -14,7 +14,7 @@ public sealed class FakePlugin : IAsyncDisposable
     public string Session { get; private set; } = "";
 
     public static Dictionary<string, object?> Hello(byte[] secret, byte[] nonce, string project, string? resume = null,
-        string? engine = null, long received = 0, string host = "editor") => new()
+        string? engine = null, long? received = 0, string host = "editor") => new()
     {
         ["type"] = "hello",
         ["protocol"] = BridgeServer.Protocol,
@@ -28,7 +28,7 @@ public sealed class FakePlugin : IAsyncDisposable
     };
 
     public static async Task<FakePlugin> ConnectAsync(string url, byte[] secret, string project, string? resume = null,
-        string? engine = null, long received = 0, string host = "editor")
+        string? engine = null, long? received = 0, string host = "editor")
     {
         var (plugin, proof) = await BeginAsync(url, secret, project, resume, engine, received, host);
         await plugin.ConfirmAsync(proof);
@@ -36,12 +36,15 @@ public sealed class FakePlugin : IAsyncDisposable
     }
 
     public static async Task<(FakePlugin Plugin, byte[] Proof)> BeginAsync(string url, byte[] secret, string project,
-        string? resume = null, string? engine = null, long received = 0, string host = "editor")
+        string? resume = null, string? engine = null, long? received = 0, string host = "editor",
+        Action<Dictionary<string, object?>>? configure = null)
     {
         var plugin = new FakePlugin();
         await plugin.Socket.ConnectAsync(new Uri(url), default);
         var nonce = Handshake.NewNonce();
-        await plugin.SendAsync(Hello(secret, nonce, project, resume, engine, received, host));
+        var hello = Hello(secret, nonce, project, resume, engine, received, host);
+        configure?.Invoke(hello);
+        await plugin.SendAsync(hello);
         using var welcome = await plugin.ReceiveAsync();
         var root = welcome.RootElement;
         Assert.True("welcome" == root.GetProperty("type").GetString(), root.GetRawText());
@@ -474,21 +477,64 @@ public sealed class BridgeServerTests : IDisposable
         Assert.Equal(2, answer.Result.GetProperty("yaw").GetInt32());
     }
 
+    [Fact]
+    public async Task A_request_cancelled_before_dispatch_never_reaches_the_game()
+    {
+        await using var server = await StartAsync();
+        await using var plugin = await FakePlugin.ConnectAsync(server.Url, Secret, _project);
+        var link = await server.NextLinkAsync();
+        using var stopped = new CancellationTokenSource();
+        stopped.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => link.RequestAsync("cancelled", ct: stopped.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => link.RequestWithinAsync("cancelled", ct: stopped.Token));
+        link.Post("keep");
+        using var next = await plugin.ReceiveAsync();
+        Assert.Equal("keep", next.RootElement.GetProperty("op").GetString());
+        Assert.Equal(1, next.RootElement.GetProperty("id").GetInt64());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(-1L)]
+    [InlineData(2L)]
+    public async Task A_resume_without_a_valid_position_cannot_silently_discard_a_request(long? received)
+    {
+        await using var server = await StartAsync();
+        await using var first = await FakePlugin.ConnectAsync(server.Url, Secret, _project);
+        var link = await server.NextLinkAsync();
+        var pending = link.RequestAsync("pose");
+        using var frame = await first.ReceiveAsync();
+        await first.Socket.CloseOutputAsync((WebSocketCloseStatus)1012, "reload", default);
+        await using var invalid = await ResumeAsync(server.Url, first.Session, _project, received);
+        await Assert.ThrowsAsync<GameDisconnectedException>(() => pending.WaitAsync(TimeSpan.FromSeconds(3)));
+    }
+
     [Theory]
     [InlineData("type")]
     [InlineData("escape")]
+    [InlineData("cancelled-handler")]
+    [InlineData("oversized")]
     [InlineData("handler")]
     public async Task A_failed_receiver_cannot_leave_a_waiting_request_on_an_unowned_link(string source)
     {
-        await using var server = await StartAsync(TimeSpan.FromMilliseconds(100));
+        await using var server = await StartAsync();
         await using var plugin = await FakePlugin.ConnectAsync(server.Url, Secret, _project);
         var link = await server.NextLinkAsync();
         var request = link.RequestAsync("pose");
         using var message = await plugin.ReceiveAsync();
-        if (source == "handler")
+        if (source is "handler" or "cancelled-handler")
         {
-            link.Event += _ => throw new InvalidOperationException("Cannot process the event.");
+            link.Event += _ => throw (source == "handler"
+                ? new InvalidOperationException("Cannot process the event.") : new OperationCanceledException());
             await plugin.SendAsync(new { type = "events", events = new[] { new { kind = "example" } } });
+        }
+        else if (source == "oversized")
+        {
+            var frame = new byte[16 << 20];
+            frame.AsSpan().Fill((byte)' ');
+            "{}"u8.CopyTo(frame);
+            await plugin.Socket.SendAsync(frame, WebSocketMessageType.Text, false, default);
+            await plugin.Socket.SendAsync(" "u8.ToArray(), WebSocketMessageType.Text, true, default);
         }
         else if (source == "escape")
             await plugin.Socket.SendAsync(Encoding.UTF8.GetBytes("""{"type":"\ud800"}"""),
@@ -602,7 +648,7 @@ public sealed class BridgeServerTests : IDisposable
             Assert.Equal(id, await NextIdAsync(third));
     }
 
-    static async Task<FakePlugin> ResumeAsync(string url, string session, string project, long received = 0)
+    static async Task<FakePlugin> ResumeAsync(string url, string session, string project, long? received = 0)
     {
         for (var i = 0; i < 200; i++)
         {

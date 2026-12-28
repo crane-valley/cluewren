@@ -389,6 +389,16 @@ namespace Cluewren.Editor
                 }
                 var data = Json.Obj(args, "payload");
                 Require(data != null, "invalid_result");
+                if (op == "regression.finish" && state.run.Length == 0 && Json.Bool(data, "interruptedAcquire", false))
+                {
+                    // The acquisition could have been refused while the caller was cancelling its wait.
+                    Require(activeRun == invitedRun && state.phase == "idle" && state.session.Length == 0 &&
+                        state.trial.Length == 0 && state.saves.Length == 0 && !state.playRequested &&
+                        !state.releasePending && !state.releaseFailed && !state.verificationFailed &&
+                        !SessionState.GetBool(Restart, false) && ReadInvite(confirm: true), "editor_busy");
+                    client.Respond(request, Status(invitedRun, "notAcquired"));
+                    return;
+                }
                 if (op != "regression.acquire")
                     Require(state.run == invitedRun && state.session == client.SessionId &&
                         Alive(state.parent, state.parentBorn), "editor_busy");

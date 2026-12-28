@@ -33,7 +33,8 @@ public sealed class BridgeLink : IGameLink
     long _nextId;
     long _queuedBytes;
     long _sentBytes;
-    long _droppedThrough;
+    long _replayFloor;
+    long _sentThrough;
     long _gameTime = BitConverter.DoubleToInt64Bits(double.NaN);
     volatile string? _closed;
     volatile PluginInfo _plugin;
@@ -109,6 +110,7 @@ public sealed class BridgeLink : IGameLink
 
     async Task<GameAnswer> RequestAsync(string op, Action<Utf8JsonWriter>? args, TimeSpan? timeout, bool within, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var answer = new TaskCompletionSource<JsonDocument>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (Enqueue(op, args, answer, within) is not { } id)
             throw new GameDisconnectedException(_closed ?? Stalled);
@@ -239,7 +241,12 @@ public sealed class BridgeLink : IGameLink
         {
             while (true)
             {
-                var frame = await ReceiveAsync(socket, ct).ConfigureAwait(false);
+                JsonDocument? frame;
+                try { frame = await ReceiveAsync(socket, ct).ConfigureAwait(false); }
+                catch (Exception e) when (e is WebSocketException or OperationCanceledException)
+                {
+                    return null;
+                }
                 if (frame is null)
                     return socket.CloseStatus;
                 try { Feed(frame); }
@@ -249,10 +256,6 @@ public sealed class BridgeLink : IGameLink
                     throw;
                 }
             }
-        }
-        catch (Exception e) when (e is WebSocketException or OperationCanceledException)
-        {
-            return null;
         }
         finally
         {
@@ -272,6 +275,7 @@ public sealed class BridgeLink : IGameLink
                 _unsent ??= _replay.TryDequeue(out var replayed)
                     ? replayed
                     : await _outgoing.Reader.ReadAsync(ct).ConfigureAwait(false);
+                _sentThrough = Math.Max(_sentThrough, _unsent.Value.Id);
                 await socket.SendAsync(_unsent.Value.Frame, WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
                 var size = _unsent.Value.Frame.Length;
                 Interlocked.Add(ref _queuedBytes, -size);
@@ -281,7 +285,7 @@ public sealed class BridgeLink : IGameLink
                 {
                     var dropped = _sent.Dequeue();
                     _sentBytes -= dropped.Frame.Length;
-                    _droppedThrough = Math.Max(_droppedThrough, dropped.Id);
+                    _replayFloor = Math.Max(_replayFloor, dropped.Id);
                 }
                 _unsent = null;
             }
@@ -293,17 +297,18 @@ public sealed class BridgeLink : IGameLink
 
     // A send can succeed after the plugin's 1012 close left it, while the socket still reads Open, so only the plugin
     // knows what arrived. Runs between pumps: no send loop is alive.
-    // False when a request the plugin didn't get is no longer kept: going on would leave a gap nobody sees.
-    internal bool Resume(PluginInfo plugin, long? received)
+    // The position cannot precede discarded or acknowledged requests, or claim a request never sent.
+    internal bool Resume(PluginInfo plugin, long received)
     {
-        if (_droppedThrough > (received ?? 0))
+        if (received < _replayFloor || received > _sentThrough)
             return false;
+        _replayFloor = received;
         // What was already waiting for replay comes after these: it was queued later.
         var later = _replay.ToArray();
         _replay.Clear();
         foreach (var frame in _sent)
         {
-            if (frame.Id > (received ?? long.MaxValue))
+            if (frame.Id > received)
             {
                 _replay.Enqueue(frame);
                 Interlocked.Add(ref _queuedBytes, frame.Frame.Length);
@@ -380,6 +385,8 @@ public sealed class BridgeLink : IGameLink
                 if (result.MessageType == WebSocketMessageType.Close)
                     return null;
                 used += result.Count;
+                if ((large?.WrittenCount ?? 0) + used > MaxFrameBytes)
+                    throw new JsonException("Bridge frame too large.");
                 if (result.EndOfMessage)
                 {
                     // From a stream: Parse(ReadOnlyMemory) keeps that memory, and chunk goes back to the pool below.
@@ -393,8 +400,6 @@ public sealed class BridgeLink : IGameLink
                     large ??= new ArrayBufferWriter<byte>(chunk.Length * 2);
                     large.Write(chunk);
                     used = 0;
-                    if (large.WrittenCount > MaxFrameBytes)
-                        throw new WebSocketException(WebSocketError.Faulted, "frame too large");
                 }
             }
         }

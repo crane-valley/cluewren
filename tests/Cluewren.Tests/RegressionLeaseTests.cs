@@ -1,3 +1,4 @@
+using System.Net.WebSockets;
 using System.Text.Json;
 using Cluewren.Bridge;
 using Cluewren.Mcp;
@@ -47,6 +48,124 @@ public sealed class RegressionLeaseTests : IDisposable
         Assert.True(File.Exists(Invite + ".lock"));
         using var second = await Get();
         second.Verify();
+    }
+
+    [Theory]
+    [InlineData("unclaimed")]
+    [InlineData("claimed")]
+    [InlineData("reloading")]
+    public async Task Interrupting_initialization_reconciles_ownership_and_a_lost_finish_reply(string phase)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var advert = MakeAdvert();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        var id = Guid.NewGuid();
+        var connecting = UnityTestEditor.Connect(_root, _root, id, timeout.Token);
+        while (!File.Exists(Invite))
+        {
+            if (connecting.IsFaulted) await connecting;
+            await Task.Delay(10, timeout.Token);
+        }
+        var invitation = TestJson.Read<TestInvitation>(File.ReadAllBytes(Invite), Reason.ProtocolError);
+        await using var first = await Join();
+        var editor = await connecting;
+        FakePlugin? resumed = null;
+        Task? shutdown = null;
+        try
+        {
+            var initialize = editor.Initialize(cancel.Token, cancel.Token);
+            var acquire = await Read(first, "acquire");
+            if (phase == "reloading")
+            {
+                await Answer(first, acquire, "ready");
+                await Read(first, "refresh");
+            }
+            cancel.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => initialize);
+            shutdown = editor.DisposeAsync().AsTask();
+            var finish = await Read(first, "finish");
+            if (phase == "reloading")
+            {
+                // The old domain handled finish, but reloaded before its reply reached the socket.
+                await first.Socket.CloseOutputAsync((WebSocketCloseStatus)1012, "reload", timeout.Token);
+                resumed = await Join(first.Session, finish.GetProperty("id").GetInt64());
+                var retry = await Read(resumed, "finish");
+                Assert.True(retry.GetProperty("id").GetInt64() > finish.GetProperty("id").GetInt64());
+                await Answer(resumed, retry, "finished");
+                await shutdown.WaitAsync(timeout.Token);
+            }
+            else
+            {
+                await Answer(first, finish, phase == "claimed" ? "finished" : "notAcquired");
+                await shutdown.WaitAsync(timeout.Token);
+                Assert.True(finish.GetProperty("args").GetProperty("payload").GetProperty("interruptedAcquire").GetBoolean());
+            }
+            Assert.False(File.Exists(Invite));
+        }
+        finally
+        {
+            try
+            {
+                if (shutdown?.IsCompleted != true)
+                {
+                    var socket = (resumed ?? first).Socket;
+                    if (socket.State == WebSocketState.Open)
+                        await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "test ended", CancellationToken.None);
+                    try { await (shutdown ?? editor.DisposeAsync().AsTask()).WaitAsync(TimeSpan.FromSeconds(5)); }
+                    catch (TestError) { } // Preserve the failed assertion while the test connection winds down.
+                }
+            }
+            finally
+            {
+                if (resumed != null) await resumed.DisposeAsync();
+            }
+        }
+
+        async Task<FakePlugin> Join(string? session = null, long received = 0)
+        {
+            while (true)
+            {
+                var (plugin, proof) = await FakePlugin.BeginAsync(invitation.Url,
+                    Convert.FromBase64String(invitation.Secret), _root, session, "unity", received, configure: hello =>
+                    {
+                        hello["features"] = new[] { "regression-v1" };
+                        hello["regression_run"] = id;
+                        hello["regression_editor"] = advert.EditorId;
+                        hello["engine_version"] = advert.EngineVersion;
+                        hello["plugin_version"] = advert.PluginVersion;
+                    });
+                if (session == null || session == plugin.Session)
+                {
+                    await plugin.ConfirmAsync(proof);
+                    return plugin;
+                }
+                await plugin.DisposeAsync();
+                await Task.Delay(10, timeout.Token);
+            }
+        }
+
+        async Task<JsonElement> Read(FakePlugin plugin, string action)
+        {
+            while (true)
+            {
+                using var frame = await plugin.ReceiveAsync().WaitAsync(timeout.Token);
+                var data = frame.RootElement;
+                if (data.GetProperty("type").ValueEquals("regressionHeartbeat"))
+                {
+                    await plugin.SendAsync(data);
+                    await plugin.SendAsync(data);
+                    continue;
+                }
+                Assert.Equal("regression." + action, data.GetProperty("op").GetString());
+                return data.Clone();
+            }
+        }
+
+        Task Answer(FakePlugin plugin, JsonElement sent, string state) => plugin.SendAsync(new
+        {
+            type = "response", id = sent.GetProperty("id").GetInt64(), ok = true, result = new { id, state },
+        });
     }
 
     [Fact]

@@ -296,9 +296,9 @@ public sealed class BridgeServer : IAsyncDisposable
             if (resumable is not null)
             {
                 var plugin = new BridgeLink.PluginInfo(root);
-                long? last = root.TryGetProperty("received", out var received) && received.TryGetInt64(out var seen)
-                    ? seen : null;
-                const string gone = "the game came back after requests it missed were no longer kept";
+                long last = root.TryGetProperty("received", out var received) && received.ValueKind == JsonValueKind.Number
+                    && received.TryGetInt64(out var seen) ? seen : -1;
+                const string gone = "the game resumed with an invalid position or missed requests no longer kept";
                 bool gap = false;
                 // While waiting for proof this generation could expire, resume, or even suspend again.
                 lock (_sessions)

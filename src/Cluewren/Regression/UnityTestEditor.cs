@@ -42,6 +42,7 @@ public sealed class UnityTestEditor : ITestEditor
     int _generation;
     long _pulse;
     string? _baseline;
+    bool _interruptedAcquire;
     int _finishSeconds;
     long _finishRefreshBy;
 
@@ -59,14 +60,17 @@ public sealed class UnityTestEditor : ITestEditor
 
     public CancellationToken Lost => _expired.Token;
 
-    public static async Task<ITestEditor> Connect(string project, Guid runId, CancellationToken ct)
+    public static Task<ITestEditor> Connect(string project, Guid runId, CancellationToken ct) =>
+        Connect(Rendezvous.DefaultFolder, project, runId, ct);
+
+    public static async Task<ITestEditor> Connect(string root, string project, Guid runId, CancellationToken ct)
     {
         var secret = Handshake.NewSecret();
         var server = await BridgeServer.StartAsync(secret, ProjectScope.ExactlyAt(project), TimeSpan.FromSeconds(180));
         TestLease? lease = null;
         try
         {
-            lease = await TestLease.Acquire(Rendezvous.DefaultFolder, server.Scope, runId, server.Url, secret, ct);
+            lease = await TestLease.Acquire(root, server.Scope, runId, server.Url, secret, ct);
             var link = await server.NextLinkAsync(ct);
             Require(link.Closed == null, Reason.ConnectionError);
             return new UnityTestEditor(server, link, lease);
@@ -304,6 +308,7 @@ public sealed class UnityTestEditor : ITestEditor
         catch (OperationCanceledException) when (acquisition.IsCancellationRequested)
         {
             // Unity may already own the run while its acknowledgement is still in flight.
+            _interruptedAcquire = true;
             _finishSeconds = 30;
             throw;
         }
@@ -354,6 +359,27 @@ public sealed class UnityTestEditor : ITestEditor
         Validate();
     }
 
+    async Task<Status?> Finish(bool refreshing, CancellationToken ct)
+    {
+        if (!refreshing)
+            return await Request<Status>("finish", new { interruptedAcquire = _interruptedAcquire }, ct, _finishSeconds);
+
+        // A reload can keep the request id and lose the reply. Retry the same run on the new
+        // connection without shortening a slow finish on an uninterrupted connection.
+        int generation = Volatile.Read(ref _link.Generation);
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var reply = Request<Status>("finish", new { }, attempt.Token, 60);
+        while (!reply.IsCompleted && generation == Volatile.Read(ref _link.Generation))
+            await Task.WhenAny(reply, Task.Delay(100));
+        if (!reply.IsCompleted)
+            await attempt.CancelAsync();
+        try { return await reply; }
+        catch (OperationCanceledException) when (attempt.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         try
@@ -374,9 +400,11 @@ public sealed class UnityTestEditor : ITestEditor
                     }
                     try
                     {
-                        var ack = await Request<Status>("finish", new { }, cleanup.Token,
-                            refreshing ? 60 : _finishSeconds);
-                        Require(ack.State == "finished" && ack.Id == _lease.RunId.ToString(), Reason.CleanupError);
+                        if (refreshing) lock (_state) CheckLink();
+                        var ack = await Finish(refreshing, cleanup.Token);
+                        if (ack == null) continue;
+                        Require(ack.Id == _lease.RunId.ToString() &&
+                            (ack.State == "finished" || _interruptedAcquire && ack.State == "notAcquired"), Reason.CleanupError);
                         break;
                     }
                     catch (TestError e) when (refreshing && !cleanup.IsCancellationRequested &&
