@@ -494,6 +494,48 @@ public sealed class BridgeServerTests : IDisposable
     }
 
     [Theory]
+    [InlineData("success", 0)]
+    [InlineData("error", 0)]
+    [InlineData("late", 0)]
+    [InlineData("success", 1)]
+    public async Task A_resume_cannot_go_back_before_a_response(string reply, long received)
+    {
+        await using var server = await StartAsync();
+        await using var first = await FakePlugin.ConnectAsync(server.Url, Secret, _project);
+        var link = await server.NextLinkAsync();
+        using var cancelled = new CancellationTokenSource();
+        var firstAnswer = link.RequestAsync("apply", ct: cancelled.Token);
+        Assert.Equal(1, await NextIdAsync(first));
+        if (reply == "late")
+        {
+            cancelled.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => firstAnswer);
+        }
+        await first.SendAsync(new { type = "response", id = 1, ok = reply != "error", result = new { } });
+        if (reply == "error")
+            await Assert.ThrowsAsync<GameException>(() => firstAnswer);
+        if (reply == "success")
+            (await firstAnswer).Dispose();
+
+        var secondAnswer = link.RequestAsync("pose");
+        Assert.Equal(2, await NextIdAsync(first));
+        await first.Socket.CloseOutputAsync((WebSocketCloseStatus)1012, "reload", default);
+        await using var resumed = await ResumeAsync(server.Url, first.Session, _project, received);
+        if (received == 0)
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var closed = await resumed.Socket.ReceiveAsync(new byte[1024], limit.Token);
+            Assert.Equal(WebSocketMessageType.Close, closed.MessageType);
+            await Assert.ThrowsAsync<GameDisconnectedException>(() => secondAnswer.WaitAsync(limit.Token));
+            return;
+        }
+        Assert.Equal(2, await NextIdAsync(resumed));
+        await resumed.SendAsync(new { type = "response", id = 2, ok = true, result = new { } });
+        using var answer = await secondAnswer;
+        Assert.Equal(0, link.QueuedBytes);
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData(-1L)]
     [InlineData(2L)]
@@ -511,6 +553,8 @@ public sealed class BridgeServerTests : IDisposable
 
     [Theory]
     [InlineData("type")]
+    [InlineData("negative")]
+    [InlineData("ahead")]
     [InlineData("escape")]
     [InlineData("cancelled-handler")]
     [InlineData("oversized")]
@@ -536,6 +580,8 @@ public sealed class BridgeServerTests : IDisposable
             await plugin.Socket.SendAsync(frame, WebSocketMessageType.Text, false, default);
             await plugin.Socket.SendAsync(" "u8.ToArray(), WebSocketMessageType.Text, true, default);
         }
+        else if (source is "negative" or "ahead")
+            await plugin.SendAsync(new { type = "response", id = source == "negative" ? -1 : 2, ok = true });
         else if (source == "escape")
             await plugin.Socket.SendAsync(Encoding.UTF8.GetBytes("""{"type":"\ud800"}"""),
                 WebSocketMessageType.Text, true, default);

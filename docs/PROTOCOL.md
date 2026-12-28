@@ -293,8 +293,10 @@ abnormal close). In an ordinary Unreal editor (no connect flag) the log capture 
 brain's proof verifies.
 
 What the brain keeps for replay: frames sent on the socket, at most 1024 frames and 32 MiB; older ones are dropped.
-For a suspended session, received must be a nonnegative integer at least as large as the last acknowledged id and
-any discarded request id. It cannot exceed the highest id the brain tried to send. A missing or invalid position ends
+For a suspended session, received must be a nonnegative integer at least as large as every previously reported
+position, every request id answered by the plugin and every discarded request id. An error response or a response
+that arrives after the caller stopped waiting also counts. The position cannot exceed the highest id the brain
+tried to send. A missing or invalid position ends
 the session after welcome and proof. The brain sends a normal close (status 1000, reason "resume refused") and the
 plugin ends as for any lost brain.
 

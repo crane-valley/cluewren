@@ -35,6 +35,7 @@ public sealed class BridgeLink : IGameLink
     long _sentBytes;
     long _replayFloor;
     long _sentThrough;
+    long _answeredThrough;
     long _gameTime = BitConverter.DoubleToInt64Bits(double.NaN);
     volatile string? _closed;
     volatile PluginInfo _plugin;
@@ -236,13 +237,13 @@ public sealed class BridgeLink : IGameLink
     internal async Task<WebSocketCloseStatus?> PumpAsync(WebSocket socket, CancellationToken ct)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var sender = SendLoopAsync(socket, stop.Token);
+        var sender = SendLoopAsync(socket, stop);
         try
         {
             while (true)
             {
                 JsonDocument? frame;
-                try { frame = await ReceiveAsync(socket, ct).ConfigureAwait(false); }
+                try { frame = await ReceiveAsync(socket, stop.Token).ConfigureAwait(false); }
                 catch (Exception e) when (e is WebSocketException or OperationCanceledException)
                 {
                     return null;
@@ -264,8 +265,9 @@ public sealed class BridgeLink : IGameLink
         }
     }
 
-    async Task SendLoopAsync(WebSocket socket, CancellationToken ct)
+    async Task SendLoopAsync(WebSocket socket, CancellationTokenSource stop)
     {
+        var ct = stop.Token;
         try
         {
             while (true)
@@ -275,7 +277,7 @@ public sealed class BridgeLink : IGameLink
                 _unsent ??= _replay.TryDequeue(out var replayed)
                     ? replayed
                     : await _outgoing.Reader.ReadAsync(ct).ConfigureAwait(false);
-                _sentThrough = Math.Max(_sentThrough, _unsent.Value.Id);
+                Volatile.Write(ref _sentThrough, Math.Max(_sentThrough, _unsent.Value.Id));
                 await socket.SendAsync(_unsent.Value.Frame, WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
                 var size = _unsent.Value.Frame.Length;
                 Interlocked.Add(ref _queuedBytes, -size);
@@ -293,6 +295,12 @@ public sealed class BridgeLink : IGameLink
         catch (Exception e) when (e is WebSocketException or OperationCanceledException or ChannelClosedException)
         {
         }
+        finally
+        {
+            // A failed write need not end the outstanding read on a half-open socket.
+            if (!ct.IsCancellationRequested)
+                await stop.CancelAsync().ConfigureAwait(false);
+        }
     }
 
     // A send can succeed after the plugin's 1012 close left it, while the socket still reads Open, so only the plugin
@@ -300,7 +308,7 @@ public sealed class BridgeLink : IGameLink
     // The position cannot precede discarded or acknowledged requests, or claim a request never sent.
     internal bool Resume(PluginInfo plugin, long received)
     {
-        if (received < _replayFloor || received > _sentThrough)
+        if (received < Math.Max(_replayFloor, _answeredThrough) || received > _sentThrough)
             return false;
         _replayFloor = received;
         // What was already waiting for replay comes after these: it was queued later.
@@ -346,9 +354,13 @@ public sealed class BridgeLink : IGameLink
             t.TryGetDouble(out var time) && double.IsFinite(time))
             Interlocked.Exchange(ref _gameTime, BitConverter.DoubleToInt64Bits(time));
         if (kind == "response" && root.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number &&
-            id.TryGetInt64(out var rid) && _pending.TryRemove(rid, out var waiting))
+            id.TryGetInt64(out var rid))
         {
-            if (!waiting.TrySetResult(frame))
+            if (rid <= 0 || rid > Volatile.Read(ref _sentThrough))
+                throw new JsonException("Response outside the sent request range.");
+            // The receive loop alone records replies, including ones that outlive their caller.
+            _answeredThrough = Math.Max(_answeredThrough, rid);
+            if (!_pending.TryRemove(rid, out var waiting) || !waiting.TrySetResult(frame))
                 frame.Dispose();
             return;
         }
