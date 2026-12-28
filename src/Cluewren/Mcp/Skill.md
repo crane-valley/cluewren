@@ -5,6 +5,11 @@ description: Playtest the game open in the user's Unity, Unreal or Godot editor 
 
 # Playtesting with Cluewren
 
+Use the playtest workflow for exploration, checking a claim or reaching a goal. A request to run or author
+a checked-in regression case uses the separate workflow at the end of this skill.
+
+## Playtest the game
+
 Cluewren plays the game open in the user's editor: a fast decision model makes the choices in play, inside a
 harness you write for this game and this request. You research the game's code, try things in the live game, write and
 revise the harness, and report what play showed. Its tools come from the `cluewren` MCP server.
@@ -30,5 +35,25 @@ revise the harness, and report what play showed. Its tools come from the `cluewr
    conversation.
 7. Once `report` says "Reported", the run is over: tell the user its outcome in a few lines.
 
-Write only in the run's folder and the game's memory folder, both named by start_run, and don't change the user's
-project or the game's files: the game is acted on only through play, with the tools of `cluewren`.
+During a playtest, write only in the run's folder and the game's memory folder, both named by start_run.
+Leave the project and game files unchanged. Interact with the game only through the playtest tools.
+
+## Run or author a regression check
+
+Use this workflow only when the user explicitly requests a repeatable regression check. Finish any active
+playtest first. A regression check uses the local `cluewren test` command. It needs a trusted, dedicated Unity 6
+project on Windows 11 x64 with the regression profile, a matching CLI and a dedicated editor launched with
+`-CluewrenConnect -CluewrenRegression`. Never point it at an ordinary playtest editor or a live player profile.
+
+- For a run, list the checked-in cases with `cluewren test --project <absolute-folder> --list`, then run the
+  selected case with `--case <id>`. Inspect the exit code and the complete JSON for that invocation. Report the
+  failed expectation, first blocked prerequisite or error. A timeout, a missing observation or a broken editor
+  cannot prove a game defect.
+- For authoring, work only in the project and files the user authorized. Read the project's regression guide
+  and its existing examples. Use the Cluewren repository's `docs/REGRESSION.md` for the format. Translate a
+  reproducible observation into one initial condition, ordered prerequisites and a single observable expectation.
+  Use normal game inputs and typed reads. Do not copy playtest memory, generated logs or model decisions into a check.
+- Prove the case on the broken build before the game fix. Keep the manifest, harness, optional library, profile and
+  getters unchanged for the fixed build. Check the item IDs, test input hashes, hook and getter hashes. Verify that
+  only the expectation changes from failed to passed, then repeat in a fresh copy. If either build is unavailable
+  or the proof is incomplete, label the draft unverified and leave it out of the active manifest.

@@ -112,6 +112,22 @@ case "exit-reached":
     return sample.Bool("arrived") == true ? CheckState.Met : CheckState.Mismatch;
 ```
 
+## Keep a finding from a playtest
+
+Finish the playtest and save the observation you want to reproduce. A request to explore the game leaves its files unchanged. When you choose to keep a regression check, use a separate development copy. Define the smallest sequence of ordinary inputs and observable states that reproduces the finding. Keep model choices, machine-local paths and playtest memory out of the check.
+
+For example, a player sees the chest open and hears the reward sound, yet the door refuses to open. The [chest and exit case](../examples/UnityRegression/CluewrenTests/chest-exit/harness.cs.txt) first establishes that the chest is closed and the door locked. It waits for the reward to resolve without assuming the reward unlocks the door. An explicit refusal from the door then fails `exit-reached`. If the player cannot reach the chest, the prerequisite blocks the verdict.
+
+1. Add the check, its observations and the input hooks to the broken build. Run just that case. Confirm every prerequisite is met and the expectation fails for the observed reason. Keep the run ID and report.
+2. Change the game logic and rerun the same case. Use the same CLI, Kit, editor and plugin versions. Keep the definition, harness, library, profile and getters identical. The expectation must pass on every attempt.
+3. Compare the two complete reports. Inspect the game diff as well. Source hashes cover the registered compilation inputs. Check asset and settings changes separately. Repeat in a fresh copy to rule out a dependency on local state.
+
+```powershell
+./eng/compare-regression-check.ps1 -Case chest-exit -Before $brokenReport -After $fixedReport
+```
+
+Set `$brokenReport` and `$fixedReport` to the absolute paths of the two `results.json` files. The comparison prints the expectation, attempt counts and changed compilation inputs. It rejects changes to test inputs, hook code or getter code. If you cannot reproduce the failure or rerun the fix, keep the draft outside the active manifest and label it unverified.
+
 ## Connect a game to the checks
 
 Use the [example profile](../examples/UnityRegression/Assets/Editor) as a starting point. Keep it in an Editor-only assembly referencing `Cluewren.Editor`. Keep your normal input path in the game. Build the following contract into your project.
