@@ -14,7 +14,7 @@ namespace Cluewren.Editor
 {
     internal sealed partial class RegressionHost
     {
-        bool refreshing, recoverOnUpdate;
+        bool refreshing, recoverOnUpdate, checkedAssets;
         string lastError, startupSettings;
         long stableSince, nextRecovery;
         HashSet<string> targets;
@@ -48,6 +48,13 @@ namespace Cluewren.Editor
                     CompilationPipeline.GetAssemblies(AssembliesType.Editor).Any(a => a.name == assembly))
                     state.editorCompilation = generation;
                 state.stable = 0;
+                Persist();
+            };
+            Application.logMessageReceived += (_, __, type) =>
+            {
+                if (state.phase != "refreshing" || !state.refreshIssued || !EditorApplication.isUpdating ||
+                    (type != LogType.Error && type != LogType.Exception)) return;
+                state.failure = "refresh_failed";
                 Persist();
             };
             Application.logMessageReceivedThreaded += (_, __, type) =>
@@ -124,7 +131,11 @@ namespace Cluewren.Editor
                 }
                 if (state.run.Length > 0 && !Alive(state.parent, state.parentBorn)) { Recover(); return; }
                 CheckConnection();
-                if (client == null || !client.Connected || state.run.Length == 0) return;
+                if (client == null || !client.Connected || state.run.Length == 0)
+                {
+                    if (state.phase == "stopping") Stopped();
+                    return;
+                }
                 if (state.phase == "starting" || state.phase == "stopping" || state.phase == "refreshing")
                 {
                     if (Now >= RecoveryDeadline) { Recover(); return; }
@@ -135,7 +146,8 @@ namespace Cluewren.Editor
                 }
                 if (state.phase == "held" || state.phase == "playing")
                 {
-                    if (!EditorApplication.isPlaying) throw new RegressionFailure("scene_changed");
+                    if (!EditorApplication.isPlaying || !EditorApplication.isPlayingOrWillChangePlaymode)
+                        throw new RegressionFailure("scene_changed");
                     trial.Tick(client, Now);
                 }
             }
@@ -153,6 +165,8 @@ namespace Cluewren.Editor
                     state.failure = problem;
                     Persist();
                 }
+                if ((state.phase == "held" || state.phase == "playing") && client != null)
+                    trial?.FailPending(client, problem);
                 if (state.run.Length == 0 && advertised != "ready") startup = 0;
                 if (lastError != e.Message)
                 {
@@ -249,8 +263,11 @@ namespace Cluewren.Editor
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isPlaying)
             {
-                if (state.playRequested && EditorApplication.isPlaying &&
-                    EditorApplication.isPlayingOrWillChangePlaymode) EditorApplication.ExitPlaymode();
+                if (state.playRequested && EditorApplication.isPlayingOrWillChangePlaymode)
+                {
+                    if (EditorApplication.isPlaying) CheckOriginalAssets();
+                    EditorApplication.ExitPlaymode();
+                }
                 return false;
             }
             return Idle;
@@ -269,13 +286,28 @@ namespace Cluewren.Editor
         bool ReleaseInputs()
         {
             if (!state.releasePending) return true;
-            if (trial == null || !trial.Freeze()) return false;
+            if (trial != null ? !trial.Freeze() : baseline == null || !baseline.Profile.Freeze()) return false;
             state.releasePending = false;
-            // Exiting play mode can discard a modified in-memory asset before the Edit Mode check sees it.
-            try { state.verificationFailed |= baseline.MutableAssets() != state.mutable; }
-            catch (Exception) { state.verificationFailed = true; }
-            if (state.verificationFailed) RestartRequired("An original game asset changed in play mode.");
+            CheckOriginalAssets();
             return true;
+        }
+
+        void CheckOriginalAssets()
+        {
+            if (checkedAssets) return;
+            // Exiting play mode can discard a modified in-memory asset before the Edit Mode check sees it.
+            checkedAssets = true;
+            try
+            {
+                baseline ??= new RegressionBaseline();
+                state.verificationFailed |= baseline.MutableAssets() != state.mutable;
+            }
+            catch (Exception) { state.verificationFailed = true; }
+            if (state.verificationFailed)
+            {
+                Persist();
+                RestartRequired("An original game asset changed in play mode.");
+            }
         }
 
         void Recover()
@@ -308,6 +340,7 @@ namespace Cluewren.Editor
             if (!Stopped())
             {
                 if (Now >= state.until) BlockRecovery();
+                else nextRecovery = Now + 100;
                 return;
             }
             RestoreScene();
@@ -425,6 +458,7 @@ namespace Cluewren.Editor
                 case "regression.before":
                     Require(state.phase == "ready" && Guid.TryParseExact(id, "D", out _), "invalid_result");
                     ValidateBaseline();
+                    checkedAssets = false;
                     state.saves = baseline.Persistence(id);
                     state.trial = id;
                     state.phase = "prepared";
@@ -458,6 +492,7 @@ namespace Cluewren.Editor
                     Require(ReleaseInputs(), "gate_error");
                     state.phase = "frozen";
                     Persist();
+                    if (state.failure.Length > 0) throw new RegressionFailure(state.failure);
                     if (!string.IsNullOrEmpty(trial.Failure)) throw new RegressionFailure(trial.Failure);
                     return Status(id, "frozen");
                 case "regression.stop":
@@ -482,7 +517,8 @@ namespace Cluewren.Editor
                 case "regression.finish":
                     // Only a successful verify may consume a prepared trial's restoration record.
                     Require(state.trial.Length == 0 && state.saves.Length == 0 && !state.verificationFailed &&
-                        !state.releasePending && !state.playRequested && !EditorApplication.isPlayingOrWillChangePlaymode &&
+                        !state.releasePending && !state.playRequested && !EditorApplication.isPlaying &&
+                        !EditorApplication.isPlayingOrWillChangePlaymode &&
                         state.phase != "starting" && state.phase != "stopping" && state.phase != "recovering" &&
                         (state.phase != "refreshing" || Idle && (state.failure.Length > 0 || !state.refreshIssued ||
                             state.imported && !state.compiling && state.editorCompilation != generation)), "editor_busy");

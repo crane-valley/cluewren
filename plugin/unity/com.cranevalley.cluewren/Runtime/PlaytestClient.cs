@@ -84,6 +84,7 @@ namespace Cluewren
     {
         Invite Invitation();
         void Hello(Dictionary<string, object> hello);
+        void Welcomed(string session);
         bool Heartbeat(string text);
         void Handle(long id, string op, Dictionary<string, object> args);
     }
@@ -890,6 +891,9 @@ namespace Cluewren
             welcomed = true;
             backoff = 1.0;
             Problem = "";
+#if UNITY_EDITOR
+            Regression?.Welcomed(SessionId);
+#endif
             SetConnected(true);
             // (only now, for a brain that has proved itself: the devices, as these held answers)
 #if UNITY_EDITOR

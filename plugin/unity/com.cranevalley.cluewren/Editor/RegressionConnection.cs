@@ -56,6 +56,7 @@ namespace Cluewren.Editor
         string invitedRun, advertised;
         long invitedBorn, nextCheck, nextStopCheck, lastBeat, pulse;
         int expired;
+        readonly object heartbeat = new object();
         volatile string activeRun;
         bool connected, quitting;
         int startup;
@@ -296,6 +297,17 @@ namespace Cluewren.Editor
             hello["features"] = new List<object> { "regression-v1" };
         }
 
+        // The next editor update may come after a long Start callback in the resumed domain.
+        public void Welcomed(string session)
+        {
+            if (state.run.Length > 0 && session != state.session) return;
+            lock (heartbeat)
+            {
+                Interlocked.Exchange(ref lastBeat, Now);
+                activeRun = invitedRun;
+            }
+        }
+
         // Called only by the receive loop. It never reads Unity objects or the mutable recovery record.
         public bool Heartbeat(string text)
         {
@@ -303,13 +315,16 @@ namespace Cluewren.Editor
             if (owner == null || !text.StartsWith("{\"type\":\"regressionHeartbeat\"", StringComparison.Ordinal)) return false;
             var data = Json.ParseObject(text);
             long next = (long)Json.Num(data, "pulse", 0);
-            if (Json.Str(data, "runId") != owner || next <= Interlocked.Read(ref pulse)) return false;
-            long now = Now;
-            if (now - Interlocked.Read(ref lastBeat) >= 10000) Interlocked.Exchange(ref expired, 1);
-            if (Volatile.Read(ref expired) != 0) return false;
-            Interlocked.Exchange(ref pulse, next);
-            Interlocked.Exchange(ref lastBeat, now);
-            return true;
+            lock (heartbeat)
+            {
+                if (owner != activeRun || Json.Str(data, "runId") != owner || next <= pulse) return false;
+                long now = Now;
+                if (now - Interlocked.Read(ref lastBeat) >= 10000) Interlocked.Exchange(ref expired, 1);
+                if (Volatile.Read(ref expired) != 0) return false;
+                pulse = next;
+                Interlocked.Exchange(ref lastBeat, now);
+                return true;
+            }
         }
 
         void Connect()
@@ -345,8 +360,6 @@ namespace Cluewren.Editor
                 {
                     if (state.run.Length > 0 && client.SessionId != state.session) { Recover(); return; }
                     connected = true;
-                    Interlocked.Exchange(ref lastBeat, Now);
-                    activeRun = invitedRun;
                 }
                 if (Now - Interlocked.Read(ref lastBeat) >= 10000) Interlocked.Exchange(ref expired, 1);
                 if (Volatile.Read(ref expired) != 0) Recover();
@@ -360,7 +373,7 @@ namespace Cluewren.Editor
 
         void Disconnect()
         {
-            activeRun = null;
+            lock (heartbeat) activeRun = null;
             client?.Shutdown();
             client = null;
             connected = false;

@@ -88,8 +88,10 @@ namespace Cluewren.Editor
         long? releaseFrame, completed;
         int last;
         string failure;
-        bool frozen, released, reported;
-        internal string Failure => reported ? null : failure ?? commands.Failure;
+        string reported;
+        bool frozen, released;
+        internal string Failure => failure != null && failure != reported ? failure :
+            commands.Failure != reported ? commands.Failure : null;
         RegressionInput input;
         long appliedFrame, releaseAt;
         long pendingId;
@@ -222,16 +224,21 @@ namespace Cluewren.Editor
                         ["trialId"] = id, ["operationId"] = last, ["appliedFrame"] = appliedFrame, ["completedFrame"] = completed
                     };
                 }
-                pending = null;
                 client.Respond(pendingId, reply);
+                pending = null;
             }
             catch (Exception e)
             {
-                pending = null;
-                var reason = e is RegressionFailure ? e.Message : "invalid_result";
-                reported |= reason == Failure;
-                client.RespondError(pendingId, reason);
+                FailPending(client, e is RegressionFailure ? e.Message : "invalid_result");
             }
+        }
+
+        internal void FailPending(PlaytestClient client, string reason)
+        {
+            if (pending == null) return;
+            pending = null;
+            if (reason == Failure) reported = reason;
+            client.RespondError(pendingId, reason);
         }
 
         internal bool Freeze()
@@ -239,6 +246,18 @@ namespace Cluewren.Editor
             if (released) return true;
             if (!frozen)
             {
+                // The final observation and the request to freeze can land on different editor updates.
+                try
+                {
+                    if (!UnityEditor.EditorApplication.isPlaying || !UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode ||
+                        SceneManager.sceneCount != 1 || SceneManager.GetActiveScene() != original)
+                        failure = "scene_changed";
+                    else if (!profile.Stateless)
+                        failure = "profile_unavailable";
+                    else if (!releaseFrame.HasValue && !profile.ReadyAndHeld)
+                        failure = "gate_error";
+                }
+                catch (Exception) { failure = "profile_unavailable"; }
                 frozen = true;
                 commands.Close();
                 pending = null;

@@ -141,20 +141,42 @@ namespace Cluewren.Editor
         internal static string RefreshStamp()
         {
             var entries = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var assembly in CompilationPipeline.GetAssemblies(AssembliesType.Editor))
+            // A pre-import compilation graph still lists removed scripts and omits new ones.
+            AddInputs("Assets", "Assets", entries);
+            foreach (var package in PackageInfo.GetAllRegisteredPackages())
             {
-                if (Platform(assembly.name) && !assembly.sourceFiles.Any(f => f.StartsWith("Assets/", StringComparison.Ordinal)))
-                    continue;
-                var definition = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly.name);
-                foreach (string source in assembly.sourceFiles.Append(definition))
-                {
-                    if (string.IsNullOrEmpty(source)) continue;
-                    var name = source.Replace('\\', '/');
-                    string physical = Physical(name);
-                    entries[name] = File.Exists(physical) ? FileDigest(physical) : "";
-                }
+                if (package.source == UnityEditor.PackageManager.PackageSource.BuiltIn ||
+                    package.name.StartsWith("com.unity.", StringComparison.Ordinal) &&
+                    package.source == UnityEditor.PackageManager.PackageSource.Registry) continue;
+                AddInputs(package.resolvedPath, package.assetPath, entries);
             }
             return HashEntries(entries);
+        }
+
+        static void AddInputs(string directory, string relative, IDictionary<string, string> entries)
+        {
+            CheckPath(directory);
+            foreach (string path in Directory.EnumerateFileSystemEntries(directory))
+            {
+                string name = Path.GetFileName(path);
+                if (name.StartsWith(".", StringComparison.Ordinal) || name.EndsWith("~", StringComparison.Ordinal)) continue;
+                string key = relative + "/" + name;
+                if (Directory.Exists(path))
+                    AddInputs(path, key, entries);
+                else
+                {
+                    switch (Path.GetExtension(name).ToLowerInvariant())
+                    {
+                        case ".cs":
+                        case ".asmdef":
+                        case ".asmref":
+                        case ".rsp":
+                        case ".dll":
+                            entries.Add(key, FileDigest(path));
+                            break;
+                    }
+                }
+            }
         }
 
         static void CollectAsset(Object asset, IDictionary<string, string> entries)
@@ -201,9 +223,9 @@ namespace Cluewren.Editor
                 foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(path))
                 {
                     if (asset is Shader shader)
-                        Require(!ShaderUtil.ShaderHasError(shader), "baseline_changed");
+                        Require(!ShaderUtil.ShaderHasError(shader), "refresh_failed");
                     if (asset is ComputeShader compute)
-                        Require(!ShaderUtil.GetComputeShaderMessages(compute).Any(m => m.severity.ToString() == "Error"), "baseline_changed");
+                        Require(!ShaderUtil.GetComputeShaderMessages(compute).Any(m => m.severity.ToString() == "Error"), "refresh_failed");
                 }
             }
         }
@@ -287,6 +309,9 @@ namespace Cluewren.Editor
             Require(hookSources.Count > 0 && getterSources.Count > 0, "baseline_changed");
             foreach (var scene in scenes) CollectScene(scene, entries, shaders, importStart);
             entries["mutable"] = MutableAssets();
+            if (shaders)
+                foreach (var path in mutable.Select(AssetDatabase.GetAssetPath).Distinct())
+                    CheckImport(path);
             entries["sources"] = HashEntries(sources);
             return new Map
             {
