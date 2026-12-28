@@ -22,13 +22,13 @@ static class TestAccess
     {
         var runs = Directory.GetParent(spec.RunFolder)!.FullName;
         var deny = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { project };
-        void Include(string path)
+        void Include(string path, FileAttributes? attributes = null)
         {
             cancellation.ThrowIfCancellationRequested();
             if (string.Equals(path, spec.RunFolder, StringComparison.OrdinalIgnoreCase))
                 return;
             FileAttributes attr;
-            try { attr = File.GetAttributes(path); }
+            try { attr = attributes ?? File.GetAttributes(path); }
             catch (FileNotFoundException) { return; }
             catch (DirectoryNotFoundException) { return; }
             TestError.Require((attr & FileAttributes.ReparsePoint) == 0, Reason.IsolationError,
@@ -37,8 +37,8 @@ static class TestAccess
             if ((attr & FileAttributes.Directory) == 0) return;
             try
             {
-                foreach (string item in Directory.EnumerateFileSystemEntries(path))
-                    Include(item);
+                foreach (var item in new DirectoryInfo(path).EnumerateFileSystemInfos())
+                    Include(item.FullName, item.Attributes);
             }
             catch (DirectoryNotFoundException) when (!Directory.Exists(path)) { }
         }
@@ -73,11 +73,22 @@ static class TestAccess
             throw new Win32Exception();
         using (impersonation)
         {
-            foreach (var path in deny)
+            // The measured cost on large projects is per descriptor. Grants must be rechecked for each child.
+            var checks = new ParallelOptions
             {
-                cancellation.ThrowIfCancellationRequested();
-                Refuse(impersonation, path, FileSystemRights.ReadData | Writes, optional: path != runs &&
-                    path != project && path != junit);
+                MaxDegreeOfParallelism = deny.Count < 512 ? 1 : 4,
+                CancellationToken = cancellation,
+            };
+            try
+            {
+                Parallel.ForEach(deny, checks, path =>
+                    Refuse(impersonation, path, FileSystemRights.ReadData | Writes,
+                        optional: path != runs && path != project && path != junit));
+            }
+            catch (AggregateException error)
+            {
+                throw new TestError(Reason.IsolationError, "Cannot verify access to the protected files.",
+                    error.GetBaseException());
             }
             Refuse(impersonation, spec.RunFolder, Writes);
             foreach (var source in originals)

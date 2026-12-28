@@ -106,6 +106,7 @@ public sealed class RegressionChildTests : IDisposable
     [Theory]
     [InlineData("Assets", FileSystemRights.WriteData)]
     [InlineData("Assets/long", FileSystemRights.ReadData)]
+    [InlineData("Assets/many", FileSystemRights.ReadData)]
     [InlineData("CluewrenTests", FileSystemRights.ReadData)]
     [InlineData(".cluewren/runs", FileSystemRights.DeleteSubdirectoriesAndFiles)]
     [InlineData(".cluewren/memory", FileSystemRights.ReadData)]
@@ -114,6 +115,12 @@ public sealed class RegressionChildTests : IDisposable
     {
         if (!OperatingSystem.IsWindows()) return;
         var path = name == "junit" ? Path.Combine(_root, name) : Path.Combine(_root, "game", name);
+        if (name == "Assets/many")
+        {
+            Directory.CreateDirectory(path);
+            for (int i = 0; i < 520; i++) File.WriteAllText(Path.Combine(path, $"{i}.txt"), "");
+            path = Path.Combine(path, "protected");
+        }
         if (name == "Assets/long")
             path = Path.Combine(path, new string('x', 150), new string('y', 140));
         var info = Directory.CreateDirectory(path);
