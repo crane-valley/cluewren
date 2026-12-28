@@ -72,26 +72,38 @@ public sealed record ChildSpec(string Dotnet, string ChildDll, string RunFolder,
 
 public static class ChildRuntime
 {
-    const string Ready = ".ready";
-
-    static readonly string[] Files =
-        ["Cluewren.Child.dll", "Cluewren.Child.runtimeconfig.json", "Cluewren.Child.deps.json", "Cluewren.Kit.dll"];
-
-    static readonly Regex Leftover = new(@"^[0-9a-f]{16}(\.(new|old)-[0-9a-f]{32})?$");
-
-    static readonly Lock Gate = new();
-    static FileStream? _lease;
-    static string? _leased;
-    static bool _pruned;
-
     public static string Dotnet()
     {
         var root = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", ".."));
         return Path.Combine(root, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
     }
 
-    // A folder of its own, so the grant the container needs touches nothing but these four files.
-    public static string Materialize()
+    static readonly ChildImage Play = new("v2", false);
+    static readonly ChildImage Test = new("tests-v1", true);
+
+    public static string Materialize() => Play.Materialize();
+    public static string MaterializeForTest() => Test.Materialize();
+}
+
+sealed class ChildImage(string cache, bool compiler)
+{
+    const string Ready = ".ready";
+
+    readonly string[] Files =
+    [
+        "Cluewren.Child.dll", "Cluewren.Child.runtimeconfig.json", "Cluewren.Child.deps.json", "Cluewren.Kit.dll",
+        .. compiler ? new[] { "Microsoft.CodeAnalysis.dll", "Microsoft.CodeAnalysis.CSharp.dll" } : Array.Empty<string>(),
+    ];
+
+    static readonly Regex Leftover = new(@"^[0-9a-f]{16}(\.(new|old)-[0-9a-f]{32})?$");
+
+    readonly Lock Gate = new();
+    FileStream? _lease;
+    string? _leased;
+    bool _pruned;
+
+    // The container grant covers only the child and the files it needs for this mode.
+    public string Materialize()
     {
         var source = AppContext.BaseDirectory;
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -100,7 +112,7 @@ public static class ChildRuntime
         var version = Convert.ToHexStringLower(hash.GetHashAndReset())[..16];
         // Apart from Cluewren-child\<hash>, where a 0.1.0 brain copies in place and holds nothing: it is never read,
         // written or pruned from here.
-        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cluewren-child", "v2");
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cluewren-child", cache);
         var folder = Path.Combine(root, version);
         lock (Gate)
         {
@@ -119,12 +131,12 @@ public static class ChildRuntime
         return folder;
     }
 
-    static bool Complete(string folder) =>
+    bool Complete(string folder) =>
         File.Exists(Path.Combine(folder, Ready)) && Files.All(name => File.Exists(Path.Combine(folder, name)));
 
     // Held until the brain exits. No delete sharing keeps the marker, and Windows refuses to rename a folder with a
     // handle open inside, so another brain's pruning leaves this version alone.
-    static FileStream Lease(string source, string root, string version)
+    FileStream Lease(string source, string root, string version)
     {
         var folder = Path.Combine(root, version);
         var deadline = Stopwatch.GetTimestamp() + 60 * Stopwatch.Frequency;
@@ -142,7 +154,7 @@ public static class ChildRuntime
         }
     }
 
-    static FileStream? TryLease(string folder)
+    FileStream? TryLease(string folder)
     {
         FileStream lease;
         try
@@ -164,7 +176,7 @@ public static class ChildRuntime
         return null;
     }
 
-    static bool AwaitComplete(string folder)
+    bool AwaitComplete(string folder)
     {
         var until = Stopwatch.GetTimestamp() + 10 * Stopwatch.Frequency;
         while (Directory.Exists(folder) && !Complete(folder))
@@ -176,7 +188,7 @@ public static class ChildRuntime
         return true;
     }
 
-    static void Bury(string root, string folder)
+    void Bury(string root, string folder)
     {
         var tomb = Path.Combine(root, Path.GetFileName(folder) + ".old-" + Guid.NewGuid().ToString("N"));
         try
@@ -199,7 +211,7 @@ public static class ChildRuntime
 
     // Null when this brain published the version; otherwise why not. Either way the Lease loop looks again, so losing a race
     // with another brain's publish or prune only costs a round.
-    static string? Build(string source, string root, string version)
+    string? Build(string source, string root, string version)
     {
         var folder = Path.Combine(root, version);
         var staging = Path.Combine(root, version + ".new-" + Guid.NewGuid().ToString("N"));

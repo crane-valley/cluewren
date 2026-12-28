@@ -363,7 +363,7 @@ public static class Rendezvous
     }
 
     [SupportedOSPlatform("windows")]
-    static DirectorySecurity OwnerOnlyDirectorySecurity()
+    internal static DirectorySecurity OwnerOnlyDirectorySecurity()
     {
         var security = new DirectorySecurity();
         security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);

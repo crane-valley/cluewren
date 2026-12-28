@@ -1,0 +1,200 @@
+using System.Diagnostics;
+using System.Runtime.Versioning;
+using Cluewren.Kit;
+
+namespace Cluewren.Regression;
+
+public sealed record TrialExecution(TrialResult Result, IReadOnlyList<ItemEvidence> Evidence, double Seconds,
+    string? StartMap, CleanupReport? ChildCleanup);
+
+[SupportedOSPlatform("windows")]
+public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, string project, string? junit, SuiteFiles files)
+{
+    static CancellationTokenSource Limit(CancellationToken token, int milliseconds)
+    {
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
+        linked.CancelAfter(Math.Max(1, milliseconds));
+        return linked;
+    }
+
+    public async Task<TrialExecution> Run(Attempt attempt, LocalFolder folder, int request, CancellationToken token)
+    {
+        var watch = Stopwatch.StartNew();
+        TestChild? child = null;
+        TrialJudge? judge = null;
+        CleanupReport? cleanup = null;
+        var result = new TrialResult();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, editor.Lost);
+        bool prepared = false, started = false, observing = false;
+        string? scene = null;
+        long end = long.MaxValue;
+        Reason timeout = Reason.PreparationTimeout;
+        try
+        {
+            using (var before = Limit(linked.Token, 60000))
+                await editor.Before(attempt.Id, before.Token);
+            prepared = true;
+            using (var compile = Limit(linked.Token, 60000))
+            {
+                files.CopyTo(attempt.Test.Id, folder);
+                try { child = TestChild.Start(project, folder, attempt.Id, request, junit, compile.Token); }
+                catch (Exception e) when (e is not (TestError or OperationCanceledException))
+                {
+                    throw new TestError(Reason.IsolationError, "Failed to start a contained test.", e);
+                }
+                var message = await child.Receive(compile.Token);
+                if (message.Kind == "prepareFailed")
+                    throw new TestError(message.Body<FailedPreparation>().ReasonCode switch
+                    {
+                        "compile_error" => Reason.CompileError,
+                        "describe_exception" => Reason.DescribeException,
+                        _ => Reason.InvalidResult,
+                    });
+                TestError.Require(message.Kind == "describe");
+                var description = message.Body<TestDescription>();
+                judge = new TrialJudge(attempt, description, baseline.Scenes);
+                result = judge.Result;
+                scene = description.StartMap;
+                compile.Token.ThrowIfCancellationRequested();
+                started = true;
+                using var start = Limit(linked.Token, 120000);
+                await editor.Start(attempt.Id, description, start.Token);
+            }
+            observing = true;
+            timeout = Reason.ScenarioTimeout;
+            end = Environment.TickCount64 + attempt.Test.TimeoutSeconds * 1000L;
+            using var observation = Limit(linked.Token, attempt.Test.TimeoutSeconds * 1000);
+            await child.Reply(1, null, observation.Token);
+            await Observe(child, judge, attempt.Id, end, observation.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            result.Record(editor.Lost.IsCancellationRequested ? Reason.ConnectionError :
+                token.IsCancellationRequested ? Reason.Cancelled : timeout);
+        }
+        catch (Exception e) { result.Record(Failure(e)); }
+        finally
+        {
+            // Each step gets the time left from the same close instant, even after Ctrl+C.
+            using var closing = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            if (started)
+            {
+                using var release = Limit(closing.Token, 5000);
+                try { await editor.Freeze(attempt.Id, release.Token); }
+                catch (Exception e) { RecoveryFailure(result, e); }
+            }
+            if (child != null)
+            {
+                using var finishing = Limit(closing.Token, 5000);
+                try
+                {
+                    if (!child.AwaitingReply)
+                    {
+                        var late = await child.Receive(finishing.Token);
+                        if (observing && judge != null && judge.Phase != TestPhase.Closed)
+                            judge.ValidateLate(late);
+                        else if (late.Kind is not ("describe" or "prepareFailed"))
+                            throw new TestError(Reason.InvalidResult);
+                    }
+                    cleanup = await child.Finish(finishing.Token);
+                    result.Cleanup(cleanup);
+                }
+                catch (Exception e) { RecoveryFailure(result, e); }
+                try { child.Dispose(); }
+                catch (Exception e) { RecoveryFailure(result, e); }
+            }
+            if (started)
+            {
+                try { await editor.Stop(attempt.Id, closing.Token); }
+                catch (Exception e) { RecoveryFailure(result, e); }
+            }
+            if (closing.IsCancellationRequested)
+                result.Record(Reason.CleanupError);
+            if (prepared)
+            {
+                using var check = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                try { await editor.Verify(attempt.Id, check.Token); }
+                catch (Exception e) { RecoveryFailure(result, e); }
+            }
+        }
+        return new(result, judge?.Evidence ?? [], watch.Elapsed.TotalSeconds, scene, cleanup);
+    }
+
+    static void RecoveryFailure(TrialResult result, Exception e)
+    {
+        result.Record(Failure(e));
+        result.Record(Reason.CleanupError);
+    }
+
+    public static Reason Failure(Exception e) => e switch
+    {
+        TestError failure => failure.Reason,
+        InvalidDataException => Reason.InvalidResult,
+        EndOfStreamException => Reason.ChildExit,
+        OperationCanceledException => Reason.PreparationTimeout,
+        GameDisconnectedException => Reason.ConnectionError,
+        _ => Reason.ProtocolError,
+    };
+
+    static async Task<T> WaitFor<T>(Func<CancellationToken, Task<T>> call, int ms, long end,
+        Reason failure, CancellationToken token)
+    {
+        long individual = Environment.TickCount64 + ms;
+        using var limit = Limit(token, ms);
+        try
+        {
+            var result = await call(limit.Token);
+            if (Results.Timeout(Environment.TickCount64, end, individual, failure) is { } timeout)
+                throw new TestError(timeout);
+            return result;
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested || Environment.TickCount64 >= end)
+        {
+            throw new TestError(end <= individual ? Reason.ScenarioTimeout : failure);
+        }
+    }
+
+    async Task Observe(TestChild child, TrialJudge judge, Guid id, long end, CancellationToken ct)
+    {
+        while (judge.Phase != TestPhase.Closed)
+        {
+            var message = await child.Receive(ct);
+            if (Environment.TickCount64 >= end || ct.IsCancellationRequested)
+            {
+                judge.ValidateLate(message);
+                ct.ThrowIfCancellationRequested();
+                throw new TestError(Reason.ScenarioTimeout);
+            }
+            object? answer = null;
+            switch (message.Kind)
+            {
+                case "sample":
+                    message.Body<EmptyRequest>();
+                    judge.CanSample();
+                    answer = judge.Pin(await editor.Sample(id, judge.NextFrame, ct));
+                    break;
+                case "discard":
+                    judge.Discard(message.Body<SampleDiscard>().SampleId);
+                    break;
+                case "input":
+                    var operation = judge.Begin(message.Body<TestInput>());
+                    judge.Applied(await WaitFor(t => editor.Apply(operation, t),
+                        5000 + operation.Input.HoldMs, end, Reason.ConnectionError, ct));
+                    break;
+                case "initialChecked":
+                    judge.Notify(message.Kind, message.Body<ItemReport>());
+                    judge.Release(await WaitFor(t => editor.Release(id, t), 5000, end, Reason.GateError, ct));
+                    break;
+                case "itemFinalized":
+                    judge.Notify(message.Kind, message.Body<ItemReport>());
+                    break;
+                case "terminal":
+                    judge.Terminal(message.Body<TerminalReport>());
+                    return;
+                default:
+                    throw new TestError(Reason.ForbiddenOperation);
+            }
+            await child.Reply(judge.Phase == TestPhase.Initial ? 1 : 2, answer, ct);
+        }
+    }
+}

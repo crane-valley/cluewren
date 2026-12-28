@@ -75,6 +75,27 @@ public sealed class LocalFolder : IDisposable
         Check(key != null && _identities.Add(key) && (outside == null || key != outside));
     }
 
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public LocalFolder NewDirectory(Guid id)
+    {
+        var path = Full(Path.Combine(Root, id.ToString("D")));
+        Check(id != Guid.Empty && CreateDirectory(path, 0));
+        var folder = new LocalFolder(path);
+        try
+        {
+            new DirectoryInfo(path).SetAccessControl(Rendezvous.OwnerOnlyDirectorySecurity());
+            return folder;
+        }
+        catch
+        {
+            folder.Dispose();
+            throw;
+        }
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateDirectoryW", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CreateDirectory(string path, nint security);
+
     public string Child(string part, bool create = false)
     {
         CheckPart(part);

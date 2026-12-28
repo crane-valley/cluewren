@@ -138,18 +138,22 @@ public sealed class WindowsContainer : ISandboxProcess
     public static FileStream Claim(string runFolder) =>
         new(Path.Combine(runFolder, ClaimFile), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
 
-    public static void Release(FileStream claim, string runFolder)
+    public static void Release(FileStream claim, string runFolder) => TryRelease(claim, runFolder);
+
+    internal static bool TryRelease(FileStream claim, string runFolder)
     {
         var retired = Retire(runFolder);
         claim.Dispose();
         if (!retired)
-            return;
+            return false;
         try
         {
             File.Delete(Path.Combine(runFolder, ClaimFile));
+            return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            return false;
         }
     }
 
@@ -336,6 +340,22 @@ public sealed class WindowsContainer : ISandboxProcess
         if (!UpdateProcThreadAttribute(list, 0, attribute, value, size, IntPtr.Zero, IntPtr.Zero))
             throw new Win32Exception();
     }
+
+    internal SafeAccessTokenHandle Token()
+    {
+        if (!OpenProcessToken(_process, TokenAccessLevels.Query | TokenAccessLevels.Duplicate, out var token))
+            throw new Win32Exception();
+        return token;
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool OpenProcessToken(IntPtr process, TokenAccessLevels rights, out SafeAccessTokenHandle token);
+
+    internal bool ExitedCleanly(uint milliseconds) => WaitForSingleObject(_process, milliseconds) == 0 &&
+        GetExitCodeProcess(_process, out var code) && code == 0;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetExitCodeProcess(IntPtr process, out uint code);
 
     public void Kill() => TerminateJobObject(_job, 1);
 

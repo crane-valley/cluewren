@@ -17,6 +17,7 @@ public enum Reason
 
 public static class Results
 {
+    public static string Name(Verdict verdict) => JsonNamingPolicy.CamelCase.ConvertName(verdict.ToString());
     public static string Code(this Reason reason) => JsonNamingPolicy.SnakeCaseLower.ConvertName(reason.ToString());
 
     public static Verdict Classify(this Reason reason) => reason switch

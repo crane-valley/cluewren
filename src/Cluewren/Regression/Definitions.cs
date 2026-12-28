@@ -82,7 +82,8 @@ public static class Definitions
         Require(input.HoldMs is >= 1 and <= 30000 && (input.InteractionKey == null || TestSuite.Id(input.InteractionKey)) &&
             input.Kind switch
             {
-                "key" or "input" => TestSuite.Id(input.Control) && input.X == 0 && input.Y == 0,
+                "key" or "input" => input.Control.Length is >= 1 and <= 64 &&
+                    input.Control.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') && input.X == 0 && input.Y == 0,
                 "move" => input.Control == "" && input.InteractionKey == null &&
                     input.X is >= -1000 and <= 1000 && input.Y is >= -1000 and <= 1000,
                 "pointer" => input.Control == "" && input.X is >= 0 and <= 65535 && input.Y is >= 0 and <= 65535,
@@ -114,7 +115,7 @@ public sealed class MessageOrder(Guid trial, int requestId)
 
     public ChildMessage Accept(ReadOnlySpan<byte> bytes, int generation)
     {
-        Require(bytes.Length is > 0 and <= 65536 && requestId > 0);
+        Require(bytes.Length is > 0 and <= 65536 && requestId > 0 && generation >= _generation && generation <= 3);
         var message = TestJson.Read<ChildMessage>(bytes);
         Require(message.Version == 1 && message.TrialId == trial.ToString("D") && message.RequestId == requestId &&
             message.Seq > 0 && message.Seq == _seq + 1 && message.Payload.ValueKind == JsonValueKind.Object);

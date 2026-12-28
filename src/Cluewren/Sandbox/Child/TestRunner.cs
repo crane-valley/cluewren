@@ -1,0 +1,155 @@
+using System.Buffers;
+using System.Text.Json;
+using Cluewren.Kit;
+
+namespace Cluewren.Sandbox.Child;
+
+sealed class TestRunner(JsonElement init, LineReader input, LineWriter output)
+{
+    static readonly JsonSerializerOptions Format = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    readonly string _trial = init.GetProperty("trialId").GetString()!;
+    readonly int _request = init.GetProperty("requestId").GetInt32();
+    int _seq, _permission;
+    bool _stop;
+    int _observationErrors;
+    RegressionHarness? _harness;
+
+    void Send(string kind, object payload)
+    {
+        var message = new
+        {
+            version = 1, trialId = _trial, requestId = _request, seq = checked(++_seq), kind,
+            permissionGeneration = _permission, payload,
+        };
+        output.Write(message, static (writer, m) =>
+        {
+            foreach (var field in JsonSerializer.SerializeToElement(m, Format).EnumerateObject())
+                field.WriteTo(writer);
+        });
+    }
+
+    JsonElement Ask(string kind, object payload)
+    {
+        Send(kind, payload);
+        if (input.Next() is not { } line)
+            throw new EndOfStreamException();
+        try
+        {
+            using var document = JsonDocument.Parse(line.Rented.AsMemory(0, line.Length));
+            var ack = document.RootElement;
+            if (ack.GetProperty("seq").GetInt32() != _seq || ack.GetProperty("trialId").GetString() != _trial)
+                throw new InvalidDataException();
+            _permission = ack.GetProperty("permissionGeneration").GetInt32();
+            _stop = _permission == 3;
+            return ack.GetProperty("payload").Clone();
+        }
+        finally { ArrayPool<byte>.Shared.Return(line.Rented); }
+    }
+
+    void Fault(string reason) => Ask("terminal", new { endKind = "fault", reasonCode = reason, item = (object?)null });
+
+    public int Run()
+    {
+        try
+        {
+            TestDescription? description = null;
+            try
+            {
+                var type = TestCompiler.Compile();
+                if (type != null)
+                {
+                    _harness = (RegressionHarness)Activator.CreateInstance(type)!;
+                    description = new(_harness.StartMap ?? "", _harness.Describe());
+                }
+            }
+            catch (Exception)
+            {
+                Ask("prepareFailed", new { reasonCode = "describe_exception" });
+            }
+            if (!_stop && description == null)
+                Ask("prepareFailed", new { reasonCode = "compile_error" });
+            if (!_stop && description != null)
+            {
+                Ask("describe", description);
+                if (!_stop)
+                    Observe(description.Definition);
+            }
+            if (!_stop)
+                return 2;
+            int teardownErrors = 0;
+            try { _harness?.Teardown(); }
+            catch (Exception) { teardownErrors++; }
+            Send("cleanupCompleted", new
+            {
+                observationErrors = _observationErrors, teardownErrors, directWrites = 0, cleanupOk = true,
+            });
+            return 0;
+        }
+        catch (Exception) { return 2; }
+    }
+
+    void Observe(TestDefinition definition)
+    {
+        foreach (var item in definition.Items)
+        {
+            while (!_stop)
+            {
+                var response = Ask("sample", new { });
+                if (_stop)
+                    return;
+                var sampleId = response.GetProperty("sampleId").GetInt32();
+                var sample = response.GetProperty("sample").Deserialize<TestSample>(Format)!;
+                bool waiting = response.GetProperty("awaitingOutcome").GetBoolean();
+                int? operationId = item.InteractionKey == null ? null :
+                    sample.Outcomes.GetValueOrDefault(item.InteractionKey)?.OperationId;
+                CheckState state;
+                TestInput[] options;
+                try
+                {
+                    state = waiting ? CheckState.Pending : _harness!.Check(item.Id, sample);
+                    options = !waiting && state == CheckState.Pending && _permission == 2
+                        ? _harness!.Options(item.Id, sample).Take(2).ToArray() : [];
+                    if (!Enum.IsDefined(state))
+                        throw new InvalidOperationException();
+                }
+                catch (Exception)
+                {
+                    _observationErrors++;
+                    Fault("kit_exception");
+                    return;
+                }
+
+                if (state == CheckState.Pending)
+                {
+                    Ask("discard", new { sampleId });
+                    if (_stop)
+                        return;
+                    if (options.Length > 1)
+                    {
+                        Fault("no_policy");
+                        return;
+                    }
+                    if (options.Length == 1)
+                        Ask("input", options[0]);
+                    continue;
+                }
+                var report = new
+                {
+                    item.Id, state = state.ToString().ToLowerInvariant(), sampleId, operationId,
+                };
+                if (state == CheckState.Met && item.Role != "expectation")
+                {
+                    Ask(item.Role == "initial" ? "initialChecked" : "itemFinalized", report);
+                    break;
+                }
+                string end = item.Role == "initial" ? "initial_state" :
+                    state == CheckState.Unknown ? "unknown" : item.Role == "precondition" ? "blocked" :
+                    state == CheckState.Met ? "satisfied" : "mismatch";
+                Ask("terminal", new { endKind = end, reasonCode = end, item = report });
+                return;
+            }
+            if (_stop)
+                return;
+        }
+    }
+}

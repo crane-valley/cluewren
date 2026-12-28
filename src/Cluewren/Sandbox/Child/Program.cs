@@ -66,6 +66,8 @@ static class Program
         using (var document = JsonDocument.Parse(first.Rented.AsMemory(0, first.Length)))
         {
             var init = document.RootElement;
+            if (init.TryGetProperty("type", out var mode) && mode.GetString() == "regression-v1")
+                return new TestRunner(init, new LineReader(input, 65536), output).Run();
             var features = init.GetProperty("features").EnumerateArray().Select(f => f.GetString() ?? "").ToArray();
             link = new ProxyLink(output, features, init.GetProperty("engine").GetString() ?? "unity");
             runner = new Runner(link, output, router, init.GetProperty("run_folder").GetString()!, init.GetProperty("work_folder").GetString()!,

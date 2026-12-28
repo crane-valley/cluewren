@@ -35,7 +35,12 @@ public static class TestJson
     {
         try
         {
+            Utf8.GetCharCount(source);
             return JsonSerializer.Deserialize<T>(source, Format) ?? throw new TestError(reason);
+        }
+        catch (DecoderFallbackException e)
+        {
+            throw new TestError(reason, "Invalid UTF-8.", e);
         }
         catch (JsonException e)
         {

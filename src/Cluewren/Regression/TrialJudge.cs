@@ -13,7 +13,7 @@ public sealed class TrialJudge
     readonly SceneContract _scene;
     readonly Dictionary<string, Applied> _applied = [];
     readonly Dictionary<string, TestOutcome> _outcomes = [];
-    readonly List<ItemEvidence> _items = [];
+    List<ItemEvidence> _items = [];
     Observation? _pinned;
     ApplyInput? _applying;
     Applied? _last;
@@ -30,7 +30,7 @@ public sealed class TrialJudge
 
     public TestPhase Phase { get; private set; } = TestPhase.Initial;
     public IReadOnlyList<ItemEvidence> Evidence => _items;
-    public TrialResult Result { get; } = new();
+    public TrialResult Result { get; private set; } = new();
     public long NextFrame => checked(Math.Max(_sampleFrame, Math.Max(_released ?? -1, _last?.CompletedFrame ?? -1)) + 1);
     public bool Waiting => _applied.Count != _outcomes.Count;
 
@@ -56,7 +56,7 @@ public sealed class TrialJudge
 
     public void Applied(Applied ack)
     {
-        Require(_applying != null && ack.TrialId == _id && ack.OperationId == _applying.OperationId &&
+        Require(Phase == TestPhase.Playing && _applying != null && ack.TrialId == _id && ack.OperationId == _applying.OperationId &&
             ack.AppliedFrame >= _applying.MinApplyFrame && ack.CompletedFrame >= ack.AppliedFrame &&
             ack.CompletedFrame < long.MaxValue);
         if (_applying!.Input.InteractionKey is { } key)
@@ -89,14 +89,15 @@ public sealed class TrialJudge
         foreach (var (key, outcome) in sample.Outcomes)
             _outcomes[key] = outcome;
         _sampleFrame = sample.FrameNumber;
-        var saved = sample with { Values = new(sample.Values), Outcomes = new(sample.Outcomes) };
+        var saved = sample with { Values = sample.Values.ToDictionary(p => p.Key, p => p.Value.Clone()),
+            Outcomes = new(sample.Outcomes) };
         _pinned = new(checked(++_serial), saved, Waiting);
         return _pinned with { Sample = sample };
     }
 
     public void Discard(int sampleId)
     {
-        Require(_pinned?.SampleId == sampleId);
+        Require(Phase != TestPhase.Closed && _pinned?.SampleId == sampleId);
         _pinned = null;
     }
 
@@ -162,6 +163,39 @@ public sealed class TrialJudge
         Require(terminal.EndKind == reason.Code() && terminal.ReasonCode == terminal.EndKind);
         Accept(item);
         Close(reason);
+    }
+
+    // The child can be finishing one permitted request when the parent closes observation.
+    // Validate it against the old state without committing new observations or issuing input.
+    public void ValidateLate(ChildMessage message)
+    {
+        var shadow = (TrialJudge)MemberwiseClone();
+        shadow._items = [.. _items];
+        shadow.Result = new TrialResult();
+        switch (message.Kind)
+        {
+            case "sample":
+                message.Body<EmptyRequest>();
+                shadow.CanSample();
+                break;
+            case "discard":
+                shadow.Discard(message.Body<SampleDiscard>().SampleId);
+                break;
+            case "input":
+                shadow.Begin(message.Body<TestInput>());
+                break;
+            case "initialChecked":
+            case "itemFinalized":
+                shadow.Notify(message.Kind, message.Body<ItemReport>());
+                break;
+            case "terminal":
+                shadow.Terminal(message.Body<TerminalReport>());
+                if (shadow.Result.Verdict == Verdict.Error)
+                    Result.Record(shadow.Result.Primary);
+                break;
+            default:
+                throw new TestError(Reason.InvalidResult);
+        }
     }
 
     public void Close(Reason reason)
