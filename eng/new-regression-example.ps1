@@ -52,10 +52,9 @@ foreach ($argument in '-batchmode', '-nographics', '-projectPath', $Project,
 }
 $session = [Diagnostics.Process]::Start($info)
 try {
-    if (!$session.WaitForExit(900000)) {
-        $session.Kill($true)
-        [void]$session.WaitForExit(10000)
-        throw "The example import timed out. See $log."
+    $limit = [Environment]::TickCount64 + 900000
+    while (!$session.WaitForExit(250)) {
+        if ([Environment]::TickCount64 -ge $limit) { throw "The example import timed out. See $log." }
     }
     if ($session.ExitCode -ne 0) { throw "Unity could not prepare the example. See $log." }
     foreach ($asset in 'Chest.unity', 'Other.unity', 'ChestTuning.asset') {
@@ -66,7 +65,10 @@ try {
 }
 finally {
     try {
-        if (!$session.HasExited) { $session.Kill($true); [void]$session.WaitForExit(10000) }
+        if (!$session.HasExited) {
+            $session.Kill($true)
+            if (!$session.WaitForExit(10000)) { throw 'Cannot confirm example editor shutdown.' }
+        }
     }
     finally { $session.Dispose() }
 }

@@ -4,17 +4,30 @@ param(
     [Parameter(Mandatory)][string] $Report,
     [Parameter(Mandatory)][string] $Xml,
     [Parameter(Mandatory)][string] $RunId,
-    [Parameter(Mandatory)][int] $ExitCode
+    [Parameter(Mandatory)][int] $ExitCode,
+    [string] $ExpectedProject,
+    [string[]] $ExpectedCases,
+    [ValidateRange(1, 100)][int] $Repeat = 1
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $json = Get-Content -LiteralPath $Report -Raw | ConvertFrom-Json -AsHashtable
-if ($json.schemaVersion -ne 1 -or $json.complete -isnot [bool] -or !$json.complete -or
+if ($json.schemaVersion -isnot [long] -or $json.schemaVersion -ne 1 -or $json.mode -cne 'stateless' -or
+    $json.project -isnot [string] -or !$json.project -or $json.complete -isnot [bool] -or !$json.complete -or
     $json.runId -cne $RunId -or $json.exitCode -isnot [long] -or $json.exitCode -ne $ExitCode -or
     $json.junit -cne 'written' -or $json.attempts -isnot [array] -or !$json.attempts.Count -or
     $json.interrupted -isnot [bool] -or $json.suiteErrors -isnot [array]) {
     throw 'The CLI and results.json disagree or the run is incomplete.'
+}
+
+if ($ExpectedProject -and ![string]::Equals($json.project, [IO.Path]::TrimEndingDirectorySeparator($ExpectedProject),
+        [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Unexpected project in results.json.'
+}
+if ($PSBoundParameters.ContainsKey('ExpectedCases') -and
+    (!$ExpectedCases.Count -or $json.attempts.Count -ne $Repeat * $ExpectedCases.Count)) {
+    throw 'Unexpected attempt count in results.json.'
 }
 
 $settings = [Xml.XmlReaderSettings]::new()
@@ -40,7 +53,14 @@ for ($i = 0; $i -lt $entries.Count; $i++) {
     $node = $entries[$i]
     if ($i -lt $json.attempts.Count) {
         $attempt = $json.attempts[$i]
-        if ($attempt.status -cnotin $statuses.Keys) { throw 'Unexpected attempt status.' }
+        if ($attempt.status -isnot [string] -or $attempt.status -cnotin $statuses.Keys -or
+            $attempt.number -isnot [long] -or $attempt.number -lt 1 -or $attempt.caseId -isnot [string] -or !$attempt.caseId) {
+            throw 'Unexpected attempt in results.json.'
+        }
+        if ($ExpectedCases -and ($attempt.caseId -cne $ExpectedCases[$i % $ExpectedCases.Count] -or
+            $attempt.number -ne 1 + [Math]::Floor($i / $ExpectedCases.Count))) {
+            throw 'Results do not match the selected cases and repeat order.'
+        }
         $name = "$($attempt.caseId)#$($attempt.number)"
         $kind = $statuses[$attempt.status]
         $reason = $attempt.reason
@@ -61,7 +81,7 @@ if ($json.counts.Count -ne $statuses.Count + 1 -or $json.counts.running -ne 0) {
     throw 'Unexpected or unfinished status counts.'
 }
 foreach ($status in $statuses.Keys) {
-    if ($json.counts[$status] -ne @($json.attempts | Where-Object status -CEQ $status).Count) {
+    if ($json.counts[$status] -isnot [long] -or $json.counts[$status] -ne @($json.attempts | Where-Object status -CEQ $status).Count) {
         throw "Unexpected count for $status."
     }
 }

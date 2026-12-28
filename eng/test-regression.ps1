@@ -7,8 +7,7 @@ param(
     [string] $Cli = 'cluewren.exe',
     [string] $Case,
     [ValidateRange(1, 100)][int] $Repeat = 1,
-    [ValidateRange(600, 86400)][int] $SuiteTimeoutSeconds,
-    [switch] $BatchMode
+    [ValidateRange(600, 86400)][int] $SuiteTimeoutSeconds
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,12 +18,11 @@ function Assert-CluewrenDesktop {
         [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64') {
         throw 'Use a dedicated Windows 11 x64 runner.'
     }
-    if (!$BatchMode) {
-        if (![Environment]::UserInteractive -or [Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0) {
-            throw 'The Unity editor needs an interactive desktop.'
-        }
-        if (!('CluewrenInputDesktop' -as [type])) {
-            Add-Type -TypeDefinition @"
+    if (![Environment]::UserInteractive -or [Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0) {
+        throw 'The Unity editor needs an interactive desktop.'
+    }
+    if (!('CluewrenInputDesktop' -as [type])) {
+        Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -45,9 +43,28 @@ public static class CluewrenInputDesktop {
     }
 }
 "@
-        }
-        if (![CluewrenInputDesktop]::Available()) { throw 'Unlock the dedicated Windows desktop first.' }
     }
+    if (![CluewrenInputDesktop]::Available()) { throw 'Unlock the dedicated Windows desktop first.' }
+}
+
+function Assert-CluewrenPath([string] $Path, [string] $Suffix) {
+    if ($Path -notmatch '^[a-zA-Z]:\\' -or [IO.DriveInfo]::new($Path.Substring(0, 3)).DriveType -ne 'Fixed' -or
+        [IO.Path]::Combine($Path, $Suffix).Length -ge 260) {
+        throw 'Use short, local paths on fixed drives.'
+    }
+    for ($dir = [IO.DirectoryInfo]::new($Path); $dir; $dir = $dir.Parent) {
+        if ($dir.Exists -and ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Choose a path without links or junctions.'
+        }
+    }
+}
+
+function Wait-CluewrenExit([Diagnostics.Process] $Process, [int] $Seconds) {
+    $limit = [Environment]::TickCount64 + 1000L * $Seconds
+    while (!$Process.WaitForExit(250)) {
+        if ([Environment]::TickCount64 -ge $limit) { return $false }
+    }
+    return $true
 }
 
 function Start-CluewrenProcess([string] $File, [string[]] $Arguments, [bool] $Redirect) {
@@ -101,21 +118,26 @@ try {
     if (Test-Path -LiteralPath $Unity -PathType Container) { $Unity = Join-Path $Unity 'Editor/Unity.exe' }
     $editor = (Resolve-Path -LiteralPath $Unity).Path
     if ((Get-Item -LiteralPath $editor).VersionInfo.FileMajorPart -ne 6000) { throw 'Use a supported Unity 6 editor.' }
-    $executable = (Get-Command $Cli -CommandType Application -ErrorAction Stop).Source
+    $executable = (Get-Command $Cli -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     $Results = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Results)
     if ($Results.StartsWith($Project.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) -or
         (Test-Path -LiteralPath $Results)) { throw 'Use a new job directory outside the game.' }
-    [void](New-Item -ItemType Directory -Path $Results)
-    $readyDir = (New-Item -ItemType Directory -Path (Join-Path $Results 'ready')).FullName
+    $tempName = 'x' * 32 + '.tmp'
+    Assert-CluewrenPath $Project ('.cluewren\runs\' + 'x' * 36 + '\' + $tempName)
+    Assert-CluewrenPath $Results ('ready\stop-' + 'x' * 36)
+    $lock = Join-Path $Project 'Temp/UnityLockfile'
+    if (Test-Path -LiteralPath $lock -PathType Leaf) {
+        try { [IO.File]::Open($lock, 'Open', 'Read', 'None').Dispose() }
+        catch [IO.IOException] { throw 'Close the editor using this project or choose another copy.' }
+    }
     $launch = [guid]::NewGuid().ToString('D')
     $log = Join-Path $Results 'editor.log'
     $xml = Join-Path $Results 'junit.unverified'
-    $signal = Join-Path $readyDir 'ready.json'
 
     $brain = Start-CluewrenProcess $executable @('test', '--project', $Project, '--list') $true
     $ids = $brain.StandardOutput.ReadToEndAsync()
     $errors = $brain.StandardError.ReadToEndAsync()
-    if (!$brain.WaitForExit(60000) -or
+    if (!(Wait-CluewrenExit $brain 60) -or
         ![Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($ids, $errors), 10000)) {
         throw 'Timed out listing the test cases.'
     }
@@ -131,25 +153,25 @@ try {
     }
     $attempts = $Repeat * $selected.Count
     if ($attempts -lt 1 -or $attempts -gt 100) { throw 'Select 1 to 100 attempts.' }
+    # Mirror the v1 budget before import. The CLI validates the actual snapshot again.
+    $manifest = Get-Content -LiteralPath (Join-Path $Project 'CluewrenTests/suite.json') -Raw | ConvertFrom-Json -AsHashtable
+    $minimum = 360
+    foreach ($item in $manifest.cases) {
+        if ($item.id -cin $selected) { $minimum += $Repeat * (340 + $item.timeoutSeconds) }
+    }
+    $watchdog = $minimum
     if ($PSBoundParameters.ContainsKey('SuiteTimeoutSeconds')) {
-        # Mirror the v1 budget for a fast error before import. The CLI validates the actual snapshot again.
-        $manifest = Get-Content -LiteralPath (Join-Path $Project 'CluewrenTests/suite.json') -Raw | ConvertFrom-Json -AsHashtable
-        $minimum = 360
-        foreach ($item in $manifest.cases) {
-            if ($item.id -cin $selected) { $minimum += $Repeat * (340 + $item.timeoutSeconds) }
-        }
         if ($SuiteTimeoutSeconds -lt $minimum) { throw "Allow at least $minimum seconds for the suite." }
         $testArgs += @('--suite-timeout-seconds', "$SuiteTimeoutSeconds")
         $watchdog = $SuiteTimeoutSeconds
     }
-    else {
-        # The CLI enforces the exact budget. Allow the maximum observation time per selected attempt here.
-        $watchdog = 360 + $attempts * 640
-    }
+
+    [void](New-Item -ItemType Directory -Path $Results)
+    $readyDir = (New-Item -ItemType Directory -Path (Join-Path $Results 'ready')).FullName
+    $signal = Join-Path $readyDir 'ready.json'
 
     $editorArgs = @('-projectPath', $Project, '-CluewrenConnect', '-CluewrenRegression',
         '-CluewrenLaunchId', $launch, '-CluewrenReadyDir', $readyDir, '-logFile', $log)
-    if ($BatchMode) { $editorArgs += @('-batchmode', '-nographics') }
     $session = Start-CluewrenProcess $editor $editorArgs $false
     $offset = 0L
     $until = [Environment]::TickCount64 + 900000
@@ -175,7 +197,7 @@ try {
     $brain = Start-CluewrenProcess $executable $testArgs $true
     $out = $brain.StandardOutput.ReadToEndAsync()
     $err = $brain.StandardError.ReadToEndAsync()
-    $timedOut = !$brain.WaitForExit([TimeSpan]::FromSeconds($watchdog + 180))
+    $timedOut = !(Wait-CluewrenExit $brain ($watchdog + 180))
     if ($timedOut) {
         $brain.Kill($true)
         if (!$brain.WaitForExit(10000)) { throw 'Cannot confirm CLI shutdown.' }
@@ -192,7 +214,8 @@ try {
     if ($run.Count -ne 1) { throw 'No unique run ID. Check the suite and output directory.' }
     $id = [guid]::ParseExact($run[0].Groups[1].Value, 'D').ToString('D')
     $report = Join-Path $Project ".cluewren/runs/$id/results.json"
-    & (Join-Path $PSScriptRoot 'assert-regression-reports.ps1') -Report $report -Xml $xml -RunId $id -ExitCode $brain.ExitCode
+    $expected = @{ ExpectedProject = $Project; ExpectedCases = $selected; Repeat = $Repeat }
+    & (Join-Path $PSScriptRoot 'assert-regression-reports.ps1') -Report $report -Xml $xml -RunId $id -ExitCode $brain.ExitCode @expected
     $code = $brain.ExitCode
     $publish = $true
 }
