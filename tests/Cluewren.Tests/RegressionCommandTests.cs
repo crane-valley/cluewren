@@ -267,6 +267,21 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.True(Report().GetProperty("complete").GetBoolean());
     }
 
+    [Fact]
+    public async Task A_local_editor_initialization_timeout_does_not_expire_the_suite_budget()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        _editor.Mode = "initialize-timeout";
+        Assert.Equal(2, await Invoke("--junit", Xml));
+        var report = Report();
+        Assert.False(report.GetProperty("interrupted").GetBoolean());
+        var errors = report.GetProperty("suiteErrors").EnumerateArray();
+        Assert.Equal("preparation_timeout", Assert.Single(errors).GetString());
+        Assert.Equal("preparation_timeout", (string?)Assert.Single(XDocument.Load(Xml).Descendants("error")).Attribute("type"));
+        Assert.Equal(0, _editor.Starts);
+        Assert.True(_editor.Disposed);
+    }
+
     [Theory]
     [InlineData("initialize-error", "connection_error")]
     [InlineData("initialize-cancel", "cancelled")]
@@ -342,6 +357,7 @@ public sealed class RegressionCommandTests : IDisposable
         public Task<TestBaseline> Initialize(CancellationToken ct)
         {
             if (Mode == "initialize-error") throw new IOException("Editor disconnected.");
+            if (Mode == "initialize-timeout") throw new OperationCanceledException();
             if (Mode == "initialize-cancel")
             {
                 Cancel.Cancel();

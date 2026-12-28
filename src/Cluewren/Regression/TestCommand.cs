@@ -138,7 +138,11 @@ public static class TestCommand
             }
             try
             {
-                journal.Baseline = await editor.Initialize(suite.Token);
+                try { journal.Baseline = await editor.Initialize(suite.Token); }
+                catch (OperationCanceledException) when (!suite.IsCancellationRequested)
+                {
+                    throw new TestError(Reason.PreparationTimeout);
+                }
                 ioFailure = Reason.OutputError;
                 var runner = new TrialRunner(editor, journal.Baseline, project.Root, junit?.Directory, files);
                 int index = 0;

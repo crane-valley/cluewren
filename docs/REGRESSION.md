@@ -99,7 +99,7 @@ public sealed class Example : RegressionHarness
 ```
 
 - Declare one concrete harness with a public parameterless constructor. Use the exact saved scene path. Return the same item IDs, roles and order as the manifest. Read indices start at zero. A checked value is a Boolean or a signed 32-bit integer. Missing data cannot prove a result.
-- Return `Met` for an observed condition, `Mismatch` for its observed opposite and `Unknown` when the observation is unavailable. Keep waiting for another sample while an outcome can still arrive, as shown below. The initial check runs with gameplay held. Each next check needs a fresh sample. An expectation needs positive evidence such as arrival, a final refusal or a completed transition that left the player outside.
+- Return `Met` for an observed condition, `Mismatch` for its observed opposite and `Unknown` when the observation is unavailable. Return `Pending` to wait for a fresh sample while an outcome can still arrive. The initial check runs with gameplay held. Each next check needs a fresh sample. An expectation needs positive evidence such as arrival, a final refusal or a completed transition that left the player outside.
 - Supply at most one input for the current unresolved item. Zero options means wait for another sample. For a dialogue or interaction, associate the key with its first dependent item. Use it once. Related adjacent checks can reference the same outcome. Wait for the command to resolve without sending another input. If the outcome needs a second command, make the first command acknowledge its own completion before issuing the next. Movement without an interaction key needs no outcome.
 - If movement needs help, opt in with `UseNavigation: true` on `TestDefinition`. Override `RegressionProfile.Navigation()` to supply a stable context ID and optionally the character's world position and yaw in degrees. Use `Options(string item, TestSample sample, TestNavigation? navigation)` to steer. A missing hint is `null`. Hints are available only after release and while no response is pending. Never use a hint for a verdict. Only registered reads and outcomes belong in the evidence.
 - Keep cleanup independent of gameplay. The child has no general-purpose game connection. It cannot load extra libraries or scripts. Keep diagnostics inside its working directory.
@@ -108,9 +108,11 @@ For example, use the command's own response to distinguish waiting from a refusa
 
 ```csharp
 case "exit-reached":
+    if (sample.Bool("travel-done") is not bool complete ||
+        sample.Bool("arrived") is not bool arrived) return CheckState.Unknown;
     if (sample.Outcome("exit") == "locked") return CheckState.Mismatch;
-    if (sample.Bool("travel-done") != true) return CheckState.Pending;
-    return sample.Bool("arrived") == true ? CheckState.Met : CheckState.Mismatch;
+    if (!complete) return CheckState.Pending;
+    return arrived ? CheckState.Met : CheckState.Mismatch;
 ```
 
 ## Keep a finding from a playtest
@@ -155,7 +157,7 @@ An error takes priority over interruption. Interruption takes priority over a fa
 
 The CLI prints `CLUEWREN_RUN_ID=<uuid>`. Open `.cluewren/runs/<uuid>/results.json` for the input hashes, baseline, ordered checks, observations, reasons and skipped attempts. A trial has its own sibling directory. Compiler diagnostics live under `work/compiler.log` there. Keep JSON and logs private. A report with `complete` set to false is an intermediate snapshot. A complete report can still contain a failure or error.
 
-For `--junit`, create a dedicated local directory outside the game and specify a fresh XML filename. Existing files are never replaced. Expectation failures appear as `failure`, inconclusive or interrupted attempts as `error`, and unstarted attempts as `skipped`. A separate `__suite__` entry reports setup or invocation errors, interruption or a run with no started attempts. The XML contains validated identifiers, reason codes, outcomes and timings. Treat a missing file, a mismatched run or a failed final write as an error.
+For `--junit`, create a dedicated local directory outside the game and specify a fresh XML filename. Existing files are never replaced. Expectation failures appear as `failure`, inconclusive, interrupted or errored attempts as `error`, and unstarted attempts as `skipped`. A separate `__suite__` entry reports setup or invocation errors, interruption or a run with no started attempts. The XML contains validated identifiers, reason codes, verdicts and timings. Read `results.json` for individual checks and game responses. Treat a missing file, a mismatched run or a failed final write as an error.
 
 ## Use a dedicated Windows worker
 

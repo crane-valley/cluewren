@@ -89,6 +89,7 @@ function Test-CluewrenStartupError([string] $Path, [ref] $Offset) {
 $session = $null
 $brain = $null
 $code = 2
+$confirmed = $false
 try {
     Assert-CluewrenDesktop
     $Project = (Resolve-Path -LiteralPath $Project).Path
@@ -109,6 +110,32 @@ try {
     $log = Join-Path $Results 'editor.log'
     $xml = Join-Path $Results 'junit.xml'
     $signal = Join-Path $readyDir 'ready.json'
+
+    $testArgs = @('test', '--project', $Project, '--repeat', "$Repeat", '--junit', $xml)
+    if ($Case) { $testArgs += @('--case', $Case) }
+    if ($PSBoundParameters.ContainsKey('SuiteTimeoutSeconds')) {
+        $testArgs += @('--suite-timeout-seconds', "$SuiteTimeoutSeconds")
+        $watchdog = $SuiteTimeoutSeconds
+    }
+    else {
+        $attempts = $Repeat
+        if (!$Case) {
+            $brain = Start-CluewrenProcess $executable @('test', '--project', $Project, '--list') $true
+            $ids = $brain.StandardOutput.ReadToEndAsync()
+            $errors = $brain.StandardError.ReadToEndAsync()
+            if (!$brain.WaitForExit(60000) -or
+                ![Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($ids, $errors), 10000)) {
+                throw 'Timed out listing the test cases.'
+            }
+            if ($brain.ExitCode -ne 0) { throw "Cannot list test cases. $($errors.Result)" }
+            $attempts *= @($ids.Result -split '\r?\n' | Where-Object { $_.Length }).Count
+            if ($attempts -lt 1 -or $attempts -gt 100) { throw 'Select 1 to 100 attempts.' }
+            $brain.Dispose()
+            $brain = $null
+        }
+        # The CLI enforces the exact budget. Allow the maximum observation time per selected attempt here.
+        $watchdog = 360 + $attempts * 640
+    }
 
     $editorArgs = @('-projectPath', $Project, '-CluewrenConnect', '-CluewrenRegression',
         '-CluewrenLaunchId', $launch, '-CluewrenReadyDir', $readyDir, '-logFile', $log)
@@ -133,18 +160,8 @@ try {
     if ($session.HasExited -or $ready.ready -isnot [bool] -or !$ready.ready -or $ready.launchId -cne $launch -or
         $ready.pid -isnot [long] -or $ready.pid -ne $session.Id -or $ready.born -isnot [long] -or
         $ready.born -ne $born) { throw 'The editor did not confirm this launch.' }
+    $confirmed = $true
 
-    $testArgs = @('test', '--project', $Project, '--repeat', "$Repeat", '--junit', $xml)
-    if ($PSBoundParameters.ContainsKey('SuiteTimeoutSeconds')) {
-        $testArgs += @('--suite-timeout-seconds', "$SuiteTimeoutSeconds")
-        $watchdog = $SuiteTimeoutSeconds
-    }
-    else {
-        # The CLI computes the exact budget. Bound the external watchdog by the maximum possible plan.
-        $attempts = if ($Case) { $Repeat } else { 100 }
-        $watchdog = 360 + $attempts * 640
-    }
-    if ($Case) { $testArgs += @('--case', $Case) }
     $brain = Start-CluewrenProcess $executable $testArgs $true
     $out = $brain.StandardOutput.ReadToEndAsync()
     $err = $brain.StandardError.ReadToEndAsync()
@@ -183,9 +200,15 @@ finally {
     if ($null -ne $session) {
         try {
             if ($session.HasExited) { throw 'Unity stopped before this job requested shutdown.' }
-            [IO.File]::WriteAllText((Join-Path $readyDir "stop-$launch"), '')
-            if (!$session.WaitForExit(60000) -or $session.ExitCode -ne 0) {
-                throw 'Unity did not shut down cleanly.'
+            if (!$confirmed) {
+                $session.Kill($true)
+                [void]$session.WaitForExit(10000)
+            }
+            else {
+                [IO.File]::WriteAllText((Join-Path $readyDir "stop-$launch"), '')
+                if (!$session.WaitForExit(60000) -or $session.ExitCode -ne 0) {
+                    throw 'Unity did not shut down cleanly.'
+                }
             }
         }
         catch { [Console]::Error.WriteLine($_.Exception.Message); $code = 2 }

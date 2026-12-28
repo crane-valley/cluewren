@@ -14,6 +14,12 @@ function Write-UnityTestFile([string] $path, [string] $text) {
     [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false))
 }
 
+$Editor = (Resolve-Path -LiteralPath $Editor).Path
+$Plugin = (Resolve-Path -LiteralPath $Plugin).Path
+$Project = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Project)
+$version, $revision = (Get-Item -LiteralPath $Editor).VersionInfo.ProductVersion.Split('_', 2)
+if (!$version -or !$revision) { throw 'Cannot determine the Unity version and revision.' }
+
 foreach ($part in 'ProjectSettings', 'Packages', 'Library') {
     if (Test-Path -LiteralPath (Join-Path $Project $part)) { throw 'Use a fresh Unity project folder.' }
 }
@@ -38,7 +44,6 @@ foreach ($module in 'ai', 'animation', 'assetbundle', 'audio', 'director', 'imag
 }
 New-Item -ItemType Directory -Force -Path (Join-Path $project 'Assets') | Out-Null
 # Without it, Unity takes the project for a new one and adds its default packages to the manifest.
-$version, $revision = (Get-Item -LiteralPath $editor).VersionInfo.ProductVersion.Split('_')
 Write-UnityTestFile (Join-Path $project 'ProjectSettings/ProjectVersion.txt') (
     "m_EditorVersion: $version`nm_EditorVersionWithRevision: $version ($revision)`n")
 # A new project has the Input Manager alone, which leaves ENABLE_INPUT_SYSTEM undefined and the package's Input
