@@ -5,7 +5,7 @@ using Cluewren.Kit;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
-namespace Cluewren.Sandbox.Child;
+namespace Cluewren.Sandbox.TestChild;
 
 static class TestCompiler
 {
@@ -50,6 +50,11 @@ static class TestCompiler
             return null;
         }
         var assembly = Assembly.Load(dll.ToArray());
-        return assembly.GetTypes().Single(t => !t.IsAbstract && typeof(RegressionHarness).IsAssignableFrom(t));
+        var harnesses = assembly.GetTypes().Where(t => !t.IsAbstract && typeof(RegressionHarness).IsAssignableFrom(t)).ToArray();
+        if (harnesses.Length == 1 && !harnesses[0].ContainsGenericParameters &&
+            harnesses[0].GetConstructor(Type.EmptyTypes) != null)
+            return harnesses[0];
+        Console.Error.WriteLine("Define one concrete RegressionHarness with a public parameterless constructor.");
+        return null;
     }
 }

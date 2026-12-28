@@ -123,7 +123,8 @@ try {
     dotnet publish (Join-Path $root 'src/Cluewren/Cluewren.csproj') -c Release -r win-x64 --self-contained false -o $app `
         -p:SatelliteResourceLanguages=en -p:ContinuousIntegrationBuild=true --nologo
     foreach ($needed in 'cluewren.exe', 'cluewren.dll', 'Cluewren.Child.dll', 'Cluewren.Child.runtimeconfig.json',
-        'Cluewren.Child.deps.json', 'Cluewren.Kit.dll', 'Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll') {
+        'Cluewren.Child.deps.json', 'Cluewren.TestChild.dll', 'Cluewren.TestChild.runtimeconfig.json',
+        'Cluewren.TestChild.deps.json', 'Cluewren.Kit.dll', 'Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll') {
         if (-not (Test-Path -LiteralPath (Join-Path $app $needed) -PathType Leaf)) {
             throw "the published app has no $needed"
         }

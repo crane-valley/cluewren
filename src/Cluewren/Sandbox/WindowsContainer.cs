@@ -30,7 +30,7 @@ public sealed class WindowsContainer : ISandboxProcess
     const uint CpuRateControlHardCap = 0x4;
     const ushort AllProcessorGroups = 0xFFFF;
     const int CeilingProcessors = 2;
-    const string ClaimFile = ".container";
+    internal const string ClaimFile = ".container";
     const uint ExitWaitMilliseconds = 30000;
 
     readonly IntPtr _job;
@@ -169,6 +169,9 @@ public sealed class WindowsContainer : ISandboxProcess
             FileStream claim;
             try
             {
+                if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0 ||
+                    (File.GetAttributes(Path.Combine(folder, ClaimFile)) & FileAttributes.ReparsePoint) != 0)
+                    continue;
                 claim = Claim(folder);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -195,6 +198,8 @@ public sealed class WindowsContainer : ISandboxProcess
                 var info = new DirectoryInfo(folder);
                 if (!info.Exists && folder != runFolder)
                     continue;
+                if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+                    return false;
                 var security = info.GetAccessControl();
                 security.PurgeAccessRules(identity);
                 info.SetAccessControl(security);
@@ -351,8 +356,15 @@ public sealed class WindowsContainer : ISandboxProcess
     [DllImport("advapi32.dll", SetLastError = true)]
     static extern bool OpenProcessToken(IntPtr process, TokenAccessLevels rights, out SafeAccessTokenHandle token);
 
-    internal bool ExitedCleanly(uint milliseconds) => WaitForSingleObject(_process, milliseconds) == 0 &&
-        GetExitCodeProcess(_process, out var code) && code == 0;
+    internal bool TryExitCode(out uint code)
+    {
+        code = 0;
+        if (WaitForSingleObject(_process, 0) == 258)
+            return false;
+        if (!GetExitCodeProcess(_process, out code))
+            throw new Win32Exception();
+        return true;
+    }
 
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool GetExitCodeProcess(IntPtr process, out uint code);

@@ -2,7 +2,7 @@ using System.Buffers;
 using System.Text.Json;
 using Cluewren.Kit;
 
-namespace Cluewren.Sandbox.Child;
+namespace Cluewren.Sandbox.TestChild;
 
 sealed class TestRunner(JsonElement init, LineReader input, LineWriter output)
 {
@@ -53,22 +53,24 @@ sealed class TestRunner(JsonElement init, LineReader input, LineWriter output)
         try
         {
             TestDescription? description = null;
+            string reason = "compile_error";
             try
             {
                 var type = TestCompiler.Compile();
                 if (type != null)
                 {
+                    reason = "describe_exception";
                     _harness = (RegressionHarness)Activator.CreateInstance(type)!;
                     description = new(_harness.StartMap ?? "", _harness.Describe());
                 }
             }
-            catch (Exception)
+            catch (Exception e)
             {
-                Ask("prepareFailed", new { reasonCode = "describe_exception" });
+                Console.Error.WriteLine($"{reason}: {e.GetType().Name}");
             }
-            if (!_stop && description == null)
-                Ask("prepareFailed", new { reasonCode = "compile_error" });
-            if (!_stop && description != null)
+            if (description == null)
+                Ask("prepareFailed", new { reasonCode = reason });
+            else
             {
                 Ask("describe", description);
                 if (!_stop)
@@ -81,7 +83,7 @@ sealed class TestRunner(JsonElement init, LineReader input, LineWriter output)
             catch (Exception) { teardownErrors++; }
             Send("cleanupCompleted", new
             {
-                observationErrors = _observationErrors, teardownErrors, directWrites = 0, cleanupOk = true,
+                observationErrors = _observationErrors, teardownErrors, directWrites = 0, cleanupOk = teardownErrors == 0,
             });
             return 0;
         }

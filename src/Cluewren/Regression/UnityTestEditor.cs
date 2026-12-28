@@ -35,6 +35,7 @@ public sealed class UnityTestEditor : ITestEditor
     readonly CancellationTokenSource _closing = new();
     readonly Task _watch;
     readonly Task _replies;
+    readonly Lock _state = new();
     long _lastReply;
     long _transitionUntil;
     int _generation;
@@ -66,7 +67,10 @@ public sealed class UnityTestEditor : ITestEditor
             lease = await TestLease.Acquire(Rendezvous.DefaultFolder, server.Scope, runId, server.Url, secret, ct);
             var link = await server.NextLinkAsync(ct);
             while (Volatile.Read(ref link.Generation) == 0)
+            {
+                Require(link.Closed == null, Reason.ConnectionError);
                 await Task.Delay(10, ct);
+            }
             return new UnityTestEditor(server, link, lease);
         }
         catch
@@ -81,11 +85,29 @@ public sealed class UnityTestEditor : ITestEditor
     {
         _lease.Verify();
         var hello = _link.Hello;
+        bool Match(string name, string value) => hello.ValueKind == JsonValueKind.Object &&
+            hello.TryGetProperty(name, out var field) && field.ValueKind == JsonValueKind.String && field.ValueEquals(value);
         Require(_link.Engine == "unity" && !_link.WithoutEditor && _link.Features.Contains("regression-v1") &&
-            hello.GetProperty("regression_editor").GetString() == _lease.Editor.EditorId &&
-            hello.GetProperty("regression_run").GetString() == _lease.RunId.ToString() &&
-            hello.GetProperty("plugin_version").GetString() == _lease.Editor.PluginVersion &&
-            hello.GetProperty("engine_version").GetString() == _lease.Editor.EngineVersion, Reason.IncompatiblePlugin);
+            Match("regression_editor", _lease.Editor.EditorId) &&
+            Match("regression_run", _lease.RunId.ToString()) &&
+            Match("plugin_version", _lease.Editor.PluginVersion) &&
+            Match("engine_version", _lease.Editor.EngineVersion), Reason.IncompatiblePlugin);
+    }
+
+    // Call only while holding _state. A domain reload can outlast the normal ten-second heartbeat.
+    void CheckLink()
+    {
+        var generation = Volatile.Read(ref _link.Generation);
+        Require(_link.Closed == null, Reason.ConnectionError);
+        if (_link.Suspended || generation != _generation)
+            Require(Environment.TickCount64 < _transitionUntil, Reason.ConnectionError);
+        if (generation != _generation)
+        {
+            Validate();
+            _lastReply = Environment.TickCount64;
+            _generation = generation;
+        }
+        Require(_link.Suspended || Environment.TickCount64 - _lastReply < 10000, Reason.ConnectionError);
     }
 
     async Task Watch()
@@ -96,26 +118,10 @@ public sealed class UnityTestEditor : ITestEditor
             while (!_closing.IsCancellationRequested)
             {
                 long now = Environment.TickCount64;
-                long transition = Interlocked.Read(ref _transitionUntil);
-                var generation = Volatile.Read(ref _link.Generation);
-                if (_link.Closed != null || transition > 0 && now >= transition)
-                    break;
-                if (generation != _generation)
+                lock (_state)
                 {
-                    if (transition == 0) break;
-                    Validate();
-                    Interlocked.Exchange(ref _lastReply, now);
-                    _generation = generation;
-                }
-                if (_link.Suspended)
-                {
-                    if (transition == 0) break;
-                }
-                else
-                {
-                    if (now - Interlocked.Read(ref _lastReply) >= 10000)
-                        break;
-                    if (now >= next)
+                    CheckLink();
+                    if (!_link.Suspended && now >= next)
                     {
                         long pulse = Interlocked.Increment(ref _pulse);
                         _link.Send(json =>
@@ -153,10 +159,11 @@ public sealed class UnityTestEditor : ITestEditor
                         pulse <= last || pulse > Interlocked.Read(ref _pulse))
                         break;
                     last = pulse;
-                    if (Environment.TickCount64 - Interlocked.Read(ref _lastReply) >= 10000 &&
-                        Volatile.Read(ref _link.Generation) == _generation)
-                        break;
-                    Interlocked.Exchange(ref _lastReply, Environment.TickCount64);
+                    lock (_state)
+                    {
+                        CheckLink();
+                        _lastReply = Environment.TickCount64;
+                    }
                 }
             }
         }
@@ -211,7 +218,10 @@ public sealed class UnityTestEditor : ITestEditor
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(seconds));
         long until = Environment.TickCount64 + seconds * 1000L;
-        Interlocked.Exchange(ref _transitionUntil, until);
+        lock (_state) _transitionUntil = until;
+        bool complete = false;
+        bool CanPoll(TestError error) => error.Reason == Reason.ConnectionError && _link.Closed == null &&
+            !Lost.IsCancellationRequested && !limit.IsCancellationRequested;
         try
         {
             var ct = limit.Token;
@@ -220,27 +230,46 @@ public sealed class UnityTestEditor : ITestEditor
                 var accepted = await Request<Status>(action, new { id, until, payload }, ct, 5);
                 Require(accepted.Id == id.ToString() && accepted.State == "accepted", Reason.ProtocolError);
             }
-            catch (TestError e) when (e.Reason == Reason.ConnectionError && _link.Closed == null && !Lost.IsCancellationRequested)
+            catch (TestError e) when (CanPoll(e))
             {
                 // An accepted request can trigger a domain reload before its acknowledgement leaves the editor.
             }
             while (true)
             {
                 await Task.Delay(100, ct);
-                var result = await Request<Status>("status", new { id, action }, ct);
+                if (_link.Suspended) continue;
+                Status result;
+                try { result = await Request<Status>("status", new { id, action }, ct, 3); }
+                catch (TestError e) when (CanPoll(e)) { continue; }
                 Require(result.Id == id.ToString(), Reason.ProtocolError);
                 if (result.State == expected)
                     break;
                 Require(result.State == "running", Reason.ProtocolError);
             }
-            Validate();
-            _generation = Volatile.Read(ref _link.Generation);
+            lock (_state)
+            {
+                CheckLink();
+                Require(!_link.Suspended, Reason.ConnectionError);
+                Validate();
+                complete = true;
+                _transitionUntil = 0;
+            }
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw new TestError(action == "refresh" ? Reason.RefreshFailed : Reason.PreparationTimeout, action);
+            throw new TestError(action switch
+            {
+                "refresh" => Reason.RefreshFailed,
+                "stop" => Reason.CleanupError,
+                _ => Reason.PreparationTimeout,
+            }, action);
         }
-        finally { Interlocked.Exchange(ref _transitionUntil, 0); }
+        finally
+        {
+            // A cancelled start can still be reloading when recovery asks the editor to stop.
+            if (!complete)
+                lock (_state) _transitionUntil = Math.Min(until, Environment.TickCount64 + 30000);
+        }
     }
 
     public async Task<TestBaseline> Initialize(CancellationToken ct)
@@ -258,8 +287,8 @@ public sealed class UnityTestEditor : ITestEditor
         var data = await Request<TestBaseline>("baseline", new { }, baseline.Token);
         static bool Hash(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
         Require(data.EngineVersion == _lease.Editor.EngineVersion && data.PluginVersion == _lease.Editor.PluginVersion &&
-            Hash(data.BaselineHash) && Hash(data.HookHash) && Hash(data.GetterHash) && data.SourceHashes.Count > 0 &&
-            data.SourceHashes.Values.All(Hash) && data.Scenes.Length > 0, Reason.BaselineChanged);
+            Hash(data.BaselineHash) && Hash(data.HookHash) && Hash(data.GetterHash) && data.SourceHashes is { Count: > 0 } &&
+            data.SourceHashes.Values.All(Hash) && data.Scenes is { Length: > 0 } && data.Scenes.All(scene => scene != null), Reason.BaselineChanged);
         _baseline = data.BaselineHash;
         return data;
     }

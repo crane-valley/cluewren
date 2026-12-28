@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 using Cluewren.Bridge;
@@ -79,22 +80,40 @@ public sealed class LocalFolder : IDisposable
     public LocalFolder NewDirectory(Guid id)
     {
         var path = Full(Path.Combine(Root, id.ToString("D")));
-        Check(id != Guid.Empty && CreateDirectory(path, 0));
-        var folder = new LocalFolder(path);
+        Check(id != Guid.Empty);
+        CreatePrivate(path, exclusive: true);
+        return new LocalFolder(path);
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    static void CreatePrivate(string path, bool exclusive)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        var security = Rendezvous.OwnerOnlyDirectorySecurity();
+        security.SetOwner(identity.User!);
+        var descriptor = GCHandle.Alloc(security.GetSecurityDescriptorBinaryForm(), GCHandleType.Pinned);
         try
         {
-            new DirectoryInfo(path).SetAccessControl(Rendezvous.OwnerOnlyDirectorySecurity());
-            return folder;
+            var attributes = new SecurityAttributes
+            {
+                Size = Marshal.SizeOf<SecurityAttributes>(), Descriptor = descriptor.AddrOfPinnedObject(),
+            };
+            if (!CreateDirectory(path, ref attributes))
+                Check(!exclusive && Marshal.GetLastPInvokeError() == 183);
         }
-        catch
-        {
-            folder.Dispose();
-            throw;
-        }
+        finally { descriptor.Free(); }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct SecurityAttributes
+    {
+        public int Size;
+        public nint Descriptor;
+        public int Inherit;
     }
 
     [DllImport("kernel32.dll", EntryPoint = "CreateDirectoryW", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool CreateDirectory(string path, nint security);
+    static extern bool CreateDirectory(string path, ref SecurityAttributes security);
 
     public string Child(string part, bool create = false)
     {
@@ -103,7 +122,10 @@ public sealed class LocalFolder : IDisposable
         if (_children.Contains(path))
             return path;
         if (create && !Directory.Exists(path))
-            Directory.CreateDirectory(path);
+        {
+            if (!OperatingSystem.IsWindows()) throw new TestError(Reason.UnsupportedPlatform);
+            CreatePrivate(path, exclusive: false);
+        }
         Pin(path, null, exact: true);
         _children.Add(path);
         return path;
@@ -135,7 +157,8 @@ public sealed class LocalFolder : IDisposable
             handle.Dispose();
             if (optional && error == 2)
                 return null;
-            throw new TestError(Reason.InvalidPath, $"Cannot open {Path.GetFileName(path)} (Windows error {error}).");
+            throw new TestError(Reason.InvalidPath, $"Cannot open {Path.GetFileName(path)} (Windows error {error}).",
+                new System.ComponentModel.Win32Exception(error));
         }
         try
         {
@@ -160,6 +183,28 @@ public sealed class LocalFolder : IDisposable
         var final = new string(buffer, 4, length - 4);
         Check(path.Equals(final, StringComparison.OrdinalIgnoreCase) &&
             (!exact || Path.GetFileName(path) == Path.GetFileName(final)));
+    }
+
+    internal FileStream? OpenExclusive(string name)
+    {
+        CheckPart(name);
+        var path = Full(Path.Combine(Root, name));
+        var handle = CreateFile(path, 0xc0000000u, FileShare.None, 0, FileMode.Open, OpenReparsePoint, 0);
+        if (handle.IsInvalid)
+        {
+            handle.Dispose();
+            return null;
+        }
+        try
+        {
+            Verify(path, handle, directory: false, exact: true);
+            return new FileStream(handle, FileAccess.ReadWrite);
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
     }
 
     public FileStream Create(string name)

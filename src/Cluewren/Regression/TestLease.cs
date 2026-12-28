@@ -59,7 +59,8 @@ public sealed class TestLease : IDisposable
     {
         try
         {
-            var bytes = folder.Read(name, 65536, optional: true);
+            byte[]? bytes = null;
+            Retry(() => bytes = folder.Read(name, 65536, optional: true));
             return bytes == null ? null : TestJson.Read<T>(bytes, Reason.EditorBusy);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or TestError)
@@ -82,11 +83,12 @@ public sealed class TestLease : IDisposable
             var entry = Read<TestAdvert>(adverts, name);
             if (entry == null)
                 continue;
-            Require(entry.Pid == pid && Guid.TryParseExact(entry.EditorId, "N", out _), Reason.EditorBusy);
-            if (!Alive(pid, entry.Born))
-                continue;
+            Require(!string.IsNullOrEmpty(entry.ProjectDir), Reason.EditorBusy);
             using var admitted = project.Admit(entry.ProjectDir);
             if (admitted == null)
+                continue;
+            Require(entry.Pid == pid && Guid.TryParseExact(entry.EditorId, "N", out _), Reason.EditorBusy);
+            if (!Alive(pid, entry.Born))
                 continue;
             Require(found == null, Reason.AmbiguousEditor);
             found = entry;
@@ -94,7 +96,7 @@ public sealed class TestLease : IDisposable
         if (found != null)
         {
             Require(found.Version == 1 && found.PluginVersion == Mcp.PlaytestRun.KitVersion &&
-                found.EngineVersion.StartsWith("6000.", StringComparison.Ordinal), Reason.IncompatiblePlugin);
+                found.EngineVersion?.StartsWith("6000.", StringComparison.Ordinal) == true, Reason.IncompatiblePlugin);
             Require(found.State == "ready", Reason.EditorBusy, "The dedicated editor is busy or recovering.");
         }
         return found;
@@ -139,7 +141,8 @@ public sealed class TestLease : IDisposable
         {
             Require(current.Version == 1 && current.EditorPid == Editor.Pid &&
                 Guid.TryParseExact(current.EditorId, "N", out _) && current.RunId != Guid.Empty &&
-                current.Pid > 0 && current.Born > 0 && current.Secret.Length > 0 && current.Url.Length > 0, Reason.EditorBusy);
+                current.Pid > 0 && current.Born > 0 && !string.IsNullOrEmpty(current.Secret) &&
+                !string.IsNullOrEmpty(current.Url), Reason.EditorBusy);
             if (Alive(current.EditorPid, current.EditorBorn))
                 Require(current.EditorId == Editor.EditorId && !Alive(current.Pid, current.Born), Reason.EditorBusy);
             Retry(() => File.Delete(Path.Combine(_invites.Root, _name)));
@@ -181,9 +184,12 @@ public sealed class TestLease : IDisposable
         while (true)
         {
             try { action(); return; }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException ||
+                e.InnerException is System.ComponentModel.Win32Exception)
             {
-                if (Environment.TickCount64 >= end || (e.HResult & 0xffff) is not (5 or 32 or 33))
+                int code = e.InnerException is System.ComponentModel.Win32Exception native
+                    ? native.NativeErrorCode : e.HResult & 0xffff;
+                if (Environment.TickCount64 >= end || code is not (5 or 32 or 33))
                     throw new TestError(Reason.EditorBusy, "Cannot acquire or release the editor invitation.", e);
                 Thread.Sleep(40);
             }

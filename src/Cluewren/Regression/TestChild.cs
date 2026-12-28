@@ -17,12 +17,13 @@ public sealed class TestChild : IDisposable
     readonly MessageOrder _order;
     readonly Task _diagnostics;
     Task<byte[]?>? _read;
+    Task? _write;
     int _permission;
     int? _awaiting;
     bool _disposed;
     bool _failedWrite;
 
-    TestChild(WindowsContainer process, FileStream claim, string folder, Guid trial, int requestId)
+    TestChild(WindowsContainer process, FileStream claim, string folder, Guid trial, int requestId, FileStream log)
     {
         _process = process;
         _folder = folder;
@@ -30,38 +31,66 @@ public sealed class TestChild : IDisposable
         _trial = trial;
         _lines = new LineReader(process.Output, 65536);
         _order = new MessageOrder(trial, requestId);
-        _diagnostics = Task.Run(DrainErrors);
+        _diagnostics = Task.Run(() => DrainErrors(log));
+    }
+
+    public static void RetireLeftovers(LocalFolder runs)
+    {
+        foreach (var path in Directory.EnumerateDirectories(runs.Root))
+        {
+            var name = Path.GetFileName(path);
+            if (!Guid.TryParseExact(name, "D", out var id) || id.ToString("D") != name)
+                continue;
+            try
+            {
+                using var folder = new LocalFolder(path);
+                using var claim = folder.OpenExclusive(WindowsContainer.ClaimFile);
+                if (claim == null || claim.Length != 0) continue;
+                if (Directory.Exists(Path.Combine(path, "work")))
+                    folder.Child("work");
+                WindowsContainer.Release(claim, folder.Root);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or TestError)
+            {
+                // Never retire a profile through a link, an unverified path or a live parent's claim.
+            }
+        }
     }
 
     public static TestChild Start(string project, LocalFolder trial, Guid id, int requestId, string? junit,
         CancellationToken ct)
     {
         var spec = new ChildSpec(ChildRuntime.Dotnet(),
-            Path.Combine(ChildRuntime.MaterializeForTest(), "Cluewren.Child.dll"), trial.Root, 1024L * 1024 * 1024);
+            Path.Combine(ChildRuntime.MaterializeForTest(), "Cluewren.TestChild.dll"), trial.Root, 1024L * 1024 * 1024);
         var claim = WindowsContainer.Claim(trial.Root);
         WindowsContainer? process = null;
+        TestChild? child = null;
         try
         {
             ct.ThrowIfCancellationRequested();
             process = WindowsContainer.Start(spec, contained: true, requireCpuCeiling: true);
             // No source is loaded before the first request. The real lowbox token includes inherited group grants.
             TestAccess.Verify(process, spec, project, junit, ct);
-            var child = new TestChild(process, claim, trial.Root, id, requestId);
+            child = new TestChild(process, claim, trial.Root, id, requestId, trial.Create("compiler.log"));
             child.Write(new { type = "regression-v1", trialId = id, requestId });
             return child;
         }
         catch
         {
-            process?.Dispose();
-            WindowsContainer.Release(claim, trial.Root);
+            if (child != null)
+                child.Dispose();
+            else
+            {
+                process?.Dispose();
+                WindowsContainer.Release(claim, trial.Root);
+            }
             throw;
         }
     }
 
-    void DrainErrors()
+    void DrainErrors(FileStream stream)
     {
-        using var log = new FileStream(Path.Combine(_folder, "work", "compiler.log"),
-            FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+        using var log = stream;
         var buffer = new byte[4096];
         int remaining = 65536;
         int length;
@@ -113,7 +142,9 @@ public sealed class TestChild : IDisposable
         _awaiting = null;
         try
         {
-            await Task.Run(() => Write(new { trialId = _trial, seq, permissionGeneration = permission, payload })).WaitAsync(ct);
+            _write = Task.Run(() => Write(new { trialId = _trial, seq, permissionGeneration = permission, payload }));
+            await _write.WaitAsync(ct);
+            _write = null;
         }
         catch
         {
@@ -129,9 +160,14 @@ public sealed class TestChild : IDisposable
         var message = await Receive(ct);
         TestError.Require(message.Kind == "cleanupCompleted");
         var report = message.Body<CleanupReport>();
-        TestError.Require(await Task.Run(Read).WaitAsync(ct) == null);
+        _read = Task.Run(Read);
+        TestError.Require(await _read.WaitAsync(ct) == null);
+        _read = null;
         await _diagnostics.WaitAsync(ct);
-        TestError.Require(await Task.Run(() => _process.ExitedCleanly(5000)).WaitAsync(ct), Reason.ChildExit);
+        uint status;
+        while (!_process.TryExitCode(out status))
+            await Task.Delay(10, ct);
+        TestError.Require(status == 0, Reason.ChildExit);
         return report;
     }
 
@@ -140,8 +176,15 @@ public sealed class TestChild : IDisposable
         if (_disposed)
             return;
         _disposed = true;
-        _process.Dispose();
-        if (!WindowsContainer.TryRelease(_claim, _folder))
+        _process.Kill();
+        bool stopped = false;
+        try
+        {
+            stopped = Task.WaitAll([_diagnostics, _read ?? Task.CompletedTask, _write ?? Task.CompletedTask], 1500);
+        }
+        catch (AggregateException) { }
+        finally { _process.Dispose(); }
+        if (!WindowsContainer.TryRelease(_claim, _folder) || !stopped)
             throw new TestError(Reason.CleanupError, "Could not retire the test container.");
     }
 }

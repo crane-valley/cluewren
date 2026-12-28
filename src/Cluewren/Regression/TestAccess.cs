@@ -25,19 +25,26 @@ static class TestAccess
         CancellationToken cancellation)
     {
         var runs = Directory.GetParent(spec.RunFolder)!.FullName;
-        var deny = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var deny = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { project };
         void Include(string path)
         {
             cancellation.ThrowIfCancellationRequested();
             if (string.Equals(path, spec.RunFolder, StringComparison.OrdinalIgnoreCase))
                 return;
-            var attr = File.GetAttributes(path);
+            FileAttributes attr;
+            try { attr = File.GetAttributes(path); }
+            catch (FileNotFoundException) { return; }
+            catch (DirectoryNotFoundException) { return; }
             TestError.Require((attr & FileAttributes.ReparsePoint) == 0, Reason.IsolationError,
                 "A protected test directory contains a link.");
             deny.Add(path);
-            if ((attr & FileAttributes.Directory) != 0)
+            if ((attr & FileAttributes.Directory) == 0) return;
+            try
+            {
                 foreach (string item in Directory.EnumerateFileSystemEntries(path))
                     Include(item);
+            }
+            catch (DirectoryNotFoundException) when (!Directory.Exists(path)) { }
         }
 
         foreach (var name in new[] { "CluewrenTests", "Assets", "Packages", "ProjectSettings", ".cluewren" })
@@ -48,9 +55,17 @@ static class TestAccess
         }
         if (junit != null)
             Include(junit);
-        var discovery = Path.Combine(Bridge.Rendezvous.DefaultFolder, "regression-v1");
+        string discovery = Bridge.Rendezvous.DefaultFolder;
         if (Directory.Exists(discovery))
-            Include(discovery);
+        {
+            deny.Add(discovery);
+            foreach (var name in new[] { TestLease.Namespace, "editors", "invites" })
+            {
+                var path = Path.Combine(discovery, name);
+                if (Directory.Exists(path))
+                    Include(path);
+            }
+        }
 
         using var token = child.Token();
         if (!GetTokenInformation(token, TokenIsAppContainer, out int contained, sizeof(int), out _) || contained != 1)
@@ -62,6 +77,11 @@ static class TestAccess
             foreach (var path in deny)
             {
                 cancellation.ThrowIfCancellationRequested();
+                // A single failed MAXIMUM_ALLOWED probe proves there are no usable grants.
+                // Some roots permit traversal only. Check those one right at a time.
+                using var probe = Open(path, (FileSystemRights)0x02000000);
+                if (probe.IsInvalid && Marshal.GetLastPInvokeError() == 5)
+                    continue;
                 Refuse(path, FileSystemRights.ReadData);
                 RefuseWrites(path);
             }
@@ -71,8 +91,8 @@ static class TestAccess
                 RefuseWrites(source);
                 using var read = File.OpenRead(source);
             }
-            using var probe = Open(spec.WorkFolder, FileSystemRights.CreateFiles);
-            TestError.Require(!probe.IsInvalid, Reason.IsolationError, "The test cannot write its work directory.");
+            using var writable = Open(spec.WorkFolder, FileSystemRights.CreateFiles);
+            TestError.Require(!writable.IsInvalid, Reason.IsolationError, "The test cannot write its work directory.");
         });
     }
 

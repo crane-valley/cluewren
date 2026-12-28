@@ -89,11 +89,10 @@ sealed class ChildImage(string cache, bool compiler)
 {
     const string Ready = ".ready";
 
-    readonly string[] Files =
-    [
-        "Cluewren.Child.dll", "Cluewren.Child.runtimeconfig.json", "Cluewren.Child.deps.json", "Cluewren.Kit.dll",
-        .. compiler ? new[] { "Microsoft.CodeAnalysis.dll", "Microsoft.CodeAnalysis.CSharp.dll" } : Array.Empty<string>(),
-    ];
+    readonly string[] Files = compiler
+        ? ["Cluewren.TestChild.dll", "Cluewren.TestChild.runtimeconfig.json", "Cluewren.TestChild.deps.json",
+            "Cluewren.Kit.dll", "Microsoft.CodeAnalysis.dll", "Microsoft.CodeAnalysis.CSharp.dll"]
+        : ["Cluewren.Child.dll", "Cluewren.Child.runtimeconfig.json", "Cluewren.Child.deps.json", "Cluewren.Kit.dll"];
 
     static readonly Regex Leftover = new(@"^[0-9a-f]{16}(\.(new|old)-[0-9a-f]{32})?$");
 

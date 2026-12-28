@@ -122,7 +122,8 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
 
     static void RecoveryFailure(TrialResult result, Exception e)
     {
-        result.Record(Failure(e));
+        if (e is not OperationCanceledException)
+            result.Record(Failure(e));
         result.Record(Reason.CleanupError);
     }
 

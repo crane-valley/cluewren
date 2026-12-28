@@ -60,6 +60,7 @@ public sealed class RegressionChildTests : IDisposable
     }
 
     [Theory]
+    [InlineData("public sealed class Second : RegressionHarness { public override string StartMap { get; set; } = \"\"; public override TestDefinition Describe() => null!; public override CheckState Check(string id, TestSample sample) => CheckState.Met; }")]
     [InlineData("invalid C#")]
     [InlineData("#r \"other.dll\"")]
     [InlineData("#load \"other.cs\"")]
@@ -73,5 +74,15 @@ public sealed class RegressionChildTests : IDisposable
         Assert.Equal("prepareFailed", message.Kind);
         Assert.Equal("compile_error", message.Body<FailedPreparation>().ReasonCode);
         Assert.True((await child.Finish(ct)).CleanupOk);
+    }
+
+    [Fact]
+    public void The_play_image_keeps_its_original_runtime_dependencies()
+    {
+        var play = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Cluewren.Child.deps.json"));
+        var test = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Cluewren.TestChild.deps.json"));
+        Assert.DoesNotContain("Microsoft.CodeAnalysis", play);
+        Assert.DoesNotContain("Cluewren.TestChild", play);
+        Assert.Contains("Microsoft.CodeAnalysis.CSharp", test);
     }
 }

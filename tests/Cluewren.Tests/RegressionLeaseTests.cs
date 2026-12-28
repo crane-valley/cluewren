@@ -84,4 +84,40 @@ public sealed class RegressionLeaseTests : IDisposable
         Assert.Throws<TestError>(() => lease.Dispose());
         Assert.Equal(previous, File.ReadAllBytes(Invite));
     }
+
+    [Fact]
+    public async Task Verification_retries_a_temporary_exclusive_reader()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        MakeAdvert();
+        using var scope = ProjectScope.ExactlyAt(_root);
+        using var timeout = new CancellationTokenSource(10000);
+        using var lease = await TestLease.Acquire(_root, scope, Guid.NewGuid(), "ws://127.0.0.1:51234",
+            Handshake.NewSecret(), timeout.Token);
+        using var started = new ManualResetEventSlim();
+        Task verifying;
+        using (File.Open(Invite, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            verifying = Task.Run(() => { started.Set(); lease.Verify(); }, timeout.Token);
+            started.Wait(timeout.Token);
+            await Task.Delay(100, timeout.Token);
+        }
+        await verifying;
+    }
+
+    [Fact]
+    public async Task An_unrelated_advert_cannot_block_the_selected_project()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var editor = MakeAdvert();
+        var other = Directory.CreateDirectory(Path.Combine(_root, "other")).FullName;
+        var unrelated = editor with { Pid = 1, Born = 0, ProjectDir = other };
+        File.WriteAllBytes(Path.Combine(Rendezvous.EditorsFolder(Folder), "1.json"),
+            JsonSerializer.SerializeToUtf8Bytes(unrelated, TestJson.Format));
+        using var scope = ProjectScope.ExactlyAt(_root);
+        using var timeout = new CancellationTokenSource(5000);
+        using var lease = await TestLease.Acquire(_root, scope, Guid.NewGuid(), "ws://127.0.0.1:51234",
+            Handshake.NewSecret(), timeout.Token);
+        lease.Verify();
+    }
 }
