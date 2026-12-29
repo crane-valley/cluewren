@@ -44,10 +44,10 @@ public sealed class RegressionChildTests : IDisposable
         return TestChild.Start(project, trial, id, 1, junit, ct);
     }
 
-    [Fact]
+    [SupportedOSPlatform("windows")]
+    [WindowsFact]
     public async Task An_isolated_child_describes_before_the_game_is_started()
     {
-        if (!OperatingSystem.IsWindows()) return;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var ct = deadline.Token;
         using var child = Start(Source, ct);
@@ -61,14 +61,14 @@ public sealed class RegressionChildTests : IDisposable
         Assert.Equal(0, cleanup.TeardownErrors);
     }
 
-    [Theory]
+    [SupportedOSPlatform("windows")]
+    [WindowsTheory]
     [InlineData("public sealed class Second : RegressionHarness { public override string StartMap { get; set; } = \"\"; public override TestDefinition Describe() => null!; public override CheckState Check(string id, TestSample sample) => CheckState.Met; }")]
     [InlineData("invalid C#")]
     [InlineData("#r \"other.dll\"")]
     [InlineData("#load \"other.cs\"")]
     public async Task Only_a_typed_failure_followed_by_an_orderly_exit_is_recoverable(string invalid)
     {
-        if (!OperatingSystem.IsWindows()) return;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var ct = deadline.Token;
         using var child = Start(invalid + "\n" + Source, ct);
@@ -78,10 +78,10 @@ public sealed class RegressionChildTests : IDisposable
         Assert.True((await child.Finish(ct)).CleanupOk);
     }
 
-    [Fact]
+    [SupportedOSPlatform("windows")]
+    [WindowsFact]
     public async Task An_oversized_description_can_still_be_torn_down()
     {
-        if (!OperatingSystem.IsWindows()) return;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var source = Source.Replace("TestRead.Bool(\"state\")", "TestRead.Bool(new string('a', 70000))")
             .Replace("public override TestDefinition", "public override void Teardown() => throw new Exception(); public override TestDefinition");
@@ -95,10 +95,9 @@ public sealed class RegressionChildTests : IDisposable
     }
 
     [SupportedOSPlatform("windows")]
-    [Fact]
+    [WindowsFact]
     public async Task Cancelling_a_reply_leaves_the_child_available_for_bounded_cleanup()
     {
-        if (!OperatingSystem.IsWindows()) return;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         using var child = Start(Source, deadline.Token);
         Assert.Equal("describe", (await child.Receive(deadline.Token)).Kind);
@@ -119,7 +118,7 @@ public sealed class RegressionChildTests : IDisposable
     }
 
     [SupportedOSPlatform("windows")]
-    [Theory]
+    [WindowsTheory]
     [InlineData("Assets", FileSystemRights.WriteData)]
     [InlineData("Assets/long", FileSystemRights.ReadData)]
     [InlineData("Assets/many", FileSystemRights.ReadData)]
@@ -129,7 +128,6 @@ public sealed class RegressionChildTests : IDisposable
     [InlineData("junit", FileSystemRights.CreateFiles)]
     public void A_broad_package_grant_blocks_execution_even_if_the_xml_does_not_exist(string name, FileSystemRights right)
     {
-        if (!OperatingSystem.IsWindows()) return;
         var path = name == "junit" ? Path.Combine(_root, name) : Path.Combine(_root, "game", name);
         if (name == "Assets/many")
         {
@@ -153,7 +151,7 @@ public sealed class RegressionChildTests : IDisposable
     }
 
     [SupportedOSPlatform("windows")]
-    [Theory]
+    [WindowsTheory]
     [InlineData("junit", InheritanceFlags.ObjectInherit, PropagationFlags.InheritOnly)]
     [InlineData("junit", InheritanceFlags.ContainerInherit, PropagationFlags.InheritOnly)]
     [InlineData(".cluewren/runs", InheritanceFlags.ObjectInherit, PropagationFlags.InheritOnly | PropagationFlags.NoPropagateInherit)]
@@ -161,7 +159,6 @@ public sealed class RegressionChildTests : IDisposable
     public void Future_children_of_protected_directories_cannot_inherit_package_access(
         string name, InheritanceFlags inheritance, PropagationFlags propagation)
     {
-        if (!OperatingSystem.IsWindows()) return;
         string path = name == "junit" ? Path.Combine(_root, name) : Path.Combine(_root, "game", name);
         var info = Directory.CreateDirectory(path);
         var acl = info.GetAccessControl();
@@ -178,10 +175,10 @@ public sealed class RegressionChildTests : IDisposable
         Assert.Empty(Directory.EnumerateFiles(_root, ".container", SearchOption.AllDirectories));
     }
 
-    [Fact]
+    [SupportedOSPlatform("windows")]
+    [WindowsFact]
     public void Reclaiming_abandoned_profiles_never_takes_a_live_claim_or_adds_one_to_a_report()
     {
-        if (!OperatingSystem.IsWindows()) return;
         using var runs = new LocalFolder(_root);
         using var report = runs.NewDirectory(Guid.NewGuid());
         using var active = runs.NewDirectory(Guid.NewGuid());

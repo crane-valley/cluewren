@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Unity package includes an Editor-only regression profile for typed observations, input and scene checks.
   Use a CLI and Unity package built from the same revision. Normal playtests keep their own connection path.
 
+### Changed
+
+- A playtest ends if the plugin sends invalid JSON or a message larger than 16 MiB.
+  When resuming a suspended session, the plugin must report a valid request position.
+  See [the protocol](docs/PROTOCOL.md) for the bounds and conditions for refusing a resume.
+
 ## [0.3.3] - 2026-12-28
 
 Install the command and plugin together. After upgrading from 0.3.0, 0.3.1 or 0.3.2, run `cluewren connect claude` or `cluewren connect codex` again only if the command's folder moved. This release uses protocol 2.

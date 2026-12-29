@@ -1,9 +1,29 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Cluewren.Mcp;
 using Cluewren.Regression;
 
 namespace Cluewren.Tests;
+
+sealed class WindowsFactAttribute : FactAttribute
+{
+    public WindowsFactAttribute(bool windows11X64 = false) => Skip = SkipReason(windows11X64);
+
+    internal static string? SkipReason(bool windows11X64)
+    {
+        if (!OperatingSystem.IsWindows()) return "Requires Windows.";
+        if (windows11X64 && (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) ||
+            RuntimeInformation.ProcessArchitecture != Architecture.X64))
+            return "The test command requires Windows 11 x64.";
+        return null;
+    }
+}
+
+sealed class WindowsTheoryAttribute : TheoryAttribute
+{
+    public WindowsTheoryAttribute(bool windows11X64 = false) => Skip = WindowsFactAttribute.SkipReason(windows11X64);
+}
 
 public sealed class RegressionSuiteTests : IDisposable
 {
@@ -84,10 +104,9 @@ public sealed class RegressionSuiteTests : IDisposable
         return harness;
     }
 
-    [Fact]
+    [WindowsFact]
     public void An_open_empty_directory_cannot_be_replaced_until_the_snapshot_releases_it()
     {
-        if (!OperatingSystem.IsWindows()) return;
         var original = Directory.CreateDirectory(Path.Combine(_root, "empty")).FullName;
         var moved = Path.Combine(_root, "moved");
         using (var folder = new LocalFolder(_root))
@@ -99,10 +118,9 @@ public sealed class RegressionSuiteTests : IDisposable
         Directory.Move(original, moved);
     }
 
-    [Fact]
+    [WindowsFact]
     public void Snapshot_preserves_bytes_and_the_absence_of_a_library()
     {
-        if (!OperatingSystem.IsWindows()) return;
         var harness = Fixture();
         using var root = new LocalFolder(_root);
         var snapshot = new SuiteFiles(root);
@@ -116,10 +134,9 @@ public sealed class RegressionSuiteTests : IDisposable
         Assert.Equal(64, snapshot.Hashes["chest/harness.cs.txt"]!.Length);
     }
 
-    [Fact]
+    [WindowsFact]
     public void An_optional_library_cannot_conceal_invalid_input()
     {
-        if (!OperatingSystem.IsWindows()) return;
         var harness = Fixture();
         using var root = new LocalFolder(_root);
         var lib = Path.Combine(Path.GetDirectoryName(harness)!, "lib.cs.txt");
@@ -133,7 +150,7 @@ public sealed class RegressionSuiteTests : IDisposable
         Assert.Equal(Reason.InvalidPath, Assert.Throws<TestError>(() => new SuiteFiles(root)).Reason);
     }
 
-    [Theory]
+    [WindowsTheory]
     [InlineData(@"C:\dir\..\test")]
     [InlineData(@"C:\data.\test")]
     [InlineData(@"C:\local\con.xml")]
@@ -141,7 +158,7 @@ public sealed class RegressionSuiteTests : IDisposable
     [InlineData(@"\\server\share")]
     [InlineData(@"\\?\C:\foo")]
     public void Noncanonical_paths_are_not_followed(string path) =>
-        Assert.Throws<TestError>(() => LocalFolder.Full(path));
+        Assert.Equal(Reason.InvalidPath, Assert.Throws<TestError>(() => LocalFolder.Full(path)).Reason);
 
     [Fact]
     public void Empty_or_partial_execution_and_prior_errors_cannot_turn_green()
@@ -160,6 +177,7 @@ public sealed class RegressionSuiteTests : IDisposable
         result.Record(Reason.Cancelled);
         Assert.Equal(Verdict.Failed, result.Verdict);
         result.Cleanup(new(1, 0, 0, true));
+        Assert.Equal(Reason.ObservationError, result.Primary);
         Assert.Equal(Verdict.Error, result.Verdict);
         Assert.True(result.Stop);
         var recoverable = new TrialResult();
@@ -168,6 +186,10 @@ public sealed class RegressionSuiteTests : IDisposable
         result.Cleanup(new(0, 1, 0, true));
         Assert.True(result.Stop);
         Assert.Equal(Reason.TeardownError, result.Primary);
+        recoverable.Cleanup(new(0, 1, 0, true));
+        Assert.True(recoverable.Stop);
+        Assert.Equal(Reason.TeardownError, recoverable.Primary);
+        Assert.Contains(Reason.CompileError, recoverable.Reasons);
         Assert.Contains(Reason.Mismatch, result.Reasons);
     }
 

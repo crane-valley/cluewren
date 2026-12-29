@@ -1,4 +1,5 @@
 using System.Net.WebSockets;
+using System.Security.Principal;
 using System.Text.Json;
 using Cluewren.Bridge;
 using Cluewren.Mcp;
@@ -22,24 +23,28 @@ public sealed class RegressionLeaseTests : IDisposable
         var editor = new TestAdvert(1, pid, Rendezvous.Born(pid), Guid.NewGuid().ToString("N"), _root,
             "6000.7.0f1", PlaytestRun.KitVersion, state);
         Directory.CreateDirectory(Rendezvous.EditorsFolder(Folder));
-        Directory.CreateDirectory(Rendezvous.InvitesFolder(Folder));
         File.WriteAllBytes(Advert, JsonSerializer.SerializeToUtf8Bytes(editor, TestJson.Format));
         return editor;
     }
 
-    [Theory]
+    [WindowsTheory]
     [InlineData("ready")]
     [InlineData("refreshRequired")]
     public async Task A_regression_invite_is_exclusive_and_invisible_to_normal_runs(string availability)
     {
-        if (!OperatingSystem.IsWindows()) return;
         MakeAdvert(availability);
+        var invites = new DirectoryInfo(Rendezvous.InvitesFolder(Folder));
+        Assert.False(invites.Exists);
         using var scope = ProjectScope.ExactlyAt(_root);
         using var cts = new CancellationTokenSource(5000);
         Task<TestLease> Get() => TestLease.Acquire(_root, scope, Guid.NewGuid(), "ws://127.0.0.1:51234",
             Handshake.NewSecret(), cts.Token);
         using (var first = await Get())
         {
+            using var identity = WindowsIdentity.GetCurrent();
+            var security = invites.GetAccessControl();
+            Assert.Equal(identity.User, security.GetOwner(typeof(SecurityIdentifier)));
+            Assert.True(security.AreAccessRulesProtected);
             Assert.Empty(Rendezvous.Editors(_root));
             Assert.True(File.Exists(Invite));
             Assert.False(File.Exists(Rendezvous.InvitePath(_root, Environment.ProcessId)));
@@ -52,14 +57,42 @@ public sealed class RegressionLeaseTests : IDisposable
         second.Verify();
     }
 
-    [Theory]
+    [WindowsFact]
+    public async Task An_existing_invitation_folder_must_belong_to_the_current_user()
+    {
+        MakeAdvert();
+        var invites = Directory.CreateDirectory(Rendezvous.InvitesFolder(Folder));
+        var original = invites.GetAccessControl();
+        using var identity = WindowsIdentity.GetCurrent();
+        using var scope = ProjectScope.ExactlyAt(_root);
+        using var timeout = new CancellationTokenSource(5000);
+        Task<TestLease> Acquire() => TestLease.Acquire(_root, scope, Guid.NewGuid(), "ws://127.0.0.1:51234",
+            Handshake.NewSecret(), timeout.Token);
+
+        // Elevated Windows runners can create directories owned by the Administrators group.
+        if (identity.User!.Equals(original.GetOwner(typeof(SecurityIdentifier))))
+        {
+            using var lease = await Acquire();
+            lease.Verify();
+            Assert.True(invites.GetAccessControl().AreAccessRulesProtected);
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<TestError>(Acquire);
+            Assert.Equal(Reason.EditorBusy, error.Reason);
+            Assert.Contains("own the invitation folder", error.Message);
+            Assert.Equal(original.GetSecurityDescriptorBinaryForm(), invites.GetAccessControl().GetSecurityDescriptorBinaryForm());
+            Assert.False(File.Exists(Invite));
+        }
+    }
+
+    [WindowsTheory]
     [InlineData("busy", "ready")]
     [InlineData("recovering", "refreshRequired")]
     [InlineData("recovering", "otherEditor")]
     [InlineData("busy", "restartRequired")]
     public async Task The_next_invocation_only_waits_for_the_same_unclaimed_editor(string initial, string next)
     {
-        if (!OperatingSystem.IsWindows()) return;
         var original = MakeAdvert(initial);
         using var scope = ProjectScope.ExactlyAt(_root);
         using var cts = new CancellationTokenSource(5000);
@@ -86,7 +119,7 @@ public sealed class RegressionLeaseTests : IDisposable
         lease.Verify();
     }
 
-    [Theory]
+    [WindowsTheory]
     [InlineData("unclaimed")]
     [InlineData("claimed")]
     [InlineData("reloading")]
@@ -96,7 +129,6 @@ public sealed class RegressionLeaseTests : IDisposable
     [InlineData("missing-result")]
     public async Task Interrupted_or_invalid_initialization_reconciles_ownership_and_a_lost_finish_reply(string phase)
     {
-        if (!OperatingSystem.IsWindows()) return;
         var advert = MakeAdvert();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
@@ -261,10 +293,9 @@ public sealed class RegressionLeaseTests : IDisposable
         });
     }
 
-    [Fact]
+    [WindowsFact]
     public async Task A_recovering_advert_or_damaged_invitation_is_never_replaced()
     {
-        if (!OperatingSystem.IsWindows()) return;
         using var scope = ProjectScope.ExactlyAt(_root);
         using var cts = new CancellationTokenSource(5000);
         Task<TestLease> Get() => TestLease.Acquire(_root, scope, Guid.NewGuid(), "ws://127.0.0.1:51234",
@@ -283,14 +314,15 @@ public sealed class RegressionLeaseTests : IDisposable
         Assert.Equal("{", File.ReadAllText(Invite));
     }
 
-    [Fact]
+    [WindowsFact]
     public async Task A_reused_editor_pid_retires_the_old_invite_even_when_its_cli_is_alive()
     {
-        if (!OperatingSystem.IsWindows()) return;
         var editor = MakeAdvert();
         var old = new TestInvitation(1, editor.Pid, editor.Born - 1, Guid.NewGuid().ToString("N"),
             Environment.ProcessId, Rendezvous.Born(Environment.ProcessId), Guid.NewGuid(),
             "ws://127.0.0.1:1234", Convert.ToBase64String(Handshake.NewSecret()));
+        using (var folder = new LocalFolder(Folder))
+            folder.Child("invites", create: true);
         var previous = JsonSerializer.SerializeToUtf8Bytes(old, TestJson.Format);
         File.WriteAllBytes(Invite, previous);
         using var scope = ProjectScope.ExactlyAt(_root);
@@ -303,10 +335,9 @@ public sealed class RegressionLeaseTests : IDisposable
         Assert.Equal(previous, File.ReadAllBytes(Invite));
     }
 
-    [Fact]
+    [WindowsFact]
     public async Task Verification_retries_a_temporary_exclusive_reader()
     {
-        if (!OperatingSystem.IsWindows()) return;
         MakeAdvert();
         using var scope = ProjectScope.ExactlyAt(_root);
         using var timeout = new CancellationTokenSource(10000);
@@ -323,10 +354,9 @@ public sealed class RegressionLeaseTests : IDisposable
         await verifying;
     }
 
-    [Fact]
+    [WindowsFact]
     public async Task Old_adverts_for_dead_editors_do_not_use_the_live_editor_limit()
     {
-        if (!OperatingSystem.IsWindows()) return;
         var current = MakeAdvert();
         using var scope = ProjectScope.ExactlyAt(_root);
         var folder = Rendezvous.EditorsFolder(Folder);
@@ -344,10 +374,9 @@ public sealed class RegressionLeaseTests : IDisposable
         Assert.Equal(261, Directory.GetFiles(folder, "*.json").Length);
     }
 
-    [Fact]
+    [WindowsFact]
     public async Task A_damaged_advert_can_be_ignored_only_when_its_process_is_gone()
     {
-        if (!OperatingSystem.IsWindows()) return;
         MakeAdvert();
         var stale = Path.Combine(Rendezvous.EditorsFolder(Folder), "2147483647.json");
         File.WriteAllText(stale, "{");
@@ -364,10 +393,9 @@ public sealed class RegressionLeaseTests : IDisposable
         Assert.False(File.Exists(Invite));
     }
 
-    [Fact]
+    [WindowsFact]
     public async Task A_damaged_invite_during_release_is_a_cleanup_error()
     {
-        if (!OperatingSystem.IsWindows()) return;
         MakeAdvert();
         using var scope = ProjectScope.ExactlyAt(_root);
         using var timeout = new CancellationTokenSource(5000);
@@ -378,10 +406,9 @@ public sealed class RegressionLeaseTests : IDisposable
         Assert.Equal("{", File.ReadAllText(Invite));
     }
 
-    [Fact]
+    [WindowsFact]
     public async Task An_unrelated_advert_cannot_block_the_selected_project()
     {
-        if (!OperatingSystem.IsWindows()) return;
         var editor = MakeAdvert();
         var other = Directory.CreateDirectory(Path.Combine(_root, "other")).FullName;
         using var process = new OtherProcess();

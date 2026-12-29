@@ -155,7 +155,8 @@ namespace Cluewren.Editor
         }
 
         public static bool Wanted =>
-            Client != null && Client.WantConnected || !Application.isBatchMode && !SessionState.GetBool(DisconnectedKey, false);
+            !RegressionHost.Requested && (Client != null && Client.WantConnected ||
+                !Application.isBatchMode && !SessionState.GetBool(DisconnectedKey, false));
 
         public static void Connect()
         {
@@ -168,6 +169,7 @@ namespace Cluewren.Editor
 
         public static void Disconnect()
         {
+            if (RegressionHost.Requested) return;
             SessionState.SetBool(DisconnectedKey, true);
             Unusable = null;
             Client?.Disconnect();

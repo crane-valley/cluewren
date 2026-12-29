@@ -20,6 +20,12 @@ namespace Cluewren.Editor
 
         void OnGUI()
         {
+            if (RegressionHost.Requested)
+            {
+                GUILayout.Label("Dedicated regression editor. Use cluewren test from the project folder.",
+                    EditorStyles.wordWrappedLabel);
+                return;
+            }
             var client = EditorHost.Client;
             var wanted = EditorHost.Wanted;
             GUILayout.Label(State(client), EditorStyles.wordWrappedLabel);

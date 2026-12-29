@@ -132,7 +132,8 @@ public sealed class TestLease : IDisposable
             invites = new LocalFolder(owned.Child("invites", create: true));
             using var identity = WindowsIdentity.GetCurrent();
             var directory = new DirectoryInfo(invites.Root);
-            Require(identity.User!.Equals(directory.GetAccessControl().GetOwner(typeof(SecurityIdentifier))), Reason.EditorBusy);
+            Require(identity.User!.Equals(directory.GetAccessControl().GetOwner(typeof(SecurityIdentifier))), Reason.EditorBusy,
+                "The current user must own the invitation folder. Run Unity and the CLI as the same standard Windows user.");
             directory.SetAccessControl(Rendezvous.OwnerOnlyDirectorySecurity());
             TestAdvert? editor;
             while ((editor = Find(adverts, project, ct)) == null)

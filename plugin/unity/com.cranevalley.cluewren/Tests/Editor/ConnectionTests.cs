@@ -126,10 +126,20 @@ namespace Cluewren.Tests
         public void ClosingAnEmptyOutboxWakesItsSender()
         {
             var queue = new PlaytestClient.Outbox(3);
-            using (var timeout = new System.Threading.CancellationTokenSource(2000))
+            using (var started = new System.Threading.ManualResetEventSlim())
+            using (var timeout = new System.Threading.CancellationTokenSource(5000))
             {
-                var sender = System.Threading.Tasks.Task.Run(() => queue.Read(timeout.Token).Any());
-                queue.Close();
+                var sender = System.Threading.Tasks.Task.Run(() =>
+                {
+                    started.Set();
+                    return queue.Read(timeout.Token).Any();
+                });
+                try
+                {
+                    Assert.IsTrue(started.Wait(2000));
+                    Assert.IsFalse(sender.Wait(50));
+                }
+                finally { queue.Close(); }
                 Assert.IsTrue(sender.Wait(1500));
                 Assert.IsFalse(sender.Result);
             }
@@ -224,6 +234,7 @@ namespace Cluewren.Tests
                 Assert.IsNull(channel.Session);
                 Assert.AreEqual(1, sent.Count);
                 client.TestOpen(Range(0));
+                Assert.AreEqual(2, sent.Count);
                 var retry = Json.ParseObject(sent.Last());
                 Assert.AreEqual("resume-me", retry["resume"]);
                 Assert.AreEqual(7.0, retry["received"]);
