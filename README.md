@@ -135,6 +135,8 @@ What stays local:
 
 ## Security
 
+For the threat model, verification steps and hardening guidance, see [SECURITY.md](SECURITY.md), whose [design records section](SECURITY.md#design-records) lists the design records.
+
 An editor connects only after the brain invites it. The brain invites an open editor whose project is the agent's working folder, inside it, or contains it (or the exact `project` given).
 
 `cluewren test` requires Windows 11 x64 and an AppContainer, regardless of `CLUEWREN_SANDBOX`. The editor runs the project's trusted game code and its registered input and observation hooks with your account's permissions. Use a disposable project on a dedicated account. See [Regression test isolation](SECURITY.md#regression-test-isolation).
@@ -147,11 +149,9 @@ Input from the harness child is treated as untrusted: a line over 4 MiB, a line 
 
 If the container cannot be created, the default (`auto`) runs harness code in a plain child process created directly inside its job object with no keys in its environment, and says so in the run's tool results, in one line on the server's standard error (`cluewren: <run folder>: <note>`) and in `sandbox_note` in the run folder's report.json, whose `sandbox` field is `"appcontainer"`, `"process"`, or null when no harness code ran. That child can read the user's files and reach the network. Setting `CLUEWREN_SANDBOX=required` makes the container mandatory and refuses to run harness code without it.
 
-On unsupported systems without a container, `run` and MCP use a plain child process when `CLUEWREN_SANDBOX` is unset or `auto`. This process can read your files and reach the network without CPU or memory limits. Set `CLUEWREN_SANDBOX=required` to refuse this fallback.
+Cluewren supports only Windows 11 x64. On other systems without a container, `run` and MCP use a plain child process when `CLUEWREN_SANDBOX` is unset or `auto`. This process can read your files and reach the network without CPU or memory limits. Set `CLUEWREN_SANDBOX=required` to refuse this fallback.
 
 Through the engine plugin's remote calls (rc), harness code acts inside the editor with the editor's rights. The container does not limit that. The plugins refuse nine categories of remote calls on all three engines as defense in depth, not as a boundary. Game code remains reachable and may do anything. Treat harness code as running with the editor's rights.
-
-For the threat model, verification steps and hardening guidance, see [SECURITY.md](SECURITY.md), whose [design records section](SECURITY.md#design-records) lists the design records.
 
 ## Files and uninstall
 

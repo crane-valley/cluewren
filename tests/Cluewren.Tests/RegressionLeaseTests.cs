@@ -1,4 +1,5 @@
 using System.Net.WebSockets;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.Json;
 using Cluewren.Bridge;
@@ -6,6 +7,21 @@ using Cluewren.Mcp;
 using Cluewren.Regression;
 
 namespace Cluewren.Tests;
+
+sealed class OtherOwnerFactAttribute : FactAttribute
+{
+    public OtherOwnerFactAttribute()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Skip = "Requires Windows.";
+            return;
+        }
+        using var identity = WindowsIdentity.GetCurrent();
+        if (identity.Owner is not { } owner || identity.User!.Equals(owner))
+            Skip = "Requires a Windows runner that creates folders owned by a group.";
+    }
+}
 
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public sealed class RegressionLeaseTests : IDisposable
@@ -58,32 +74,63 @@ public sealed class RegressionLeaseTests : IDisposable
     }
 
     [WindowsFact]
-    public async Task An_existing_invitation_folder_must_belong_to_the_current_user()
+    public async Task A_user_owned_invitation_folder_is_protected_before_use()
+    {
+        MakeAdvert();
+        using var folder = new LocalFolder(Folder);
+        var invites = new DirectoryInfo(folder.Child("invites", create: true));
+        var security = invites.GetAccessControl();
+        security.SetAccessRuleProtection(false, true);
+        var extra = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+        security.AddAccessRule(new FileSystemAccessRule(extra, FileSystemRights.ReadAttributes, AccessControlType.Allow));
+        invites.SetAccessControl(security);
+        var original = invites.GetAccessControl();
+        Assert.False(original.AreAccessRulesProtected);
+        Assert.Contains(original.GetAccessRules(true, false, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>(),
+            rule => rule.IdentityReference.Equals(extra));
+
+        using var scope = ProjectScope.ExactlyAt(_root);
+        using var timeout = new CancellationTokenSource(5000);
+        using var lease = await TestLease.Acquire(_root, scope, Guid.NewGuid(), "ws://127.0.0.1:51234",
+            Handshake.NewSecret(), timeout.Token);
+        lease.Verify();
+        using var identity = WindowsIdentity.GetCurrent();
+        var secured = invites.GetAccessControl();
+        Assert.Equal(identity.User, secured.GetOwner(typeof(SecurityIdentifier)));
+        Assert.True(secured.AreAccessRulesProtected);
+        AssertOwnerAccess(secured);
+        AssertOwnerAccess(new FileInfo(Invite).GetAccessControl());
+        AssertOwnerAccess(new FileInfo(Invite + ".lock").GetAccessControl());
+
+        void AssertOwnerAccess(FileSystemSecurity acl)
+        {
+            var rules = acl.GetAccessRules(true, true, typeof(SecurityIdentifier));
+            var rule = Assert.Single(rules.Cast<FileSystemAccessRule>());
+            Assert.Equal(identity.User, rule.IdentityReference);
+            Assert.Equal(AccessControlType.Allow, rule.AccessControlType);
+            Assert.Equal(FileSystemRights.FullControl, rule.FileSystemRights);
+        }
+    }
+
+    [OtherOwnerFact]
+    public async Task A_folder_owned_by_another_principal_is_rejected_without_changing_its_permissions()
     {
         MakeAdvert();
         var invites = Directory.CreateDirectory(Rendezvous.InvitesFolder(Folder));
         var original = invites.GetAccessControl();
         using var identity = WindowsIdentity.GetCurrent();
+        Assert.NotEqual(identity.User, original.GetOwner(typeof(SecurityIdentifier)));
         using var scope = ProjectScope.ExactlyAt(_root);
         using var timeout = new CancellationTokenSource(5000);
-        Task<TestLease> Acquire() => TestLease.Acquire(_root, scope, Guid.NewGuid(), "ws://127.0.0.1:51234",
-            Handshake.NewSecret(), timeout.Token);
-
-        // Elevated Windows runners can create directories owned by the Administrators group.
-        if (identity.User!.Equals(original.GetOwner(typeof(SecurityIdentifier))))
+        var error = await Assert.ThrowsAsync<TestError>(async () =>
         {
-            using var lease = await Acquire();
-            lease.Verify();
-            Assert.True(invites.GetAccessControl().AreAccessRulesProtected);
-        }
-        else
-        {
-            var error = await Assert.ThrowsAsync<TestError>(Acquire);
-            Assert.Equal(Reason.EditorBusy, error.Reason);
-            Assert.Contains("own the invitation folder", error.Message);
-            Assert.Equal(original.GetSecurityDescriptorBinaryForm(), invites.GetAccessControl().GetSecurityDescriptorBinaryForm());
-            Assert.False(File.Exists(Invite));
-        }
+            using var lease = await TestLease.Acquire(_root, scope, Guid.NewGuid(), "ws://127.0.0.1:51234",
+                Handshake.NewSecret(), timeout.Token);
+        });
+        Assert.Equal(Reason.EditorBusy, error.Reason);
+        Assert.Contains("own the invitation folder", error.Message);
+        Assert.Equal(original.GetSecurityDescriptorBinaryForm(), invites.GetAccessControl().GetSecurityDescriptorBinaryForm());
+        Assert.Empty(invites.GetFileSystemInfos());
     }
 
     [WindowsTheory]

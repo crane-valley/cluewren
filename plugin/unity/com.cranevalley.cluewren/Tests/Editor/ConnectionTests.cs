@@ -126,22 +126,37 @@ namespace Cluewren.Tests
         public void ClosingAnEmptyOutboxWakesItsSender()
         {
             var queue = new PlaytestClient.Outbox(3);
-            using (var started = new System.Threading.ManualResetEventSlim())
-            using (var timeout = new System.Threading.CancellationTokenSource(5000))
+            using (var timeout = new System.Threading.CancellationTokenSource(10000))
             {
+                var token = timeout.Token;
+                var started = new System.Threading.Tasks.TaskCompletionSource<System.Threading.Thread>();
                 var sender = System.Threading.Tasks.Task.Run(() =>
                 {
-                    started.Set();
-                    return queue.Read(timeout.Token).Any();
-                });
+                    started.SetResult(System.Threading.Thread.CurrentThread);
+                    return queue.Read(token).Any();
+                }, token);
+                var tasks = new System.Threading.Tasks.Task[] { sender };
                 try
                 {
-                    Assert.IsTrue(started.Wait(2000));
-                    Assert.IsFalse(sender.Wait(50));
+                    Assert.IsTrue(started.Task.Wait(2000), "The sender did not start in time.");
+                    var thread = started.Task.Result;
+                    bool waiting = System.Threading.SpinWait.SpinUntil(() => sender.IsCompleted ||
+                        (thread.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0, 1000);
+                    Assert.IsTrue(waiting && !sender.IsCompleted, "The sender did not block on the empty outbox.");
+
+                    queue.Close();
+                    Assert.AreEqual(0, System.Threading.Tasks.Task.WaitAny(tasks, 1500),
+                        "Closing the outbox did not wake its sender.");
+                    Assert.IsFalse(sender.GetAwaiter().GetResult());
                 }
-                finally { queue.Close(); }
-                Assert.IsTrue(sender.Wait(1500));
-                Assert.IsFalse(sender.Result);
+                finally
+                {
+                    if (!sender.IsCompleted)
+                    {
+                        timeout.Cancel();
+                        System.Threading.Tasks.Task.WaitAny(tasks, 500);
+                    }
+                }
             }
         }
 
