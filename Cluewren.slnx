@@ -3,6 +3,7 @@
     <Project Path="src/Cluewren.Kit/Cluewren.Kit.csproj" />
     <Project Path="src/Cluewren/Cluewren.csproj" />
     <Project Path="src/Cluewren/Sandbox/Child/Cluewren.Child.csproj" />
+    <Project Path="src/Cluewren/Sandbox/TestChild/Cluewren.TestChild.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Cluewren.Tests/Cluewren.Tests.csproj" />

@@ -1,0 +1,15 @@
+public sealed class LocalCopy : RegressionHarness
+{
+    public override string StartMap { get; set; } = "Assets/Other.unity";
+
+    public override TestDefinition Describe() => new(
+        [TestRead.Int("delay")],
+        [TestItem.Initial("original-delay", 0), TestItem.Expect("longer-delay", null, 0)]);
+
+    public override CheckState Check(string item, TestSample sample)
+    {
+        var delay = sample.Int("delay");
+        if (!delay.HasValue) return CheckState.Unknown;
+        return delay == (item == "original-delay" ? 3 : 5) ? CheckState.Met : CheckState.Mismatch;
+    }
+}

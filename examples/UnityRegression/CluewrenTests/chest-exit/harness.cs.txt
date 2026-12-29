@@ -1,0 +1,55 @@
+public sealed class ChestExit : RegressionHarness
+{
+    public override string StartMap { get; set; } = "Assets/Chest.unity";
+
+    public override TestDefinition Describe() => new(
+        [
+            TestRead.Bool("open"), TestRead.Bool("reward"), TestRead.Bool("unlocked"),
+            TestRead.Bool("arrived"), TestRead.Bool("travel-done"), TestRead.Int("effects"), TestRead.Int("delay"),
+        ],
+        [
+            TestItem.Initial("chest-closed-exit-locked", 0, 1, 2, 3, 4, 5, 6),
+            TestItem.Given("chest-opened", "chest", 0),
+            TestItem.Given("reward-resolved", "chest", 1),
+            TestItem.Given("exit-interacted", "exit"),
+            TestItem.Expect("exit-reached", "exit", 3, 4),
+        ]);
+
+    public override CheckState Check(string item, TestSample sample)
+    {
+        switch (item)
+        {
+            case "chest-closed-exit-locked":
+                if (sample.Bool("open") is not bool open || sample.Bool("reward") is not bool reward ||
+                    sample.Bool("unlocked") is not bool unlocked || sample.Bool("arrived") is not bool atExit ||
+                    sample.Bool("travel-done") is not bool done || sample.Int("effects") is not int effects ||
+                    sample.Int("delay") is not int delay) return CheckState.Unknown;
+                return !open && !reward && !unlocked && !atExit && !done && effects == 0 && delay == 3
+                    ? CheckState.Met : CheckState.Mismatch;
+            case "chest-opened":
+                if (sample.Bool("open") is null) return CheckState.Unknown;
+                if (sample.Outcome("chest") == "blocked") return CheckState.Mismatch;
+                return sample.Bool("open") == true ? CheckState.Met : CheckState.Pending;
+            case "reward-resolved":
+                if (sample.Bool("reward") is null) return CheckState.Unknown;
+                return sample.Bool("reward") == true ? CheckState.Met : CheckState.Pending;
+            case "exit-interacted":
+                return sample.Outcome("exit") != null ? CheckState.Met : CheckState.Pending;
+            case "exit-reached":
+                if (sample.Bool("travel-done") is not bool complete ||
+                    sample.Bool("arrived") is not bool arrived) return CheckState.Unknown;
+                if (sample.Outcome("exit") == "locked") return CheckState.Mismatch;
+                if (!complete) return CheckState.Pending;
+                return arrived ? CheckState.Met : CheckState.Mismatch;
+            default:
+                return CheckState.Unknown;
+        }
+    }
+
+    public override IReadOnlyList<TestInput> Options(string item, TestSample sample) => item switch
+    {
+        "chest-opened" when sample.Outcome("chest") == null => [TestInput.Key("e", "chest")],
+        "exit-interacted" when sample.Outcome("exit") == null => [TestInput.Key("e", "exit")],
+        _ => [],
+    };
+}

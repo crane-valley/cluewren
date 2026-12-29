@@ -26,54 +26,63 @@ public sealed class BridgeLink : IGameLink
     readonly Queue<(long Id, byte[] Frame)> _sent = new();
     readonly Queue<(long Id, byte[] Frame)> _replay = new();
     (long Id, byte[] Frame)? _unsent;
-    // The id, the room check and the queue go together: ids leave in queue order, which Rewind relies on. What a harness
+    // The id, the room check and the queue go together: ids leave in queue order, which replay relies on. What a harness
     // child has the link send is taken only while less than MaxQueuedBytes waits; the brain's own frames (releasing input,
     // pausing, ending a run) always are. With the replay window that bounds what the link holds for a child.
     readonly Lock _queue = new();
     long _nextId;
     long _queuedBytes;
     long _sentBytes;
-    long _droppedThrough;
+    long _replayFloor;
+    long _sentThrough;
+    long _answeredThrough;
     long _gameTime = BitConverter.DoubleToInt64Bits(double.NaN);
     volatile string? _closed;
-    JsonElement _hello;
-    string[] _features = [];
-    string _engine = "unity";
+    volatile PluginInfo _plugin;
 
     public BridgeLink(string session, JsonElement hello)
     {
         Session = session;
-        Hello = hello;
+        _plugin = new(hello);
     }
 
     public string Session { get; }
 
     public VerifiedFolder? Project { get; internal init; }
 
-    public JsonElement Hello
+    // A link outlives the socket's JSON document. Publish all fields of a resumed greeting together.
+    internal sealed class PluginInfo
     {
-        get => _hello;
-        internal set
+        public JsonElement Hello { get; }
+        public IReadOnlyCollection<string> Features { get; } = [];
+        public string Engine { get; } = "unity";
+        public bool WithoutEditor { get; }
+
+        public PluginInfo(JsonElement value)
         {
-            _hello = value;
+            Hello = value.ValueKind == JsonValueKind.Undefined ? default : value.Clone();
             if (value.ValueKind != JsonValueKind.Object)
                 return;
             if (value.TryGetProperty("features", out var features) && features.ValueKind == JsonValueKind.Array)
-                _features = features.EnumerateArray().Select(feature => feature.GetString() ?? "").ToArray();
+                Features = Array.AsReadOnly(features.EnumerateArray().Select(feature => feature.GetString() ?? "").ToArray());
             if (value.TryGetProperty("engine", out var engine) && engine.GetString() is { Length: > 0 } name)
-                _engine = name.ToLowerInvariant();
+                Engine = name.ToLowerInvariant();
             WithoutEditor = value.TryGetProperty("host", out var host) && host.ValueKind == JsonValueKind.String
                 && host.ValueEquals(EditorAdvert.GameHost);
         }
     }
 
-    public bool WithoutEditor { get; private set; }
+    internal PluginInfo Plugin => _plugin;
+
+    public JsonElement Hello => _plugin.Hello;
+
+    public bool WithoutEditor => _plugin.WithoutEditor;
 
     public string? Closed => _closed;
 
-    public IReadOnlyCollection<string> Features => _features;
+    public IReadOnlyCollection<string> Features => _plugin.Features;
 
-    public string Engine => _engine;
+    public string Engine => _plugin.Engine;
 
     public double? GameTime
     {
@@ -88,7 +97,7 @@ public sealed class BridgeLink : IGameLink
 
     public ChannelReader<JsonDocument> Messages => _messages.Reader;
 
-    internal int Generation;
+    internal int Generation = 1;
 
     internal volatile bool Suspended;
 
@@ -102,6 +111,7 @@ public sealed class BridgeLink : IGameLink
 
     async Task<GameAnswer> RequestAsync(string op, Action<Utf8JsonWriter>? args, TimeSpan? timeout, bool within, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var answer = new TaskCompletionSource<JsonDocument>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (Enqueue(op, args, answer, within) is not { } id)
             throw new GameDisconnectedException(_closed ?? Stalled);
@@ -115,8 +125,9 @@ public sealed class BridgeLink : IGameLink
                 returned = true;
                 return new GameAnswer(document);
             }
-            var status = frame.TryGetProperty("status", out var s) && s.TryGetInt32(out var code) ? code : 400;
-            var error = frame.TryGetProperty("error", out var e) ? e.GetString() : null;
+            var status = frame.TryGetProperty("status", out var s) && s.ValueKind == JsonValueKind.Number &&
+                s.TryGetInt32(out var code) ? code : 400;
+            var error = frame.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
             document.Dispose();
             throw new GameException(status, error ?? "error");
         }
@@ -226,20 +237,26 @@ public sealed class BridgeLink : IGameLink
     internal async Task<WebSocketCloseStatus?> PumpAsync(WebSocket socket, CancellationToken ct)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var sender = SendLoopAsync(socket, stop.Token);
+        var sender = SendLoopAsync(socket, stop);
         try
         {
             while (true)
             {
-                var frame = await ReceiveAsync(socket, ct).ConfigureAwait(false);
+                JsonDocument? frame;
+                try { frame = await ReceiveAsync(socket, stop.Token).ConfigureAwait(false); }
+                catch (Exception e) when (e is WebSocketException or OperationCanceledException)
+                {
+                    return null;
+                }
                 if (frame is null)
                     return socket.CloseStatus;
-                Feed(frame);
+                try { Feed(frame); }
+                catch
+                {
+                    frame.Dispose();
+                    throw;
+                }
             }
-        }
-        catch (Exception e) when (e is WebSocketException or OperationCanceledException or JsonException)
-        {
-            return null;
         }
         finally
         {
@@ -248,8 +265,9 @@ public sealed class BridgeLink : IGameLink
         }
     }
 
-    async Task SendLoopAsync(WebSocket socket, CancellationToken ct)
+    async Task SendLoopAsync(WebSocket socket, CancellationTokenSource stop)
     {
+        var ct = stop.Token;
         try
         {
             while (true)
@@ -259,6 +277,7 @@ public sealed class BridgeLink : IGameLink
                 _unsent ??= _replay.TryDequeue(out var replayed)
                     ? replayed
                     : await _outgoing.Reader.ReadAsync(ct).ConfigureAwait(false);
+                Volatile.Write(ref _sentThrough, Math.Max(_sentThrough, _unsent.Value.Id));
                 await socket.SendAsync(_unsent.Value.Frame, WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
                 var size = _unsent.Value.Frame.Length;
                 Interlocked.Add(ref _queuedBytes, -size);
@@ -268,7 +287,7 @@ public sealed class BridgeLink : IGameLink
                 {
                     var dropped = _sent.Dequeue();
                     _sentBytes -= dropped.Frame.Length;
-                    _droppedThrough = Math.Max(_droppedThrough, dropped.Id);
+                    _replayFloor = Math.Max(_replayFloor, dropped.Id);
                 }
                 _unsent = null;
             }
@@ -276,21 +295,28 @@ public sealed class BridgeLink : IGameLink
         catch (Exception e) when (e is WebSocketException or OperationCanceledException or ChannelClosedException)
         {
         }
+        finally
+        {
+            // A failed write need not end the outstanding read on a half-open socket.
+            if (!ct.IsCancellationRequested)
+                await stop.CancelAsync().ConfigureAwait(false);
+        }
     }
 
     // A send can succeed after the plugin's 1012 close left it, while the socket still reads Open, so only the plugin
     // knows what arrived. Runs between pumps: no send loop is alive.
-    // False when a request the plugin didn't get is no longer kept: going on would leave a gap nobody sees.
-    internal bool Rewind(long? received)
+    // The position cannot precede discarded or acknowledged requests, or claim a request never sent.
+    internal bool Resume(PluginInfo plugin, long received)
     {
-        if (_droppedThrough > (received ?? 0))
+        if (received < Math.Max(_replayFloor, _answeredThrough) || received > _sentThrough)
             return false;
+        _replayFloor = received;
         // What was already waiting for replay comes after these: it was queued later.
         var later = _replay.ToArray();
         _replay.Clear();
         foreach (var frame in _sent)
         {
-            if (frame.Id > (received ?? long.MaxValue))
+            if (frame.Id > received)
             {
                 _replay.Enqueue(frame);
                 Interlocked.Add(ref _queuedBytes, frame.Frame.Length);
@@ -299,29 +325,42 @@ public sealed class BridgeLink : IGameLink
         _sent.Clear();
         _sentBytes = 0;
         // The send that was cut off can have arrived all the same: a request the plugin says it has is not sent twice.
-        if (_unsent is { } unsent)
+        void KeepIfMissing((long Id, byte[] Frame) frame)
         {
-            if (unsent.Id > 0 && unsent.Id <= received)
-                Interlocked.Add(ref _queuedBytes, -unsent.Frame.Length);
+            if (frame.Id > 0 && frame.Id <= received)
+                Interlocked.Add(ref _queuedBytes, -frame.Frame.Length);
             else
-                _replay.Enqueue(unsent);
+                _replay.Enqueue(frame);
         }
+        if (_unsent is { } unsent)
+            KeepIfMissing(unsent);
         _unsent = null;
         foreach (var frame in later)
-            _replay.Enqueue(frame);
+            KeepIfMissing(frame);
+        _plugin = plugin;
+        Interlocked.Increment(ref Generation);
+        Suspended = false;
         return true;
     }
 
     void Feed(JsonDocument frame)
     {
         var root = frame.RootElement;
-        var kind = root.TryGetProperty("type", out var type) ? type.GetString() : null;
-        if (root.TryGetProperty("t", out var t) && t.ValueKind == JsonValueKind.Number)
-            Interlocked.Exchange(ref _gameTime, BitConverter.DoubleToInt64Bits(t.GetDouble()));
-        if (kind == "response" && root.TryGetProperty("id", out var id) && id.TryGetInt64(out var rid)
-            && _pending.TryRemove(rid, out var waiting))
+        if (root.ValueKind != JsonValueKind.Object ||
+            root.TryGetProperty("type", out var type) && type.ValueKind != JsonValueKind.String)
+            throw new JsonException("Invalid bridge message.");
+        var kind = type.ValueKind == JsonValueKind.String ? type.GetString() : null;
+        if (root.TryGetProperty("t", out var t) && t.ValueKind == JsonValueKind.Number &&
+            t.TryGetDouble(out var time) && double.IsFinite(time))
+            Interlocked.Exchange(ref _gameTime, BitConverter.DoubleToInt64Bits(time));
+        if (kind == "response")
         {
-            if (!waiting.TrySetResult(frame))
+            if (!root.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.Number ||
+                !id.TryGetInt64(out var rid) || rid <= 0 || rid > Volatile.Read(ref _sentThrough))
+                throw new JsonException("Response outside the sent request range.");
+            // The receive loop alone records replies, including ones that outlive their caller.
+            _answeredThrough = Math.Max(_answeredThrough, rid);
+            if (!_pending.TryRemove(rid, out var waiting) || !waiting.TrySetResult(frame))
                 frame.Dispose();
             return;
         }
@@ -332,8 +371,6 @@ public sealed class BridgeLink : IGameLink
                     Event?.Invoke(one);
             frame.Dispose();
         }
-        else if (kind == "response")
-            frame.Dispose();
         else if (!_messages.Writer.TryWrite(frame))
             frame.Dispose();
     }
@@ -360,6 +397,8 @@ public sealed class BridgeLink : IGameLink
                 if (result.MessageType == WebSocketMessageType.Close)
                     return null;
                 used += result.Count;
+                if ((large?.WrittenCount ?? 0) + used > MaxFrameBytes)
+                    throw new JsonException("Bridge frame too large.");
                 if (result.EndOfMessage)
                 {
                     // From a stream: Parse(ReadOnlyMemory) keeps that memory, and chunk goes back to the pool below.
@@ -373,8 +412,6 @@ public sealed class BridgeLink : IGameLink
                     large ??= new ArrayBufferWriter<byte>(chunk.Length * 2);
                     large.Write(chunk);
                     used = 0;
-                    if (large.WrittenCount > MaxFrameBytes)
-                        throw new WebSocketException(WebSocketError.Faulted, "frame too large");
                 }
             }
         }

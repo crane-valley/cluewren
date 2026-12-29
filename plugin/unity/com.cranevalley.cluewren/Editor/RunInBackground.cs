@@ -23,7 +23,7 @@ namespace Cluewren.Editor
 
         static RunInBackground()
         {
-            if (Application.isBatchMode) return;
+            if (Application.isBatchMode || RegressionHost.Requested) return;
             EditorApplication.update += Update;
             EditorApplication.quitting += PutBack;
             Events.registeringPackages += args =>

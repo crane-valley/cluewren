@@ -1,0 +1,109 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Cluewren.Mcp;
+
+namespace Cluewren.Regression;
+
+public sealed class TestError(Reason reason, string detail = "", Exception? inner = null)
+    : Exception(detail.Length == 0 ? reason.Code() : $"{reason.Code()}: {detail}", inner)
+{
+    public Reason Reason { get; } = reason;
+    public string Detail { get; } = detail;
+
+    public static void Require(bool valid, Reason reason = Reason.InvalidResult, string detail = "")
+    {
+        if (!valid)
+            throw new TestError(reason, detail);
+    }
+}
+
+public static class TestJson
+{
+    public static readonly UTF8Encoding Utf8 = new(false, true);
+
+    public static readonly JsonSerializerOptions Format = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        RespectRequiredConstructorParameters = true,
+        RespectNullableAnnotations = true,
+        AllowDuplicateProperties = false,
+        MaxDepth = 24,
+    };
+
+    public static T Read<T>(ReadOnlySpan<byte> source, Reason reason = Reason.InvalidResult)
+    {
+        try
+        {
+            Utf8.GetCharCount(source);
+            return JsonSerializer.Deserialize<T>(source, Format) ?? throw new TestError(reason);
+        }
+        catch (DecoderFallbackException e)
+        {
+            throw new TestError(reason, "Invalid UTF-8.", e);
+        }
+        catch (JsonException e)
+        {
+            throw new TestError(reason, $"Invalid JSON at line {e.LineNumber + 1}, byte {e.BytePositionInLine}.", e);
+        }
+    }
+}
+
+public sealed record TestCase(string Id, int TimeoutSeconds, string Initial, string[] Preconditions, string Expectation)
+{
+    internal IEnumerable<string> Items => Preconditions.Prepend(Initial).Append(Expectation);
+    internal int Budget => 340 + TimeoutSeconds;
+}
+
+public sealed record TestSuite(int SchemaVersion, string KitVersion, string Profile, TestCase[] Cases)
+{
+    public const int MaxAttempts = 100;
+
+    public static bool Id(string? name)
+    {
+        if (name is not { Length: >= 1 and <= 48 } || name[0] == '-' || name[^1] == '-' ||
+            name.Contains("--") || name.Any(c => !(char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-')))
+            return false;
+        if (name is "con" or "prn" or "aux" or "nul")
+            return false;
+        return name.Length != 4 || name[3] is < '0' or > '9' || name[..3] is not ("com" or "lpt");
+    }
+
+    public static TestSuite Parse(ReadOnlySpan<byte> bytes)
+    {
+        var suite = TestJson.Read<TestSuite>(bytes, Reason.InvalidSuite);
+        TestError.Require(suite.SchemaVersion == 1 && suite.Profile == "stateless" &&
+            suite.Cases.Length is >= 1 and <= MaxAttempts, Reason.InvalidSuite,
+            "Use schemaVersion 1, profile stateless and 1 to 100 cases.");
+        TestError.Require(suite.KitVersion == PlaytestRun.KitVersion, Reason.KitMismatch,
+            $"This installation requires kitVersion {PlaytestRun.KitVersion}.");
+        HashSet<string> ids = [];
+        for (var index = 0; index < suite.Cases.Length; index++)
+        {
+            var test = suite.Cases[index];
+            if (test == null || !Id(test.Id) || !ids.Add(test.Id) || test.TimeoutSeconds is < 1 or > 300 ||
+                test.Preconditions.Length > 31 || !test.Items.All(Id) ||
+                test.Items.Distinct().Count() != test.Preconditions.Length + 2)
+                throw new TestError(Reason.InvalidSuite, $"Check the IDs, items and timeout in case {index + 1}.");
+        }
+        return suite;
+    }
+
+    public TestPlan Select(string? id, int repeat, int? seconds)
+    {
+        var cases = Cases.Where(c => id == null || c.Id == id).ToArray();
+        TestError.Require(cases.Length > 0, Reason.InvalidSuite, "Unknown case. Choose an exact ID from test --list.");
+        TestError.Require(repeat is >= 1 and <= MaxAttempts &&
+            repeat * cases.Length <= MaxAttempts, Reason.InvalidSuite, "Select 1 to 100 attempts.");
+        var attempts = Enumerable.Range(1, repeat)
+            .SelectMany(number => cases.Select(test => new Attempt(test, number, Guid.NewGuid()))).ToArray();
+        int needed = Math.Max(600, 360 + attempts.Sum(a => a.Test.Budget));
+        TestError.Require(seconds == null || seconds >= needed && seconds <= 86400, Reason.InvalidSuite,
+            $"Allow at least {needed} seconds for the suite and at most 86400.");
+        return new(attempts, seconds ?? needed);
+    }
+}
+
+public sealed record Attempt(TestCase Test, int Number, Guid Id);
+public sealed record TestPlan(Attempt[] Attempts, int Seconds);

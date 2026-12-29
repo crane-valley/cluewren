@@ -154,37 +154,10 @@ function Test-Unity([string] $folder) {
     if (-not (Test-Path -LiteralPath $editor -PathType Leaf)) {
         throw "no Unity editor at $Unity"
     }
-    $builtIn = Join-Path (Split-Path -Parent $editor) 'Data/Resources/PackageManager/BuiltInPackages'
-    # Unity 6.7 ships Input System with the editor. Older editors fetch it from the registry.
-    $inputManifest = Join-Path $builtIn 'com.unity.inputsystem/package.json'
-    $inputVersion = if (Test-Path -LiteralPath $inputManifest -PathType Leaf) {
-        (Get-Content -LiteralPath $inputManifest -Raw | ConvertFrom-Json).version
-    } else { '1.20.1' }
-    $dependencies = [ordered] @{
-        'com.cranevalley.cluewren' = 'file:' + (Join-Path $root 'plugin/unity/com.cranevalley.cluewren').Replace('\', '/')
-        'com.unity.inputsystem'    = $inputVersion
-    }
-    # These differ by editor; a new project gets the versions its editor ships.
-    foreach ($name in 'com.unity.test-framework', 'com.unity.ugui') {
-        $dependencies[$name] = (Get-Content -LiteralPath (Join-Path $builtIn "$name/package.json") -Raw | ConvertFrom-Json).version
-    }
-    foreach ($module in 'ai', 'animation', 'assetbundle', 'audio', 'director', 'imageconversion', 'imgui', 'jsonserialize',
-        'particlesystem', 'physics', 'physics2d', 'screencapture', 'terrain', 'tilemap', 'ui', 'uielements', 'unitywebrequest',
-        'unitywebrequestassetbundle', 'unitywebrequestaudio', 'unitywebrequesttexture', 'unitywebrequestwww', 'video') {
-        $dependencies["com.unity.modules.$module"] = '1.0.0'
-    }
     $project = Join-Path $folder 'project'
-    New-Item -ItemType Directory -Force -Path (Join-Path $project 'Assets') | Out-Null
-    # Without it, Unity takes the project for a new one and adds its default packages to the manifest.
-    $version, $revision = (Get-Item -LiteralPath $editor).VersionInfo.ProductVersion.Split('_')
-    Write-Text (Join-Path $project 'ProjectSettings/ProjectVersion.txt') (
-        "m_EditorVersion: $version`nm_EditorVersionWithRevision: $version ($revision)`n")
-    # A new project has the Input Manager alone, which leaves ENABLE_INPUT_SYSTEM undefined and the package's Input
-    # System code compiled out; 2 is both. Unity fills in the rest of the file on the first open.
     $settings = Join-Path $project 'ProjectSettings/ProjectSettings.asset'
-    Write-Text $settings "%YAML 1.1`n%TAG !u! tag:unity3d.com,2011:`n--- !u!129 &1`nPlayerSettings:`n  serializedVersion: 27`n  activeInputHandler: 2`n"
-    $manifest = [ordered] @{ dependencies = $dependencies; testables = @('com.cranevalley.cluewren') }
-    Write-Text (Join-Path $project 'Packages/manifest.json') ($manifest | ConvertTo-Json -Depth 4)
+    & (Join-Path $PSScriptRoot 'new-unity-test-project.ps1') -Editor $editor -Project $project `
+        -Plugin (Join-Path $root 'plugin/unity/com.cranevalley.cluewren')
     $results = Join-Path $folder 'results.xml'
     $log = Join-Path $folder 'editor.log'
     $batch = if ($Windowed) { '' } else { '-batchmode ' }

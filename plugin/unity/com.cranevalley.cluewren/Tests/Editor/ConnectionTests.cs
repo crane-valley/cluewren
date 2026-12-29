@@ -87,6 +87,176 @@ namespace Cluewren.Tests
         }
 #endif
 
+        sealed class RegressionChannel : IRegressionChannel
+        {
+            public string Session;
+            public Invite Invitation() => null;
+            public void Hello(Dictionary<string, object> hello) { }
+            public void Welcomed(string session) => Session = session;
+            public string Disconnected()
+            {
+                var previous = Session;
+                Session = null;
+                return previous;
+            }
+            public bool Heartbeat(string text) => false;
+            public void Handle(long id, string op, Dictionary<string, object> args) { }
+        }
+
+        [Test]
+        public void ClosingAnOutboxDropsQueuedFramesAndRejectsLateProducers()
+        {
+            var previous = new PlaytestClient.Outbox(7);
+            var current = new PlaytestClient.Outbox(9);
+            Assert.IsTrue(previous.Add("pending", 7));
+            previous.Close();
+            previous.Close();
+            Assert.IsFalse(previous.Add("after close", 7));
+            Assert.IsFalse(current.Add("old heartbeat", 7));
+            Assert.IsTrue(current.Add("hello", 9));
+            using (var timeout = new System.Threading.CancellationTokenSource(2000))
+            {
+                Assert.IsEmpty(previous.Read(timeout.Token).ToArray());
+                Assert.AreEqual("hello", current.Read(timeout.Token).First().Text);
+            }
+            current.Close();
+        }
+
+        [Test]
+        public void ClosingAnEmptyOutboxWakesItsSender()
+        {
+            var queue = new PlaytestClient.Outbox(3);
+            using (var timeout = new System.Threading.CancellationTokenSource(10000))
+            {
+                var token = timeout.Token;
+                var started = new System.Threading.Tasks.TaskCompletionSource<System.Threading.Thread>();
+                var sender = System.Threading.Tasks.Task.Run(() =>
+                {
+                    started.SetResult(System.Threading.Thread.CurrentThread);
+                    return queue.Read(token).Any();
+                }, token);
+                var tasks = new System.Threading.Tasks.Task[] { sender };
+                try
+                {
+                    Assert.IsTrue(started.Task.Wait(2000), "The sender did not start in time.");
+                    var thread = started.Task.Result;
+                    bool waiting = System.Threading.SpinWait.SpinUntil(() => sender.IsCompleted ||
+                        (thread.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0, 1000);
+                    Assert.IsTrue(waiting && !sender.IsCompleted, "The sender did not block on the empty outbox.");
+
+                    queue.Close();
+                    Assert.AreEqual(0, System.Threading.Tasks.Task.WaitAny(tasks, 1500),
+                        "Closing the outbox did not wake its sender.");
+                    Assert.IsFalse(sender.GetAwaiter().GetResult());
+                }
+                finally
+                {
+                    if (!sender.IsCompleted)
+                    {
+                        timeout.Cancel();
+                        System.Threading.Tasks.Task.WaitAny(tasks, 500);
+                    }
+                }
+            }
+        }
+
+        [Test]
+        public void RegressionHeartbeatIsReadyBeforeThePeerReceivesProof()
+        {
+            var channel = new RegressionChannel();
+            var client = new PlaytestClient(new Host()) { Regression = channel };
+            var sent = new List<string>();
+            var ready = false;
+            client.TestWire = text =>
+            {
+                sent.Add(text);
+                if (Json.Str(Json.ParseObject(text), "type") == "proof")
+                    ready = client.Connected && channel.Session == "test-session";
+            };
+            try
+            {
+                client.Connect();
+                client.TestOpen(Range(0));
+                var nonce = Convert.FromBase64String((string)Json.ParseObject(sent.Single())["nonce"]);
+                client.TestReceive(Json.Write(new Dictionary<string, object>
+                {
+                    ["type"] = "welcome", ["session"] = "test-session",
+                    ["nonce"] = Convert.ToBase64String(Range(64)),
+                    ["proof"] = Convert.ToBase64String(Handshake.Prove(Range(0), Handshake.BrainRole, nonce, Range(64)))
+                }));
+                Assert.IsTrue(ready);
+            }
+            finally { client.Shutdown(); }
+        }
+
+        [Test]
+        public void ACloseImmediatelyAfterTheWelcomeKeepsTheExpectedSession()
+        {
+            var channel = new RegressionChannel();
+            var sent = new List<string>();
+            var client = new PlaytestClient(new Host()) { Regression = channel, TestWire = sent.Add };
+            try
+            {
+                client.Resume("resume-me", false, received: 7);
+                void Welcome(string session)
+                {
+                    client.TestOpen(Range(0));
+                    var nonce = Convert.FromBase64String((string)Json.ParseObject(sent.Last())["nonce"]);
+                    client.TestReceive(Json.Write(new Dictionary<string, object>
+                    {
+                        ["type"] = "welcome", ["session"] = session,
+                        ["nonce"] = Convert.ToBase64String(Range(64)),
+                        ["proof"] = Convert.ToBase64String(Handshake.Prove(Range(0), Handshake.BrainRole, nonce, Range(64)))
+                    }));
+                }
+
+                Welcome("resume-me");
+                Assert.IsTrue(client.Connected);
+                client.Closed(1006, "lost before proof arrived");
+                Welcome("new-session");
+                Assert.IsFalse(client.Connected);
+                Assert.AreEqual(3, sent.Count);
+                Assert.IsNull(channel.Session);
+                var retry = Json.ParseObject(sent.Last());
+                Assert.AreEqual("resume-me", retry["resume"]);
+                Assert.AreEqual(7.0, retry["received"]);
+                Welcome("resume-me");
+                Assert.IsTrue(client.Connected);
+                Assert.AreEqual("resume-me", channel.Session);
+            }
+            finally { client.Shutdown(); }
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AnExpiredOrUnrelatedWelcomeCannotConsumeTheReloadSession(bool expired)
+        {
+            var channel = new RegressionChannel();
+            var sent = new List<string>();
+            var client = new PlaytestClient(new Host()) { Regression = channel, TestWire = sent.Add };
+            try
+            {
+                client.Resume("resume-me", false, received: 7);
+                client.TestOpen(Range(0), expired ? double.Epsilon : 0);
+                var nonce = Convert.FromBase64String((string)Json.ParseObject(sent.Single())["nonce"]);
+                client.TestReceive(Json.Write(new Dictionary<string, object>
+                {
+                    ["type"] = "welcome", ["session"] = expired ? "resume-me" : "other-session",
+                    ["nonce"] = Convert.ToBase64String(Range(64)),
+                    ["proof"] = Convert.ToBase64String(Handshake.Prove(Range(0), Handshake.BrainRole, nonce, Range(64)))
+                }));
+                Assert.IsFalse(client.Connected);
+                Assert.IsNull(channel.Session);
+                Assert.AreEqual(1, sent.Count);
+                client.TestOpen(Range(0));
+                Assert.AreEqual(2, sent.Count);
+                var retry = Json.ParseObject(sent.Last());
+                Assert.AreEqual("resume-me", retry["resume"]);
+                Assert.AreEqual(7.0, retry["received"]);
+            }
+            finally { client.Shutdown(); }
+        }
+
         [Test]
         public void TheHelloSpeaksProtocol2AndBindsItsProjectFolderToTheSecret()
         {

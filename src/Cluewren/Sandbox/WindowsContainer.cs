@@ -30,7 +30,7 @@ public sealed class WindowsContainer : ISandboxProcess
     const uint CpuRateControlHardCap = 0x4;
     const ushort AllProcessorGroups = 0xFFFF;
     const int CeilingProcessors = 2;
-    const string ClaimFile = ".container";
+    internal const string ClaimFile = ".container";
     const uint ExitWaitMilliseconds = 30000;
 
     readonly IntPtr _job;
@@ -103,13 +103,6 @@ public sealed class WindowsContainer : ISandboxProcess
         CloseHandle(job);
     }
 
-    static string SidOf(IntPtr sid)
-    {
-        if (!ConvertSidToStringSid(sid, out var text))
-            throw new Win32Exception();
-        return text;
-    }
-
     static IntPtr Profile(string name)
     {
         var result = CreateAppContainerProfile(name, name, name, IntPtr.Zero, 0, out var sid);
@@ -120,9 +113,8 @@ public sealed class WindowsContainer : ISandboxProcess
         return sid;
     }
 
-    static void Grant(string folder, string sid, FileSystemRights rights)
+    static void Grant(string folder, SecurityIdentifier identity, FileSystemRights rights)
     {
-        var identity = new SecurityIdentifier(sid);
         var info = new DirectoryInfo(folder);
         var security = info.GetAccessControl();
         foreach (FileSystemAccessRule rule in security.GetAccessRules(true, false, typeof(SecurityIdentifier)))
@@ -138,18 +130,22 @@ public sealed class WindowsContainer : ISandboxProcess
     public static FileStream Claim(string runFolder) =>
         new(Path.Combine(runFolder, ClaimFile), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
 
-    public static void Release(FileStream claim, string runFolder)
+    public static void Release(FileStream claim, string runFolder) => TryRelease(claim, runFolder);
+
+    internal static bool TryRelease(FileStream claim, string runFolder)
     {
         var retired = Retire(runFolder);
         claim.Dispose();
         if (!retired)
-            return;
+            return false;
         try
         {
             File.Delete(Path.Combine(runFolder, ClaimFile));
+            return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            return false;
         }
     }
 
@@ -165,6 +161,9 @@ public sealed class WindowsContainer : ISandboxProcess
             FileStream claim;
             try
             {
+                if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0 ||
+                    (File.GetAttributes(Path.Combine(folder, ClaimFile)) & FileAttributes.ReparsePoint) != 0)
+                    continue;
                 claim = Claim(folder);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -184,13 +183,16 @@ public sealed class WindowsContainer : ISandboxProcess
             var result = DeriveAppContainerSidFromAppContainerName(name, out var sid);
             if (result != 0)
                 throw new Win32Exception(result);
-            var identity = new SecurityIdentifier(SidOf(sid));
-            FreeSid(sid);
+            SecurityIdentifier identity;
+            try { identity = new SecurityIdentifier(sid); }
+            finally { FreeSid(sid); }
             foreach (var folder in new[] { Path.Combine(runFolder, "work"), runFolder })
             {
                 var info = new DirectoryInfo(folder);
                 if (!info.Exists && folder != runFolder)
                     continue;
+                if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+                    return false;
                 var security = info.GetAccessControl();
                 security.PurgeAccessRules(identity);
                 info.SetAccessControl(security);
@@ -250,10 +252,11 @@ public sealed class WindowsContainer : ISandboxProcess
             if (contained)
             {
                 sid = Profile(spec.ContainerName);
+                var identity = new SecurityIdentifier(sid);
                 // What the brain and the agent wrote for this run the child reads and loads; it writes only under work.
-                Grant(spec.RunFolder, SidOf(sid), FileSystemRights.ReadAndExecute);
+                Grant(spec.RunFolder, identity, FileSystemRights.ReadAndExecute);
                 Directory.CreateDirectory(spec.WorkFolder);
-                Grant(spec.WorkFolder, SidOf(sid), FileSystemRights.Modify);
+                Grant(spec.WorkFolder, identity, FileSystemRights.Modify);
             }
             job = NewJob(spec.MemoryLimitBytes, processes: 1);
             var uncapped = CapCpu(job);
@@ -337,21 +340,54 @@ public sealed class WindowsContainer : ISandboxProcess
             throw new Win32Exception();
     }
 
+    internal SafeAccessTokenHandle Token()
+    {
+        if (!OpenProcessToken(_process, TokenAccessLevels.Query | TokenAccessLevels.Duplicate, out var token))
+            throw new Win32Exception();
+        return token;
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool OpenProcessToken(IntPtr process, TokenAccessLevels rights, out SafeAccessTokenHandle token);
+
+    internal bool TryExitCode(out uint code)
+    {
+        code = 0;
+        var state = WaitForSingleObject(_process, 0);
+        if (state == 258)
+            return false;
+        if (state != 0 || !GetExitCodeProcess(_process, out code))
+            throw new Win32Exception();
+        return true;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetExitCodeProcess(IntPtr process, out uint code);
+
     public void Kill() => TerminateJobObject(_job, 1);
 
-    public void Dispose()
+    public void Dispose() => Close(ExitWaitMilliseconds);
+
+    internal bool Close(uint waitMilliseconds)
     {
         if (Interlocked.Exchange(ref _closed, 1) != 0)
-            return;
+            return true;
         Kill();
         // TerminateJobObject only starts the kill: until the process is gone it still maps the harness assembly in the run
         // folder. Bounded, since the kill is already issued and closing the job kills again.
-        WaitForSingleObject(_process, ExitWaitMilliseconds);
-        Input.Dispose();
-        Output.Dispose();
-        Error.Dispose();
-        CloseHandle(_process);
-        CloseHandle(_job);
+        bool exited = WaitForSingleObject(_process, waitMilliseconds) == 0;
+        try
+        {
+            Input.Dispose();
+            Output.Dispose();
+            Error.Dispose();
+        }
+        finally
+        {
+            CloseHandle(_process);
+            CloseHandle(_job);
+        }
+        return exited;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -436,9 +472,6 @@ public sealed class WindowsContainer : ISandboxProcess
 
     [DllImport("userenv.dll", CharSet = CharSet.Unicode)]
     static extern int DeleteAppContainerProfile(string name);
-
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool ConvertSidToStringSid(IntPtr sid, out string text);
 
     [DllImport("advapi32.dll")]
     static extern IntPtr FreeSid(IntPtr sid);

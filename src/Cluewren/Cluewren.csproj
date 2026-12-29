@@ -11,7 +11,9 @@
 
   <ItemGroup>
     <Compile Remove="Sandbox\Child\**" />
+    <Compile Remove="Sandbox\TestChild\**" />
     <None Remove="Sandbox\Child\**" />
+    <None Remove="Sandbox\TestChild\**" />
   </ItemGroup>
 
   <ItemGroup>
@@ -34,6 +36,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Cluewren.Kit\Cluewren.Kit.csproj" />
     <ProjectReference Include="Sandbox\Child\Cluewren.Child.csproj" />
+    <ProjectReference Include="Sandbox\TestChild\Cluewren.TestChild.csproj" />
   </ItemGroup>
 
 </Project>

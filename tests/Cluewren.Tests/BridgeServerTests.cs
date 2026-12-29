@@ -14,7 +14,7 @@ public sealed class FakePlugin : IAsyncDisposable
     public string Session { get; private set; } = "";
 
     public static Dictionary<string, object?> Hello(byte[] secret, byte[] nonce, string project, string? resume = null,
-        string? engine = null, long received = 0, string host = "editor") => new()
+        string? engine = null, long? received = 0, string host = "editor") => new()
     {
         ["type"] = "hello",
         ["protocol"] = BridgeServer.Protocol,
@@ -28,12 +28,23 @@ public sealed class FakePlugin : IAsyncDisposable
     };
 
     public static async Task<FakePlugin> ConnectAsync(string url, byte[] secret, string project, string? resume = null,
-        string? engine = null, long received = 0, string host = "editor")
+        string? engine = null, long? received = 0, string host = "editor")
+    {
+        var (plugin, proof) = await BeginAsync(url, secret, project, resume, engine, received, host);
+        await plugin.ConfirmAsync(proof);
+        return plugin;
+    }
+
+    public static async Task<(FakePlugin Plugin, byte[] Proof)> BeginAsync(string url, byte[] secret, string project,
+        string? resume = null, string? engine = null, long? received = 0, string host = "editor",
+        Action<Dictionary<string, object?>>? configure = null)
     {
         var plugin = new FakePlugin();
         await plugin.Socket.ConnectAsync(new Uri(url), default);
         var nonce = Handshake.NewNonce();
-        await plugin.SendAsync(Hello(secret, nonce, project, resume, engine, received, host));
+        var hello = Hello(secret, nonce, project, resume, engine, received, host);
+        configure?.Invoke(hello);
+        await plugin.SendAsync(hello);
         using var welcome = await plugin.ReceiveAsync();
         var root = welcome.RootElement;
         Assert.True("welcome" == root.GetProperty("type").GetString(), root.GetRawText());
@@ -42,13 +53,10 @@ public sealed class FakePlugin : IAsyncDisposable
             root.GetProperty("proof").GetBytesFromBase64()));
         plugin.Session = root.GetProperty("session").GetString()!;
         var proof = Handshake.Prove(secret, Handshake.PluginRole, nonce, brainNonce);
-        await plugin.SendAsync(new Dictionary<string, object?>
-        {
-            ["type"] = "proof",
-            ["proof"] = Convert.ToBase64String(proof),
-        });
-        return plugin;
+        return (plugin, proof);
     }
+
+    public Task ConfirmAsync(byte[] proof) => SendAsync(new { type = "proof", proof = Convert.ToBase64String(proof) });
 
     public sealed record Refusal(string Code, string Message, WebSocketCloseStatus? Close);
 
@@ -374,6 +382,7 @@ public sealed class BridgeServerTests : IDisposable
         await using var server = await StartAsync();
         var first = await FakePlugin.ConnectAsync(server.Url, Secret, _project);
         var link = await server.NextLinkAsync();
+        var original = link.Hello;
         await first.Socket.CloseOutputAsync((WebSocketCloseStatus)1012, "reload", default);
         await first.DisposeAsync();
 
@@ -383,6 +392,73 @@ public sealed class BridgeServerTests : IDisposable
         await second.AnswerNextAsync(new { yaw = 1 });
         using var answer = await asked;
         Assert.Equal(1, answer.Result.GetProperty("yaw").GetInt32());
+        Assert.Equal(JsonValueKind.Null, original.GetProperty("resume").ValueKind);
+        Assert.Equal(first.Session, link.Hello.GetProperty("resume").GetString());
+    }
+
+    [Theory]
+    [InlineData("active")]
+    [InlineData("suspended-again")]
+    [InlineData("expired")]
+    public async Task A_delayed_resume_cannot_replace_a_new_generation_or_revive_an_expired_session(string state)
+    {
+        bool expire = state == "expired";
+        await using var server = await StartAsync(expire ? TimeSpan.FromSeconds(2) : null);
+        await using var first = await FakePlugin.ConnectAsync(server.Url, Secret, _project);
+        var link = await server.NextLinkAsync();
+        await first.Socket.CloseOutputAsync((WebSocketCloseStatus)1012, "reload", default);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var (candidate, proof) = await BeginResume(0);
+        await using var delayed = candidate;
+        await using var winner = expire ? null : await ResumeAsync(server.Url, first.Session, _project);
+        if (winner == null)
+            await link.Messages.Completion.WaitAsync(timeout.Token);
+        else
+            await CheckOwner(winner);
+
+        if (state == "suspended-again")
+        {
+            await winner!.Socket.CloseOutputAsync((WebSocketCloseStatus)1012, "reload", timeout.Token);
+            var (current, nextProof) = await BeginResume(1);
+            await using var next = current;
+            await ConfirmRejected();
+            await next.ConfirmAsync(nextProof);
+            await CheckOwner(next);
+        }
+        else
+        {
+            await ConfirmRejected();
+            if (winner != null)
+                await CheckOwner(winner);
+        }
+
+        async Task<(FakePlugin, byte[])> BeginResume(long received)
+        {
+            while (true)
+            {
+                var pending = await FakePlugin.BeginAsync(server.Url, Secret, _project, first.Session, received: received);
+                if (pending.Plugin.Session == first.Session)
+                    return pending;
+                await pending.Plugin.DisposeAsync();
+                await Task.Delay(10, timeout.Token);
+            }
+        }
+
+        async Task ConfirmRejected()
+        {
+            await delayed.ConfirmAsync(proof);
+            var rejected = await delayed.Socket.ReceiveAsync(new byte[256], timeout.Token);
+            Assert.Equal(WebSocketMessageType.Close, rejected.MessageType);
+            Assert.Equal(WebSocketCloseStatus.NormalClosure, rejected.CloseStatus);
+        }
+
+        async Task CheckOwner(FakePlugin owner)
+        {
+            var request = link.RequestAsync("pose", ct: timeout.Token);
+            await owner.AnswerNextAsync(new { yaw = 7 });
+            using var reply = await request;
+            Assert.Equal(7, reply.Result.GetProperty("yaw").GetInt32());
+        }
     }
 
     [Fact]
@@ -399,6 +475,127 @@ public sealed class BridgeServerTests : IDisposable
         await second.AnswerNextAsync(new { yaw = 2 });
         using var answer = await asked;
         Assert.Equal(2, answer.Result.GetProperty("yaw").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_request_cancelled_before_dispatch_never_reaches_the_game()
+    {
+        await using var server = await StartAsync();
+        await using var plugin = await FakePlugin.ConnectAsync(server.Url, Secret, _project);
+        var link = await server.NextLinkAsync();
+        using var stopped = new CancellationTokenSource();
+        stopped.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => link.RequestAsync("cancelled", ct: stopped.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => link.RequestWithinAsync("cancelled", ct: stopped.Token));
+        link.Post("keep");
+        using var next = await plugin.ReceiveAsync();
+        Assert.Equal("keep", next.RootElement.GetProperty("op").GetString());
+        Assert.Equal(1, next.RootElement.GetProperty("id").GetInt64());
+    }
+
+    [Theory]
+    [InlineData("success", 0)]
+    [InlineData("error", 0)]
+    [InlineData("late", 0)]
+    [InlineData("success", 1)]
+    public async Task A_resume_cannot_go_back_before_a_response(string reply, long received)
+    {
+        await using var server = await StartAsync();
+        await using var first = await FakePlugin.ConnectAsync(server.Url, Secret, _project);
+        var link = await server.NextLinkAsync();
+        using var cancelled = new CancellationTokenSource();
+        var firstAnswer = link.RequestAsync("apply", ct: cancelled.Token);
+        Assert.Equal(1, await NextIdAsync(first));
+        if (reply == "late")
+        {
+            cancelled.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => firstAnswer);
+        }
+        await first.SendAsync(new { type = "response", id = 1, ok = reply != "error", result = new { } });
+        if (reply == "error")
+            await Assert.ThrowsAsync<GameException>(() => firstAnswer);
+        if (reply == "success")
+            (await firstAnswer).Dispose();
+
+        var secondAnswer = link.RequestAsync("pose");
+        Assert.Equal(2, await NextIdAsync(first));
+        await first.Socket.CloseOutputAsync((WebSocketCloseStatus)1012, "reload", default);
+        await using var resumed = await ResumeAsync(server.Url, first.Session, _project, received);
+        if (received == 0)
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var closed = await resumed.Socket.ReceiveAsync(new byte[1024], limit.Token);
+            Assert.Equal(WebSocketMessageType.Close, closed.MessageType);
+            await Assert.ThrowsAsync<GameDisconnectedException>(() => secondAnswer.WaitAsync(limit.Token));
+            return;
+        }
+        Assert.Equal(2, await NextIdAsync(resumed));
+        await resumed.SendAsync(new { type = "response", id = 2, ok = true, result = new { } });
+        using var answer = await secondAnswer;
+        using var drained = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        while (link.QueuedBytes != 0)
+            await Task.Delay(5, drained.Token);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(-1L)]
+    [InlineData(2L)]
+    public async Task A_resume_without_a_valid_position_cannot_silently_discard_a_request(long? received)
+    {
+        await using var server = await StartAsync();
+        await using var first = await FakePlugin.ConnectAsync(server.Url, Secret, _project);
+        var link = await server.NextLinkAsync();
+        var pending = link.RequestAsync("pose");
+        using var frame = await first.ReceiveAsync();
+        await first.Socket.CloseOutputAsync((WebSocketCloseStatus)1012, "reload", default);
+        await using var invalid = await ResumeAsync(server.Url, first.Session, _project, received);
+        await Assert.ThrowsAsync<GameDisconnectedException>(() => pending.WaitAsync(TimeSpan.FromSeconds(3)));
+    }
+
+    [Theory]
+    [InlineData("type")]
+    [InlineData("absent")]
+    [InlineData("text-id")]
+    [InlineData("negative")]
+    [InlineData("ahead")]
+    [InlineData("escape")]
+    [InlineData("cancelled-handler")]
+    [InlineData("oversized")]
+    [InlineData("handler")]
+    public async Task A_failed_receiver_cannot_leave_a_waiting_request_on_an_unowned_link(string source)
+    {
+        await using var server = await StartAsync();
+        await using var plugin = await FakePlugin.ConnectAsync(server.Url, Secret, _project);
+        var link = await server.NextLinkAsync();
+        var request = link.RequestAsync("pose");
+        using var message = await plugin.ReceiveAsync();
+        if (source is "handler" or "cancelled-handler")
+        {
+            link.Event += _ => throw (source == "handler"
+                ? new InvalidOperationException("Cannot process the event.") : new OperationCanceledException());
+            await plugin.SendAsync(new { type = "events", events = new[] { new { kind = "example" } } });
+        }
+        else if (source == "oversized")
+        {
+            var frame = new byte[16 << 20];
+            frame.AsSpan().Fill((byte)' ');
+            "{}"u8.CopyTo(frame);
+            await plugin.Socket.SendAsync(frame, WebSocketMessageType.Text, false, default);
+            await plugin.Socket.SendAsync(" "u8.ToArray(), WebSocketMessageType.Text, true, default);
+        }
+        else if (source == "absent")
+            await plugin.SendAsync(new { type = "response", ok = true });
+        else if (source == "text-id")
+            await plugin.SendAsync(new { type = "response", id = "1", ok = true });
+        else if (source is "negative" or "ahead")
+            await plugin.SendAsync(new { type = "response", id = source == "negative" ? -1 : 2, ok = true });
+        else if (source == "escape")
+            await plugin.Socket.SendAsync(Encoding.UTF8.GetBytes("""{"type":"\ud800"}"""),
+                WebSocketMessageType.Text, true, default);
+        else
+            await plugin.SendAsync(new { type = 42 });
+        await Assert.ThrowsAsync<GameDisconnectedException>(() => request.WaitAsync(TimeSpan.FromSeconds(3)));
     }
 
     [Fact]
@@ -481,8 +678,10 @@ public sealed class BridgeServerTests : IDisposable
 
     // Before: a resume cut off a second time put what was still waiting for replay ahead of what had gone out, so the
     // plugin got requests out of order, and one it had named as received could be sent again.
-    [Fact]
-    public async Task A_resume_cut_off_again_keeps_the_order_and_skips_what_the_plugin_has()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(6)]
+    public async Task A_resume_cut_off_again_keeps_the_order_and_skips_what_the_plugin_has(int received)
     {
         await using var server = await StartAsync();
         var first = await FakePlugin.ConnectAsync(server.Url, Secret, _project);
@@ -500,12 +699,12 @@ public sealed class BridgeServerTests : IDisposable
         second.Socket.Abort();
         await second.DisposeAsync();
 
-        await using var third = await ResumeAsync(server.Url, first.Session, _project, received: 1);
-        for (var id = 2; id <= 8; id++)
+        await using var third = await ResumeAsync(server.Url, first.Session, _project, received);
+        for (var id = received + 1; id <= 8; id++)
             Assert.Equal(id, await NextIdAsync(third));
     }
 
-    static async Task<FakePlugin> ResumeAsync(string url, string session, string project, long received = 0)
+    static async Task<FakePlugin> ResumeAsync(string url, string session, string project, long? received = 0)
     {
         for (var i = 0; i < 200; i++)
         {

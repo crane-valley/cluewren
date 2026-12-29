@@ -1,0 +1,6 @@
+{
+    "name": "DoorExample.Editor",
+    "rootNamespace": "DoorExample.Editor",
+    "references": ["DoorExample", "Cluewren", "Cluewren.Editor"],
+    "includePlatforms": ["Editor"]
+}

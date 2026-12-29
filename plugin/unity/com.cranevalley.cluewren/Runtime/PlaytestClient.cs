@@ -79,8 +79,23 @@ namespace Cluewren
         void Exit(int code);
     }
 
+#if UNITY_EDITOR
+    public interface IRegressionChannel
+    {
+        Invite Invitation();
+        void Hello(Dictionary<string, object> hello);
+        void Welcomed(string session);
+        string Disconnected();
+        bool Heartbeat(string text);
+        void Handle(long id, string op, Dictionary<string, object> args);
+    }
+#endif
+
     public sealed class PlaytestClient
     {
+#if UNITY_EDITOR
+        public IRegressionChannel Regression { get; set; }
+#endif
         public const int Protocol = 2;
         public const string PluginVersion = "0.3.3";
         const double MaxBackoff = 30.0;
@@ -93,7 +108,8 @@ namespace Cluewren
         public IPlaytestHost Host { get; }
 
         public string Url { get; private set; } = "";
-        public bool Connected { get; private set; }
+        volatile bool connected;
+        public bool Connected { get => connected; private set => connected = value; }
         public bool WantConnected { get; private set; }
         public bool Connecting => socket != null && !Connected;
         public string SessionId { get; private set; }
@@ -131,7 +147,7 @@ namespace Cluewren
 
         // (close: the status of the close frame that ended a connection, 0 when it ended without one)
         readonly ConcurrentQueue<(int gen, string kind, string text, int close)> incoming = new ConcurrentQueue<(int, string, string, int)>();
-        readonly BlockingCollection<Outgoing> outgoing = new BlockingCollection<Outgoing>(new ConcurrentQueue<Outgoing>());
+        volatile Outbox outgoing;
         readonly List<object> events = new List<object>();
         readonly List<Pending> pending = new List<Pending>();
         readonly List<string> heldResponses = new List<string>();
@@ -219,11 +235,47 @@ namespace Cluewren
             Status("Disconnected");
         }
 
+        // A previous sender may still be waiting for work when the next socket sends its hello.
+        internal sealed class Outbox
+        {
+            readonly int generation;
+            readonly BlockingCollection<Outgoing> frames = new BlockingCollection<Outgoing>();
+
+            public Outbox(int generation) => this.generation = generation;
+
+            public bool Add(Outgoing frame, int owner)
+            {
+                lock (frames)
+                {
+                    if (owner != generation || frames.IsAddingCompleted) return false;
+                    frames.Add(frame);
+                    return true;
+                }
+            }
+
+            public IEnumerable<Outgoing> Read(CancellationToken ct) => frames.GetConsumingEnumerable(ct);
+
+            public void Close()
+            {
+                lock (frames)
+                {
+                    if (frames.IsAddingCompleted) return;
+                    frames.CompleteAdding();
+                    while (frames.TryTake(out var frame))
+                        if (frame.Bytes != null) ArrayPool<byte>.Shared.Return(frame.Bytes);
+                }
+            }
+        }
+
         void OpenSocket()
         {
             if (TestWire != null) return;  // (tests: no socket)
             CloseSocket(WebSocketCloseStatus.NormalClosure, "reconnect");
+#if UNITY_EDITOR
+            var invite = Regression != null ? Regression.Invitation() : Invites?.Look();
+#else
             var invite = Invites?.Look();
+#endif
             if (invite == null)
             {
                 Problem = Invites?.Problem ?? "";
@@ -244,14 +296,20 @@ namespace Cluewren
             // A system-wide proxy must not carry a connection that is only ever meant for this machine.
             ws.Options.Proxy = null;
             ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+            var outbox = new Outbox(gen);
+            outgoing = outbox;
             socket = ws;
             cancel = new CancellationTokenSource();
             var ct = cancel.Token;
             nextReconnect = double.MaxValue;  // until this attempt fails
-            Task.Run(() => RunSocket(ws, uri, gen, ct));
+#if UNITY_EDITOR
+            // The peer's deadline includes time spent waiting for the editor to process "open".
+            if (Regression != null) handshakeDeadline = Now + HandshakeSeconds;
+#endif
+            Task.Run(() => RunSocket(ws, uri, gen, outbox, ct));
         }
 
-        async Task RunSocket(ClientWebSocket ws, Uri url, int gen, CancellationToken ct)
+        async Task RunSocket(ClientWebSocket ws, Uri url, int gen, Outbox outbox, CancellationToken ct)
         {
             try
             {
@@ -259,11 +317,13 @@ namespace Cluewren
             }
             catch (Exception e)
             {
+                outbox.Close();
+                ws.Dispose();
                 incoming.Enqueue((gen, "failed", e.InnerException?.Message ?? e.Message, 0));
                 return;
             }
             incoming.Enqueue((gen, "open", null, 0));
-            var sender = Task.Run(() => SendLoop(ws, gen, ct));
+            var sender = Task.Run(() => SendLoop(ws, gen, outbox, ct));
             var buffer = new byte[1 << 16];
             var message = new MemoryStream();
             string why = "closed";
@@ -291,46 +351,60 @@ namespace Cluewren
                     var text = Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length);
                     message.SetLength(0);
                     if (result.MessageType == WebSocketMessageType.Text)
+                    {
+#if UNITY_EDITOR
+                        if (Regression != null && Connected && gen == ConnectionGeneration && Regression.Heartbeat(text))
+                        {
+                            SendIfConnection(text, gen);
+                            continue;
+                        }
+#endif
                         incoming.Enqueue((gen, "text", text, 0));
+                    }
                 }
             }
             catch (Exception e)
             {
                 why = e.InnerException?.Message ?? e.Message;
             }
+            finally
+            {
+                outbox.Close();
+                ws.Dispose();
+            }
             incoming.Enqueue((gen, "closed", why, close));
-            try
-            {
-                await sender.ConfigureAwait(false);
-            }
-            catch
-            {
-                // (closing)
-            }
+            await sender.ConfigureAwait(false);
         }
 
-        async Task SendLoop(ClientWebSocket ws, int gen, CancellationToken ct)
+        async Task SendLoop(ClientWebSocket ws, int gen, Outbox outbox, CancellationToken ct)
         {
             try
             {
-                while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
+                foreach (var message in outbox.Read(ct))
                 {
-                    if (!outgoing.TryTake(out var message, 200, ct)) continue;
-                    if (gen != Volatile.Read(ref generation)) return;
                     var bytes = message.Bytes;
-                    var length = message.Length;
-                    if (bytes == null)
+                    try
                     {
-                        bytes = ArrayPool<byte>.Shared.Rent(Encoding.UTF8.GetMaxByteCount(message.Text.Length));
-                        length = Encoding.UTF8.GetBytes(message.Text, 0, message.Text.Length, bytes, 0);
+                        if (gen != Volatile.Read(ref generation) || ws.State != WebSocketState.Open) return;
+                        var length = message.Length;
+                        if (bytes == null)
+                        {
+                            bytes = ArrayPool<byte>.Shared.Rent(Encoding.UTF8.GetMaxByteCount(message.Text.Length));
+                            length = Encoding.UTF8.GetBytes(message.Text, 0, message.Text.Length, bytes, 0);
+                        }
+                        await ws.SendAsync(new ArraySegment<byte>(bytes, 0, length), WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
                     }
-                    await ws.SendAsync(new ArraySegment<byte>(bytes, 0, length), WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
-                    ArrayPool<byte>.Shared.Return(bytes);
+                    finally
+                    {
+                        if (bytes != null) ArrayPool<byte>.Shared.Return(bytes);
+                    }
                 }
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
             catch
             {
-                // (the receive loop tells)
+                // Wake a receive that would otherwise wait for the peer after a send failure.
+                ws.Dispose();
             }
         }
 
@@ -341,13 +415,11 @@ namespace Cluewren
             socket = null;
             cancel = null;
             ++generation;
-            while (outgoing.TryTake(out _))
-            {
-            }
-            if (ws == null) return;
+            outgoing?.Close();
+            outgoing = null;
             try
             {
-                if (ws.State == WebSocketState.Open)
+                if (ws?.State == WebSocketState.Open)
                     ws.CloseOutputAsync(status, why, CancellationToken.None).Wait(300);
             }
             catch
@@ -357,7 +429,7 @@ namespace Cluewren
             try
             {
                 c?.Cancel();
-                ws.Dispose();
+                ws?.Dispose();
             }
             catch
             {
@@ -377,6 +449,9 @@ namespace Cluewren
         {
             if (!WantConnected) return;
             nextReconnect = Now + backoff;
+#if UNITY_EDITOR
+            if (Regression != null) { backoff = 1.0; return; }
+#endif
             backoff = Math.Min(backoff * 2, MaxBackoff);
         }
 
@@ -398,7 +473,7 @@ namespace Cluewren
         void Put(string text)
         {
             if (TestWire != null) TestWire(text);
-            else outgoing.Add(text);
+            else outgoing?.Add(text, generation);
         }
 
         // -- tests: frames sent go to TestWire instead of a socket, and frames come in as from the brain -----------
@@ -407,14 +482,24 @@ namespace Cluewren
         internal InviteWatch TestInvites;
 
         // A test never takes, or refuses, this process's own invite.
-        InviteWatch Invites => TestInvites ?? (TestWire == null ? Discovery.Invites : null);
+        InviteWatch Invites
+        {
+            get
+            {
+#if UNITY_EDITOR
+                if (Regression != null) return null;
+#endif
+                return TestInvites ?? (TestWire == null ? Discovery.Invites : null);
+            }
+        }
 
         internal void TestConnected(bool connected) => SetConnected(connected);
 
         internal void TestReceive(string json) => HandleMessage(json);
 
-        internal void TestOpen(byte[] invited)
+        internal void TestOpen(byte[] invited, double deadline = 0)
         {
+            handshakeDeadline = deadline;
             secret = invited;
             SendHello();
         }
@@ -425,9 +510,7 @@ namespace Cluewren
         /// <summary>Send a message already written as JSON, from any thread, only on the connection it was made for.</summary>
         public bool SendIfConnection(Outgoing message, int gen)
         {
-            if (!Connected || socket == null || gen != Volatile.Read(ref generation)) return false;
-            outgoing.Add(message);
-            return true;
+            return Connected && outgoing?.Add(message, gen) == true;
         }
 
         /// <summary>A response already written as JSON: sent now, or held until connected again (as Respond does).</summary>
@@ -465,6 +548,9 @@ namespace Cluewren
                 ["project_dir"] = projectDir,
                 ["mac"] = Convert.ToBase64String(Handshake.HelloMac(secret, pluginNonce, projectDir)),
             };
+#if UNITY_EDITOR
+            Regression?.Hello(hello);
+#endif
             var id = Host.ProjectId;
             if (!string.IsNullOrEmpty(id)) hello["project_id"] = id;
             if (!string.IsNullOrEmpty(resumeSession))
@@ -558,6 +644,14 @@ namespace Cluewren
                 OpenSocket();
             HandleReceived();
             CheckHandshake(now);
+#if UNITY_EDITOR
+            if (Regression != null)
+            {
+                LogCapture.Drain();
+                events.Clear();
+                return;
+            }
+#endif
             Hands.Tick(Connected, RunActive);
             if (!Connected)
             {
@@ -616,15 +710,16 @@ namespace Cluewren
         }
 
         // A peer that accepts the socket and never welcomes must not hold the next attempt back for ever.
-        void CheckHandshake(double now)
+        bool CheckHandshake(double now)
         {
-            if (handshakeDeadline <= 0 || now < handshakeDeadline) return;
+            if (handshakeDeadline <= 0 || now < handshakeDeadline) return false;
             handshakeDeadline = 0;
             CloseSocket(WebSocketCloseStatus.NormalClosure, "no welcome");
             lastFailure = $"No welcome from {Url} within {HandshakeSeconds:0} s";
             Problem = lastFailure;
             Status(Problem);
             ScheduleReconnect();
+            return true;
         }
 
         void HandleReceived()
@@ -636,10 +731,15 @@ namespace Cluewren
                 {
                     case "open":
                         lastHeartbeat = 0;
-                        handshakeDeadline = Now + HandshakeSeconds;
+#if UNITY_EDITOR
+                        if (Regression != null && CheckHandshake(Now)) break;
+                        if (Regression == null)
+#endif
+                            handshakeDeadline = Now + HandshakeSeconds;
                         SendHello();
                         break;
                     case "failed":
+                        handshakeDeadline = 0;
                         socket = null;
                         // (Windows' socket errors come padded with NULs and a line break)
                         lastFailure = (item.text ?? "").Replace("\0", "").Trim();
@@ -673,13 +773,17 @@ namespace Cluewren
             if (was) Status(status > 0 ? $"Connection closed ({status} {why})" : $"Connection closed ({why})");
             Hands.ReleaseAll();
             Media.Stop();  // (a recording doesn't outlive its connection)
-            // A session ends with its connection, however that was lost: the next hello asks for no resume. Only the
+            // An ordinary play session ends with its connection: the next hello asks for no resume. Only the
             // editor's own close for a script reload (CloseForReload, which doesn't come here) is resumed: an answer
             // on its way when a socket drops is not known to have arrived, and the brain acknowledges none.
             if (was)
             {
                 // Forgotten here, not only left unasked for: a script reload before the next welcome saves what the
                 // client holds, and would ask to resume it.
+#if UNITY_EDITOR
+                // The editor owns the resume record. A close can follow welcome before the proof arrives.
+                if (Regression != null) resumeSession = Regression.Disconnected();
+#endif
                 SessionId = null;
                 SessionEnded?.Invoke();
             }
@@ -741,6 +845,9 @@ namespace Cluewren
             }
             if (m == null) return;
             var type = Json.Str(m, "type");
+#if UNITY_EDITOR
+            if (Regression != null && type != "request") return;
+#endif
             switch (type)
             {
                 case "request":
@@ -751,6 +858,13 @@ namespace Cluewren
                     var args = Json.Obj(m, "args") ?? new Dictionary<string, object>();
                     try
                     {
+#if UNITY_EDITOR
+                        if (Regression != null)
+                        {
+                            Regression.Handle(id, op, args);
+                            break;
+                        }
+#endif
                         Ops.Handle(this, id, op, args);
                     }
                     catch (RcError e)
@@ -815,12 +929,30 @@ namespace Cluewren
 
         void Welcomed(Dictionary<string, object> welcome, byte[] brainNonce)
         {
+            var session = Json.Str(welcome, "session");
+#if UNITY_EDITOR
+            if (Regression != null)
+            {
+                // A queued welcome may have expired or arrived before the old session was ready to resume.
+                if (CheckHandshake(Now)) return;
+                if (!string.IsNullOrEmpty(askedResume) && session != askedResume)
+                {
+                    handshakeDeadline = 0;
+                    CloseSocket(WebSocketCloseStatus.NormalClosure, "session not ready");
+                    ScheduleReconnect();
+                    return;
+                }
+            }
+#endif
             var proof = Handshake.Prove(secret, Handshake.PluginRole, pluginNonce, brainNonce);
-            Put(Json.Write(new Dictionary<string, object> { ["type"] = "proof", ["proof"] = Convert.ToBase64String(proof) }));
+            var proofText = Json.Write(new Dictionary<string, object> { ["type"] = "proof", ["proof"] = Convert.ToBase64String(proof) });
+#if UNITY_EDITOR
+            if (Regression == null)
+#endif
+                Put(proofText);
             secret = null;
             pluginNonce = null;
             handshakeDeadline = 0;
-            var session = Json.Str(welcome, "session");
             if (string.IsNullOrEmpty(askedResume) || session != askedResume)
             {
                 // The brain counts this session's requests from 1 again: an answer or a count kept from the one before
@@ -843,9 +975,18 @@ namespace Cluewren
             welcomed = true;
             backoff = 1.0;
             Problem = "";
+#if UNITY_EDITOR
+            Regression?.Welcomed(SessionId);
+#endif
             SetConnected(true);
             // (only now, for a brain that has proved itself: the devices, as these held answers)
-            Hands.EnsureDevices();
+#if UNITY_EDITOR
+            // The peer starts its heartbeat clock as soon as it receives the proof.
+            // Publish the regression owner to the receive thread first, including after reload.
+            if (Regression != null) Put(proofText);
+            else
+#endif
+                Hands.EnsureDevices();
             foreach (var r in heldResponses) Put(r);
             heldResponses.Clear();
             Status("Connected to Cluewren");
