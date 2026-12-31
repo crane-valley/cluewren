@@ -208,6 +208,8 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.True(report.GetProperty("complete").GetBoolean());
         Assert.Equal(1, report.GetProperty("exitCode").GetInt32());
         Assert.Equal("chest", report.GetProperty("inconsistentCases")[0].GetString());
+        Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(Xml))),
+            report.GetProperty("junitSha256").GetString());
         var xml = XDocument.Load(Xml);
         Assert.Single(xml.Descendants("failure"));
         Assert.Empty(xml.Descendants("error"));

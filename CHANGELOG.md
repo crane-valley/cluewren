@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The Unity regression worker keeps the JUnit report locked from validation through publication. It rejects extra XML fields, mismatched durations and a file that differs from the SHA-256 digest recorded by the CLI.
+
 ## [0.3.4] - 2026-12-31
 
 Install the command and plugin together. After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewren connect codex` again: the skill it writes now covers regression checks. This release uses protocol 2.

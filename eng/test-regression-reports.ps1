@@ -22,7 +22,7 @@ function New-Report([bool] $Failed) {
         cliVersion = '1'; kitVersion = '1'; project = $folder; suiteErrors = @()
         counts = @{ notRun = 0; running = 0; failed = [int]$Failed; passed = [int](!$Failed)
             inconclusive = 0; cancelled = 0; error = 0 }
-        attempts = @(@{ caseId = 'door'; number = 1; status = $status; reason = $reason
+        attempts = @(@{ caseId = 'door'; number = 1; status = $status; reason = $reason; seconds = 0.5
             items = @(@{ id = 'locked'; state = 'met' }, @{ id = 'open'; state = $last }) })
         inputHashes = @{ 'suite.json' = 'a' * 64; 'door/harness.cs.txt' = 'b' * 64; 'door/lib.cs.txt' = $null }
         baseline = @{ engineVersion = '6000'; pluginVersion = '1'; hookHash = 'c' * 64; getterHash = 'd' * 64
@@ -43,9 +43,9 @@ function Test-OtherVerdicts {
     $partial.counts.cancelled = 1
     $partial.counts.notRun = 1
     $partial.attempts += @(
-        @{ caseId = 'door'; number = 2; status = 'cancelled'; reason = 'cancelled'
+        @{ caseId = 'door'; number = 2; status = 'cancelled'; reason = 'cancelled'; seconds = 0.5
             items = @(@{ id = 'locked'; state = 'met' }, @{ id = 'open'; state = 'notEvaluated' }) }
-        @{ caseId = 'door'; number = 3; status = 'notRun'; reason = 'cancelled'
+        @{ caseId = 'door'; number = 3; status = 'notRun'; reason = 'cancelled'; seconds = $null
             items = @(@{ id = 'locked'; state = 'notEvaluated' }, @{ id = 'open'; state = 'notEvaluated' }) }
     )
     $summary = '<testcase name="__suite__" classname="Cluewren" time="0.000000"><error type="cancelled" message="cancelled"/></testcase>'
@@ -64,6 +64,12 @@ function Test-OtherVerdicts {
     }
     & $check
     $original = $body
+    foreach ($entry in 'door#3', '__suite__') {
+        $name = 'name="' + $entry + '" classname="Cluewren" time="'
+        $body = $original.Replace($name + '0.000000"', $name + '1.000000"')
+        Assert-Rejected "nonzero time for $entry" $check
+    }
+    $body = $original
     $body = $body.Replace($summary, '').Replace('tests="4"', 'tests="3"').Replace('errors="2"', 'errors="1"')
     Assert-Rejected 'missing interruption summary' $check
     $partial.interrupted = $false
@@ -144,6 +150,11 @@ foreach ($edit in @(
     { $copy.attempts[0].items[0].id = 'no--gap' }
     { $copy.attempts[0].reason = @('mismatch') }
     { $copy.attempts[0].number = '1' }
+    { $copy.attempts[0].seconds = '0.5' }
+    { $copy.attempts[0].seconds = $null }
+    { $copy.attempts[0].seconds = -1 }
+    { $copy.junitSha256 = $null }
+    { $copy.junitSha256 = @('0' * 64) }
     { $copy.suiteErrors = @('') }
 )) {
     $copy = New-Report $true
@@ -157,11 +168,65 @@ foreach ($bad in @(
     $body.Replace('message="mismatch"', 'message="other"')
     $body.Replace('</testsuite>', '<error/></testsuite>')
     $body.Replace('door#1', 'door#2')
+    $body.Replace('0.500000', '0.510000')
+    $body.Replace('<testsuite ', '<testsuite hostname="private" ')
+    $body.Replace('<testcase ', '<testcase file="private" ')
+    $body.Replace('<failure ', '<failure detail="private" ')
+    "<!-- private -->$body"
+    "<?private data?>$body"
+    "$body<!-- private -->"
+    $body.Replace('Cluewren', "Cluew`u{200B}ren")
+    $body.Replace('<testcase ', '<testcase xmlns:local="urn:private" ')
+    $body.Replace('<testcase ', '<testcase attributes="private" ')
+    $body.Replace('<failure ', '<failure attributes="a" Attributes="b" ')
+    $body.Replace('<testcase ', '<testcase attributes="a" Attributes="b" ATTRIBUTES="c" ')
+    $body.Replace('<testsuite ', '<testsuite attributes="a" Attributes="b" ATTRIBUTES="c" AttriButes="d" AtTributes="e" ')
+    $body.Replace('</testcase>', '<ChildNodes>extra</ChildNodes></testcase>')
+    ($body + (' ' * 131072))
 )) {
     [IO.File]::WriteAllText($xml, $bad)
     Assert-Rejected 'changed JUnit' $check
 }
 [IO.File]::WriteAllText($xml, $body)
+$snapshot = [IO.File]::ReadAllBytes($xml)
+& (Join-Path $PSScriptRoot 'assert-regression-path.ps1') $folder 'junit.xml'
+$linked = Join-Path $folder 'linked.xml'
+[IO.File]::WriteAllBytes($linked, $snapshot)
+New-Item -ItemType HardLink -Path (Join-Path $folder 'alias.xml') -Target $linked | Out-Null
+Assert-Rejected 'a hard-linked report' { [CluewrenJobFiles]::OpenReport($linked).Dispose() }
+$locked = [CluewrenJobFiles]::OpenReport($xml)
+$checkLocked = { & $validate -Report $before -LockedXml $locked -RunId $broken.runId -ExitCode 1 }
+try { Assert-Rejected 'publication without a digest' $checkLocked }
+finally { $locked.Dispose() }
+$broken.junitSha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($snapshot)).ToLowerInvariant()
+$broken | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $before
+& $check
+[IO.File]::WriteAllText($xml, $body + "`n")
+Assert-Rejected 'different XML bytes with the same outcomes' $check
+[IO.File]::WriteAllBytes($xml, $snapshot)
+$acl = (Get-Acl -LiteralPath $xml).Sddl
+$published = Join-Path $folder 'published.xml'
+$reader = [IO.File]::Open($xml, 'Open', 'Read', 'Read,Delete')
+try { $locked = [CluewrenJobFiles]::OpenReport($xml) }
+finally { $reader.Dispose() }
+try {
+    & $checkLocked
+    Assert-Rejected 'write during publication' { [IO.File]::WriteAllText($xml, '<private/>') }
+    Assert-Rejected 'move during publication' { [IO.File]::Move($xml, $published) }
+    Assert-Rejected 'overwriting an existing report' { [CluewrenJobFiles]::PublishReport($locked, $before) }
+    $other = (New-Item -ItemType Directory -Path (Join-Path $folder 'other')).FullName
+    Assert-Rejected 'changing the output folder' { [CluewrenJobFiles]::PublishReport($locked, (Join-Path $other 'junit.xml')) }
+    if (![IO.File]::Exists($xml) -or [IO.File]::ReadAllText($before) -notmatch 'junitSha256') {
+        throw 'A failed publication must leave both files in place.'
+    }
+    [CluewrenJobFiles]::PublishReport($locked, $published)
+}
+finally { $locked.Dispose() }
+if ([IO.File]::Exists($xml) -or (Get-Acl -LiteralPath $published).Sddl -cne $acl -or
+    ![Linq.Enumerable]::SequenceEqual([IO.File]::ReadAllBytes($published), $snapshot)) {
+    throw 'Publication must preserve the verified bytes and access rules.'
+}
+[IO.File]::WriteAllBytes($xml, $snapshot)
 foreach ($edit in @(
     { $copy.schemaVersion = '1' }
     { $copy.interrupted = 0 }

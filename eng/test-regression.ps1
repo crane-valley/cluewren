@@ -125,6 +125,7 @@ function Test-CluewrenStartupError([string] $Path, [ref] $Offset) {
 
 $status = 2
 $verified = $null
+$locked = $null
 try {
     $session = $null
     $brain = $null
@@ -282,7 +283,6 @@ try {
         [Console]::Out.WriteLine("CLUEWREN_RUN_ID=$id")
         $report = Join-Path $Project ".cluewren/runs/$id/results.json"
         $expected = @{ ExpectedProject = $Project; ExpectedCases = $selected; Repeat = $Repeat }
-        & (Join-Path $PSScriptRoot 'assert-regression-reports.ps1') -Report $report -Xml $xml -RunId $id -ExitCode $brain.ExitCode @expected
         $code = $brain.ExitCode
 
         # Keep the normal wait interruptible. The cleanup block also runs when Ctrl+C stops the pipeline.
@@ -292,6 +292,8 @@ try {
         if (!(Wait-CluewrenExit $session 60) -or $session.ExitCode -ne 0) {
             throw 'Unity did not shut down cleanly.'
         }
+        $locked = [CluewrenJobFiles]::OpenReport($xml)
+        & (Join-Path $PSScriptRoot 'assert-regression-reports.ps1') -Report $report -LockedXml $locked -RunId $id -ExitCode $code @expected
         $publish = $true
     }
     finally {
@@ -343,10 +345,11 @@ finally {
     # pwsh -File can skip ordinary statements on Ctrl+C. Commit the verified report and its exit code together.
     if ($null -ne $verified) {
         try {
-            [IO.File]::Move($xml, $verified)
+            [CluewrenJobFiles]::PublishReport($locked, $verified)
             $status = $code
         }
         catch { [Console]::Error.WriteLine($_.Exception.Message) }
     }
+    if ($null -ne $locked) { $locked.Dispose() }
     exit $status
 }
