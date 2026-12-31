@@ -97,7 +97,7 @@ namespace Cluewren
         public IRegressionChannel Regression { get; set; }
 #endif
         public const int Protocol = 2;
-        public const string PluginVersion = "0.3.3";
+        public const string PluginVersion = "0.3.4";
         const double MaxBackoff = 30.0;
         const double LookSeconds = 1.0;
         const double HandshakeSeconds = 10.0;
