@@ -1,12 +1,53 @@
 #Requires -Version 7.3
 [CmdletBinding()]
-param([Parameter(Mandatory)][string] $OutputDirectory)
+param(
+    [Parameter(Mandatory)][string] $OutputDirectory,
+    [ValidateNotNullOrEmpty()][string] $InstallDirectory
+)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $folder = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
-$validate = Join-Path $PSScriptRoot 'assert-regression-reports.ps1'
-$compare = Join-Path $PSScriptRoot 'compare-regression-check.ps1'
+$worker = $PSScriptRoot
+function Test-InstalledWorker([string] $directory, [string] $worker) {
+    $files = 'assert-regression-path.ps1', 'assert-regression-reports.ps1', 'compare-regression-check.ps1',
+        'read-regression-results.ps1', 'test-regression.ps1'
+    $actual = @(Get-ChildItem -LiteralPath $worker -Force -Name)
+    if (Compare-Object $files $actual -CaseSensitive) { throw 'Unexpected worker files in the Windows ZIP.' }
+    foreach ($file in $files) {
+        $installed = Get-FileHash -LiteralPath (Join-Path $worker $file)
+        $source = Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $file)
+        if ($installed.Hash -cne $source.Hash) { throw "The packaged worker differs at $file." }
+    }
+    $cli = Join-Path $directory 'cluewren.exe'
+    $sample = Join-Path (Split-Path -Parent $PSScriptRoot) 'examples/UnityRegression'
+    $json = & $cli test --project $sample --case chest-exit --repeat 2 --plan
+    if ($LASTEXITCODE -ne 0) { throw 'The packaged CLI could not plan the sample.' }
+    $plan = ($json -join "`n") | ConvertFrom-Json -AsHashtable -NoEnumerate
+    if ($plan -isnot [Collections.IDictionary] -or $plan.schemaVersion -isnot [long] -or $plan.schemaVersion -ne 1 -or
+        $plan.caseIds -isnot [array] -or $plan.caseIds.Count -ne 1 -or $plan.caseIds[0] -isnot [string] -or
+        $plan.caseIds[0] -cne 'chest-exit' -or $plan.repeat -isnot [long] -or $plan.repeat -ne 2 -or
+        $plan.attemptCount -isnot [long] -or $plan.attemptCount -ne 2 -or
+        $plan.suiteTimeoutSeconds -isnot [long] -or $plan.suiteTimeoutSeconds -lt 600 -or
+        $plan.planSha256 -isnot [string] -or $plan.planSha256 -cnotmatch '\A[a-f0-9]{64}\z') {
+        throw 'Unexpected plan from the packaged CLI.'
+    }
+    $PSNativeCommandUseErrorActionPreference = $false
+    $unused = Join-Path $folder 'unused'
+    $message = pwsh -NoProfile -File (Join-Path $worker 'test-regression.ps1') -Cli $cli -Project $sample `
+        -Results $unused -Repeat 0 -Unity (Join-Path $folder 'missing.exe') 2>&1
+    if ($LASTEXITCODE -ne 2 -or ($message -join "`n") -cnotmatch 'Specify -Repeat from 1 to 100\.' -or
+        (Test-Path -LiteralPath $unused)) { throw 'The packaged worker failed the argument check.' }
+}
+if ($PSBoundParameters.ContainsKey('InstallDirectory')) {
+    $install = (Resolve-Path -LiteralPath $InstallDirectory).Path
+    $worker = Join-Path $install 'worker'
+    Push-Location -LiteralPath $folder
+    try { Test-InstalledWorker $install $worker }
+    finally { Pop-Location }
+}
+$validate = Join-Path $worker 'assert-regression-reports.ps1'
+$compare = Join-Path $worker 'compare-regression-check.ps1'
 $before = Join-Path $folder 'before.json'
 $after = Join-Path $folder 'after.json'
 $xml = Join-Path $folder 'junit.xml'
@@ -189,7 +230,7 @@ foreach ($bad in @(
 }
 [IO.File]::WriteAllText($xml, $body)
 $snapshot = [IO.File]::ReadAllBytes($xml)
-& (Join-Path $PSScriptRoot 'assert-regression-path.ps1') $folder 'junit.xml'
+& (Join-Path $worker 'assert-regression-path.ps1') $folder 'junit.xml'
 $linked = Join-Path $folder 'linked.xml'
 [IO.File]::WriteAllBytes($linked, $snapshot)
 New-Item -ItemType HardLink -Path (Join-Path $folder 'alias.xml') -Target $linked | Out-Null
