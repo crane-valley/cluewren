@@ -276,8 +276,8 @@ public sealed class SuiteFiles
 
     public TestSuite Suite { get; }
 
-    public IReadOnlyDictionary<string, string?> Hashes => _files.ToDictionary(p => p.Key,
-        p => p.Value == null ? null : Convert.ToHexStringLower(SHA256.HashData(p.Value)));
+    public IReadOnlyDictionary<string, string?> Hashes => field ??= _files.ToDictionary(p => p.Key,
+        p => p.Value == null ? null : Convert.ToHexStringLower(SHA256.HashData(p.Value))).AsReadOnly();
 
     public SuiteFiles(LocalFolder project)
     {

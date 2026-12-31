@@ -17,8 +17,10 @@ const string Usage = """
                                                  editor or built game of <folder> (default: this folder, inside
                                                  or around it)
       cluewren test [--project <folder>] [--list | [--case <id>] [--repeat <n>]
-                    [--suite-timeout-seconds <n>] [--junit <new absolute file>]]
+                    [--suite-timeout-seconds <n>] [--plan | [--expect-plan <sha256>] [--junit <new absolute file>]]]
                                                  run checked-in Unity tests on Windows 11 x64
+                                                 --plan prints JSON without connecting to Unity
+                                                 --expect-plan checks that the inputs and settings still match
       cluewren --version                         this build's version
     """;
 

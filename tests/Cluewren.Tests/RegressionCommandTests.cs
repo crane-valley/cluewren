@@ -68,6 +68,13 @@ public sealed class RegressionCommandTests : IDisposable
     [InlineData("--repeat 2 --repeat 3")]
     [InlineData("--list --case chest")]
     [InlineData("--list --junit anything")]
+    [InlineData("--list --plan")]
+    [InlineData("--plan --plan")]
+    [InlineData("--plan --junit anything")]
+    [InlineData("--expect-plan")]
+    [InlineData("--expect-plan abc")]
+    [InlineData("--expect-plan 000000000000000000000000000000000000000000000000000000000000000G")]
+    [InlineData("--plan --expect-plan 0000000000000000000000000000000000000000000000000000000000000000")]
     [InlineData("--suite-timeout-seconds 599")]
     [InlineData("--suite-timeout-seconds 86401")]
     [InlineData("--repeat 1e0")]
@@ -104,6 +111,101 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Equal("chest", _output.ToString().Trim());
         Assert.Equal(0, _editor.Connections);
         Assert.False(Directory.Exists(Path.Combine(Project, ".cluewren")));
+    }
+
+    async Task<JsonElement> Preview(params string[] flags)
+    {
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(0, await Invoke(["--plan", .. flags]));
+        var result = JsonSerializer.Deserialize<JsonElement>(_output.ToString());
+        _output.GetStringBuilder().Clear();
+        return result;
+    }
+
+    [WindowsFact(windows11X64: true)]
+    public async Task Plan_uses_the_selected_cases_and_budget_without_running_code()
+    {
+        File.WriteAllText(Harness, "private input, not C#");
+        var plan = await Preview("--case", "chest", "--repeat", "2");
+        Assert.Equal(1, plan.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal("chest", Assert.Single(plan.GetProperty("caseIds").EnumerateArray()).GetString());
+        Assert.Equal(2, plan.GetProperty("attemptCount").GetInt32());
+        Assert.Equal(2, plan.GetProperty("repeat").GetInt32());
+        Assert.Equal(1130, plan.GetProperty("suiteTimeoutSeconds").GetInt32());
+        Assert.Matches("^[0-9a-f]{64}$", plan.GetProperty("planSha256").GetString());
+        Assert.DoesNotContain("private", plan.GetRawText());
+        Assert.DoesNotContain("project", plan.GetRawText());
+        Assert.Equal(plan.GetRawText(), (await Preview("--repeat", "2")).GetRawText());
+        Assert.Equal(0, _editor.Connections);
+        Assert.False(Directory.Exists(Path.Combine(Project, ".cluewren")));
+    }
+
+    [WindowsTheory(windows11X64: true)]
+    [InlineData("--repeat 2 --suite-timeout-seconds 1129")]
+    [InlineData("--case missing")]
+    public async Task Plan_applies_the_execution_limits(string command)
+    {
+        Assert.Equal(2, await Invoke(["--plan", .. command.Split(' ')]));
+        Assert.StartsWith("invalid_suite:", _error.ToString());
+        Assert.Equal("", _output.ToString());
+        Assert.Equal(0, _editor.Connections);
+    }
+
+    [WindowsFact(windows11X64: true)]
+    public async Task Plan_preserves_suite_order_and_distinguishes_cases_with_identical_budgets()
+    {
+        var suite = TestSuite.Parse(File.ReadAllBytes(Suite));
+        var chest = suite.Cases[0];
+        var door = chest with { Id = "door" };
+        File.WriteAllBytes(Suite, JsonSerializer.SerializeToUtf8Bytes(suite with { Cases = [door, chest] }, TestJson.Format));
+        var folder = Directory.CreateDirectory(Path.Combine(Project, "CluewrenTests", "door"));
+        File.Copy(Harness, Path.Combine(folder.FullName, "harness.cs.txt"));
+        var plan = await Preview("--repeat", "50");
+        Assert.Equal(["door", "chest"], plan.GetProperty("caseIds").EnumerateArray().Select(v => v.GetString()));
+        Assert.Equal(100, plan.GetProperty("attemptCount").GetInt32());
+        Assert.Equal(38860, plan.GetProperty("suiteTimeoutSeconds").GetInt32());
+        var single = await Preview("--case", "door");
+        Assert.Equal(2, await Invoke("--case", "chest", "--expect-plan", single.GetProperty("planSha256").GetString()!));
+        File.AppendAllText(Harness, " ");
+        Assert.Equal(2, await Invoke("--case", "door", "--expect-plan", single.GetProperty("planSha256").GetString()!));
+        Assert.Equal(2, await Invoke("--plan", "--repeat", "51"));
+        Assert.Equal(0, _editor.Connections);
+        Assert.False(Directory.Exists(Path.Combine(Project, ".cluewren")));
+    }
+
+    [WindowsTheory(windows11X64: true)]
+    [InlineData("source")]
+    [InlineData("library")]
+    [InlineData("manifest")]
+    [InlineData("repeat")]
+    [InlineData("timeout")]
+    public async Task Plan_guard_rejects_a_change_before_starting_a_run(string change)
+    {
+        var plan = await Preview();
+        string[] flags = [];
+        switch (change)
+        {
+            case "source": File.AppendAllText(Harness, " "); break;
+            case "library": File.WriteAllText(Path.Combine(Path.GetDirectoryName(Harness)!, "lib.cs.txt"), " "); break;
+            case "manifest": File.AppendAllText(Suite, " "); break;
+            case "repeat": flags = ["--repeat", "2"]; break;
+            case "timeout": flags = ["--suite-timeout-seconds", "1800"]; break;
+        }
+        Assert.Equal(2, await Invoke(["--expect-plan", plan.GetProperty("planSha256").GetString()!, .. flags]));
+        Assert.StartsWith("invalid_suite:", _error.ToString());
+        Assert.Equal(0, _editor.Connections);
+        Assert.False(Directory.Exists(Path.Combine(Project, ".cluewren")));
+    }
+
+    [WindowsFact(windows11X64: true)]
+    public async Task Plan_guard_accepts_the_same_inputs_and_explicit_timeout()
+    {
+        var plan = await Preview("--suite-timeout-seconds", "1500");
+        Assert.Equal(1500, plan.GetProperty("suiteTimeoutSeconds").GetInt32());
+        Assert.Equal(0, await Invoke("--expect-plan", plan.GetProperty("planSha256").GetString()!,
+            "--suite-timeout-seconds", "1500"));
+        Assert.Equal(1, _editor.Connections);
+        Assert.True(Report().GetProperty("complete").GetBoolean());
     }
 
     [WindowsFact(windows11X64: true)]

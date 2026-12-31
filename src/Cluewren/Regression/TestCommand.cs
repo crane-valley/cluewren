@@ -1,11 +1,13 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Text.Json;
 using Cluewren.Bridge;
 
 namespace Cluewren.Regression;
 
-public sealed record TestOptions(string Project, bool List, string? Case, int Repeat, int? Timeout, string? Junit)
+public sealed record TestOptions(string Project, bool List, string? Case, int Repeat, int? Timeout, string? Junit,
+    bool Plan = false, string? ExpectedPlan = null)
 {
     public static TestOptions Parse(string[] args)
     {
@@ -13,10 +15,11 @@ public sealed record TestOptions(string Project, bool List, string? Case, int Re
         for (int i = 0; i < args.Length; i++)
         {
             var flag = args[i];
-            if (flag is not ("--list" or "--project" or "--case" or "--repeat" or "--suite-timeout-seconds" or "--junit")
+            if (flag is not ("--list" or "--project" or "--case" or "--repeat" or "--suite-timeout-seconds"
+                    or "--junit" or "--plan" or "--expect-plan")
                 || options.ContainsKey(flag))
                 throw new TestError(Reason.InvalidArguments, "Unknown or repeated option.");
-            if (flag == "--list")
+            if (flag is "--list" or "--plan")
                 options[flag] = "";
             else
             {
@@ -37,10 +40,17 @@ public sealed record TestOptions(string Project, bool List, string? Case, int Re
         bool list = options.ContainsKey("--list");
         TestError.Require(!list || options.Keys.All(k => k is "--list" or "--project"), Reason.InvalidArguments,
             "--list accepts only --project.");
+        bool plan = options.ContainsKey("--plan");
+        var expected = options.GetValueOrDefault("--expect-plan");
+        TestError.Require(!plan || (expected == null && !options.ContainsKey("--junit")), Reason.InvalidArguments,
+            "--plan cannot be combined with --junit or --expect-plan.");
+        TestError.Require(expected == null || (expected.Length == 64 && expected.All(char.IsAsciiHexDigitLower)),
+            Reason.InvalidArguments, "Use the lowercase planSha256 value from test --plan.");
         var id = options.GetValueOrDefault("--case");
         TestError.Require(id == null || TestSuite.Id(id), Reason.InvalidArguments, "Invalid case ID.");
         return new(options.GetValueOrDefault("--project", Environment.CurrentDirectory), list, id,
-            Number("--repeat", 1, 100) ?? 1, Number("--suite-timeout-seconds", 600, 86400), options.GetValueOrDefault("--junit"));
+            Number("--repeat", 1, 100) ?? 1, Number("--suite-timeout-seconds", 600, 86400),
+            options.GetValueOrDefault("--junit"), plan, expected);
     }
 }
 
@@ -133,6 +143,17 @@ public static class TestCommand
                 return 0;
             }
             var plan = files.Suite.Select(options.Case, options.Repeat, options.Timeout);
+            if (options.Plan || options.ExpectedPlan != null)
+            {
+                var preview = plan.Preview(files);
+                if (options.Plan)
+                {
+                    TestError.Require(TryWrite(output, JsonSerializer.Serialize(preview, TestJson.Format)), Reason.OutputError);
+                    return 0;
+                }
+                TestError.Require(preview.PlanSha256 == options.ExpectedPlan, Reason.InvalidSuite,
+                    "The test inputs or execution settings changed. Check test --plan again.");
+            }
             long deadline = Environment.TickCount64 + plan.Seconds * 1000L;
             using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(plan.Seconds));
             using var suite = new SuiteCancellation(cancellation, budget.Token, deadline);

@@ -132,6 +132,9 @@ public sealed class RegressionSuiteTests : IDisposable
         Assert.False(File.Exists(Path.Combine(run.Root, "lib.cs")));
         Assert.Null(snapshot.Hashes["chest/lib.cs.txt"]);
         Assert.Equal(64, snapshot.Hashes["chest/harness.cs.txt"]!.Length);
+        Assert.Same(snapshot.Hashes, snapshot.Hashes);
+        var hashes = Assert.IsAssignableFrom<IDictionary<string, string?>>(snapshot.Hashes);
+        Assert.Throws<NotSupportedException>(() => hashes["suite.json"] = null);
     }
 
     [WindowsFact]
