@@ -64,6 +64,8 @@ jobs:
           New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/release" | Out-Null
           ./eng/release-notes.ps1 -Version $env:TAG.Substring(1) -OutputPath "$env:RUNNER_TEMP/release/notes.md"
       - run: dotnet build Cluewren.slnx -c Release
+      - name: Check direct and transitive packages for vulnerabilities
+        run: ./eng/check-packages.ps1
       - run: dotnet test tests/Cluewren.Tests -c Release --no-build
       - run: ./eng/package.ps1 -OutputDirectory "$env:RUNNER_TEMP/release/assets"
       - name: Check the files for the release job
