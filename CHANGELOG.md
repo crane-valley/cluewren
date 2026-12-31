@@ -7,19 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-31
+
+Install the command and plugin together. After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewren connect codex` again: the skill it writes now covers regression checks. This release uses protocol 2.
+
 ### Added
 
 - `cluewren test` runs checked-in regression checks in a dedicated Unity 6 editor on Windows 11 x64.
   Select a case, repeat a group of checks and collect JSON and JUnit results without a decision model.
-  The [guide](docs/REGRESSION.md) includes a two-scene example and a dedicated Windows worker setup.
+  The [guide](https://github.com/crane-valley/cluewren/blob/main/docs/REGRESSION.md) includes a two-scene example and a dedicated Windows worker setup.
 - The Unity package includes an Editor-only regression profile for typed observations, input and scene checks.
-  Use a CLI and Unity package built from the same revision. Normal playtests keep their own connection path.
+  Use the command and the Unity package of this release together. Normal playtests keep their own connection path.
 
 ### Changed
 
 - A playtest ends if the plugin sends invalid JSON or a message larger than 16 MiB.
   When resuming a suspended session, the plugin must report a valid request position.
-  See [the protocol](docs/PROTOCOL.md) for the bounds and conditions for refusing a resume.
+  See [the protocol](https://github.com/crane-valley/cluewren/blob/main/docs/PROTOCOL.md) for the bounds and conditions for refusing a resume.
 
 ### Security
 
@@ -386,6 +390,7 @@ gh attestation verify <file> --repo crane-valley/cluewren
 
 Review the CycloneDX SBOM: `cluewren-0.1.0.cdx.json`.
 
+[0.3.4]: https://github.com/crane-valley/cluewren/releases/tag/v0.3.4
 [0.3.3]: https://github.com/crane-valley/cluewren/releases/tag/v0.3.3
 [0.3.2]: https://github.com/crane-valley/cluewren/releases/tag/v0.3.2
 [0.3.1]: https://github.com/crane-valley/cluewren/releases/tag/v0.3.1

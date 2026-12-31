@@ -2,7 +2,7 @@
 
 Use `cluewren test` when a change must preserve a specific outcome in a scene. Each attempt starts in Edit Mode, opens the named scene, checks its starting state, then drives the game through its input handlers. A blocked prerequisite and a broken expectation give different results. No agent, decision model, account for a decision service or playtest memory is required.
 
-This is a source preview for Windows 11 x64 and Unity 6. Use matching CLI and Unity package builds that include regression support. Use a trusted, disposable copy of the game on a dedicated standard Windows account. Run Unity and the CLI as the same user without elevation. The harness runs inside an AppContainer. Unity and the game's editor code run with your permissions. Keep cloud sync, persistence, purchases, analytics and third-party writes disabled from startup.
+This is a preview for Windows 11 x64 and Unity 6. Use the CLI and the Unity package of the same release. Use a trusted, disposable copy of the game on a dedicated standard Windows account. Run Unity and the CLI as the same user without elevation. The harness runs inside an AppContainer. Unity and the game's editor code run with your permissions. Keep cloud sync, persistence, purchases, analytics and third-party writes disabled from startup.
 
 ## Try the chest and exit
 
@@ -56,7 +56,7 @@ Use UTF-8 without a byte order mark, at most 1 MiB per file and 16 MiB total. Pr
 ```json
 {
   "schemaVersion": 1,
-  "kitVersion": "0.3.3",
+  "kitVersion": "0.3.4",
   "profile": "stateless",
   "cases": [
     {

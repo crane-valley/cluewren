@@ -107,10 +107,10 @@ public sealed class RendezvousTests : IDisposable
         File.WriteAllText(path, JsonSerializer.Serialize(new Dictionary<string, object?>
         {
             ["pid"] = Me, ["id"] = "a1", ["engine"] = "Unity", ["project_dir"] = foo, ["protocol_min"] = 1, ["protocol_max"] = 2,
-            ["engine_version"] = "6000.0.1f1", ["plugin_version"] = "0.3.3", ["host"] = "editor",
+            ["engine_version"] = "6000.0.1f1", ["plugin_version"] = "0.3.4", ["host"] = "editor",
         }));
         var read = Assert.Single(Rendezvous.Editors(_folder));
-        Assert.Equal(new EditorAdvert(Me, "a1", "unity", foo, 1, 2, "6000.0.1f1", "0.3.3", "editor")
+        Assert.Equal(new EditorAdvert(Me, "a1", "unity", foo, 1, 2, "6000.0.1f1", "0.3.4", "editor")
         {
             Written = File.GetLastWriteTimeUtc(path),
         }, read);
