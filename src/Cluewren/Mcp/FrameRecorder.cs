@@ -1,4 +1,6 @@
+using System.Buffers.Text;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Cluewren.Bridge;
 using Cluewren.Kit;
@@ -18,21 +20,24 @@ public sealed class FrameRecorder : IEpisodeRecorder, IAsyncDisposable
     const int MaxDim = 960;
     const int Quality = 75;
     const long DefaultKeptBytes = 160L << 20;
-    const int MaxAnswerBytes = 3_000_000;
+    const int MaxKeptFrames = MaxFps * 60 * 60;
+    const int MaxEncodedImageBytes = 3_000_000;
     const double Margin = 0.5;
 
     readonly record struct Frame(double? T, double Wall, byte[] Jpeg);
+    readonly record struct Episode(double Start, long RejectedBefore, double? End = null, long? RejectedThrough = null);
 
     readonly BridgeLink _link;
     readonly long _keptBytes;
     readonly Queue<Frame> _frames = new();
-    readonly Dictionary<int, (double Start, double? End)> _spans = [];
+    readonly Dictionary<int, Episode> _spans = [];
     readonly CancellationTokenSource _stop = new();
     readonly Task _reading;
     readonly object _gate = new();
     long _bytes;
     double _droppedBefore;
     volatile string? _missing = "no picture came";
+    long _rejectedPictures;
 
     public FrameRecorder(BridgeLink link, long? keptBytes = null)
     {
@@ -82,18 +87,59 @@ public sealed class FrameRecorder : IEpisodeRecorder, IAsyncDisposable
         }
     }
 
+    static bool FitsImageBudget(JsonElement data)
+    {
+        // Count an escaped base64 character once, without allocating the decoded picture first.
+        var raw = JsonMarshal.GetRawUtf8Value(data)[1..^1];
+        var length = raw.Length;
+        while (length > MaxEncodedImageBytes)
+        {
+            var at = raw.IndexOf((byte)'\\');
+            if (at < 0)
+                return false;
+            var escape = raw[at + 1] == 'u' ? 6 : 2;
+            length -= escape - 1;
+            raw = raw[(at + escape)..];
+        }
+        return true;
+    }
+
+    byte[]? Picture(JsonElement frame)
+    {
+        if (!frame.TryGetProperty("jpeg", out var data) || data.ValueKind != JsonValueKind.String || !FitsImageBudget(data))
+            return null;
+        try
+        {
+            return data.TryGetBytesFromBase64(out var jpeg) && jpeg.Length > 0 && jpeg.Length <= _keptBytes ? jpeg : null;
+        }
+        catch (InvalidOperationException)
+        {
+            // JSON accepts an unpaired surrogate but the base64 reader throws while unescaping it.
+            return null;
+        }
+    }
+
     public void Keep(JsonElement frame)
     {
-        if (!frame.TryGetProperty("jpeg", out var data) || !data.TryGetBytesFromBase64(out var jpeg))
+        var wall = Now;
+        if (frame.ValueKind != JsonValueKind.Object ||
+            (frame.TryGetProperty("wall", out var at) && at.ValueKind == JsonValueKind.Number &&
+                (!at.TryGetDouble(out wall) || !double.IsFinite(wall))) ||
+            Picture(frame) is not { } jpeg)
+        {
+            lock (_gate)
+                _rejectedPictures++;
             return;
-        var t = frame.TryGetProperty("t", out var time) && time.ValueKind == JsonValueKind.Number ? time.GetDouble() : (double?)null;
-        var wall = frame.TryGetProperty("wall", out var at) && at.ValueKind == JsonValueKind.Number ? at.GetDouble() : Now;
+        }
+        var t = frame.TryGetProperty("t", out var time) && time.ValueKind == JsonValueKind.Number &&
+            time.TryGetDouble(out var seconds) && double.IsFinite(seconds) ? seconds : (double?)null;
         lock (_gate)
         {
             _frames.Enqueue(new Frame(t, wall, jpeg));
             _bytes += jpeg.Length;
-            while (_bytes > _keptBytes && _frames.TryDequeue(out var oldest))
+            while (_bytes > _keptBytes || _frames.Count > MaxKeptFrames)
             {
+                var oldest = _frames.Dequeue();
                 _bytes -= oldest.Jpeg.Length;
                 _droppedBefore = oldest.Wall;
             }
@@ -104,7 +150,7 @@ public sealed class FrameRecorder : IEpisodeRecorder, IAsyncDisposable
     public void Begin(int episode)
     {
         lock (_gate)
-            _spans.TryAdd(episode, (Now, null));
+            _spans.TryAdd(episode, new Episode(Now, _rejectedPictures));
     }
 
     public void Forget(int episode)
@@ -117,7 +163,7 @@ public sealed class FrameRecorder : IEpisodeRecorder, IAsyncDisposable
     {
         lock (_gate)
             if (_spans.TryGetValue(episode, out var span))
-                _spans[episode] = (span.Start, Now);
+                _spans[episode] = span with { End = Now, RejectedThrough = _rejectedPictures };
     }
 
     public FramePick Pick(int episode, double? start, double? end, int? count)
@@ -125,7 +171,8 @@ public sealed class FrameRecorder : IEpisodeRecorder, IAsyncDisposable
         var label = $"episode {episode}";
         Frame[] frames;
         double dropped;
-        (double Start, double? End) span;
+        Episode span;
+        bool rejected;
         lock (_gate)
         {
             if (!_spans.TryGetValue(episode, out span))
@@ -135,6 +182,15 @@ public sealed class FrameRecorder : IEpisodeRecorder, IAsyncDisposable
             var last = (span.End ?? Now) + Margin;
             frames = _frames.Where(frame => frame.Wall >= first && frame.Wall <= last).ToArray();
             dropped = _droppedBefore;
+            rejected = (span.RejectedThrough ?? _rejectedPictures) > span.RejectedBefore;
+        }
+        if (frames.Length == 0)
+        {
+            if (span.End <= dropped)
+                return new FramePick($"The frames of {label} aren't kept any more (only the last minutes of play are): play it again, then look at it.", []);
+            if (rejected)
+                return new FramePick($"No frames of {label}. The game sent invalid or oversized pictures during this episode.", []);
+            return new FramePick($"No frames of {label}: the game wasn't filmed while it played ({Missing ?? "no picture came: was its window minimized or hidden?"}).", []);
         }
         if (start is not null || end is not null)
         {
@@ -149,13 +205,9 @@ public sealed class FrameRecorder : IEpisodeRecorder, IAsyncDisposable
             }
             frames = shown;
         }
-        if (frames.Length == 0)
-            return new FramePick(span.End <= dropped
-                ? $"The frames of {label} aren't kept any more (only the last minutes of play are): play it again, then look at it."
-                : $"No frames of {label}: the game wasn't filmed while it played ({Missing ?? "no picture came: was its window minimized or hidden?"}).", []);
         var chosen = Spread(frames, Math.Clamp(count ?? DefaultFrames, 1, MaxFrames));
         var wanted = chosen.Length;
-        while (wanted > 1 && chosen.Sum(frame => (long)frame.Jpeg.Length) * 4 / 3 > MaxAnswerBytes)
+        while (wanted > 1 && chosen.Sum(frame => Base64.GetMaxEncodedToUtf8Length(frame.Jpeg.Length)) > MaxEncodedImageBytes)
             chosen = Spread(frames, --wanted);
         var at = string.Join(", ", chosen.Select(frame => frame.T is { } t ? t.ToString("F2", CultureInfo.InvariantCulture) : "?"));
         return new FramePick($"{chosen.Length} frames of {frames.Length} ({label}), in order, at game times {at} s:",

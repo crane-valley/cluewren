@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO.Pipes;
 using System.Security.Cryptography;
 using System.Text;
@@ -13,6 +14,13 @@ namespace Cluewren.Mcp;
 public sealed class FramesRelay : IAsyncDisposable
 {
     const int MaxRequestBytes = 64 * 1024;
+    const int MaxAnswerBytes = 8 << 20;
+    static readonly JsonSerializerOptions Wire = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        AllowDuplicateProperties = false,
+    };
+    static readonly byte[] Newline = [(byte)'\n'];
     static readonly TimeSpan ConnectPatience = TimeSpan.FromSeconds(2);
     static readonly TimeSpan AnswerPatience = TimeSpan.FromSeconds(60);
 
@@ -45,18 +53,15 @@ public sealed class FramesRelay : IAsyncDisposable
                 await pipe.WaitForConnectionAsync(ct).ConfigureAwait(false);
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 limit.CancelAfter(AnswerPatience);
-                var line = await ReadLineAsync(pipe, MaxRequestBytes, limit.Token).ConfigureAwait(false);
-                var args = line is null ? null : JsonNode.Parse(line) as JsonObject;
+                var args = await ReadLineAsync<JsonObject>(pipe, MaxRequestBytes, limit.Token).ConfigureAwait(false);
+                if (args is null)
+                    continue;
                 // The run may be closing while this waits for it, and closing waits for this loop: the wait ends with it.
-                var result = args is null || RequestedRun(args) != frameRun
+                var result = RequestedRun(args) != frameRun
                     ? ToolResult.Say("The requested frame_run does not match this run.", true)
                     : await frames(args).WaitAsync(limit.Token).ConfigureAwait(false);
-                var answer = new JsonObject
-                {
-                    ["text"] = result.Text, ["error"] = result.Error,
-                    ["images"] = new JsonArray(result.Images.Select(jpeg => (JsonNode)Convert.ToBase64String(jpeg)).ToArray()),
-                };
-                await pipe.WriteAsync(Encoding.UTF8.GetBytes(answer.ToJsonString() + "\n"), limit.Token).ConfigureAwait(false);
+                await JsonSerializer.SerializeAsync(pipe, result, Wire, limit.Token).ConfigureAwait(false);
+                await pipe.WriteAsync(Newline, limit.Token).ConfigureAwait(false);
                 await pipe.FlushAsync(limit.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -87,6 +92,9 @@ public sealed class FramesRelay : IAsyncDisposable
     {
         if (RequestedRun(args) is not { } frameRun)
             return null;
+        var request = JsonSerializer.SerializeToUtf8Bytes(args);
+        if (request.Length > MaxRequestBytes)
+            return ToolResult.Say("The frames request is too large. Send only the frame_run and frame selection.", true);
         try
         {
             await using var pipe = new NamedPipeClientStream(".", NameFor(workingFolder, frameRun), PipeDirection.InOut,
@@ -94,13 +102,12 @@ public sealed class FramesRelay : IAsyncDisposable
             await pipe.ConnectAsync(ConnectPatience, ct).ConfigureAwait(false);
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
             limit.CancelAfter(AnswerPatience);
-            await pipe.WriteAsync(Encoding.UTF8.GetBytes(args.ToJsonString() + "\n"), limit.Token).ConfigureAwait(false);
+            await pipe.WriteAsync(request, limit.Token).ConfigureAwait(false);
+            await pipe.WriteAsync(Newline, limit.Token).ConfigureAwait(false);
             await pipe.FlushAsync(limit.Token).ConfigureAwait(false);
-            var line = await ReadLineAsync(pipe, int.MaxValue, limit.Token).ConfigureAwait(false);
-            if (line is null || JsonNode.Parse(line) is not JsonObject answer)
-                return null;
-            var images = (answer["images"] as JsonArray ?? []).Select(image => Convert.FromBase64String(image!.GetValue<string>())).ToList();
-            return new ToolResult(answer["text"]?.GetValue<string>() ?? "", images, answer["error"]?.GetValue<bool>() ?? false);
+            var result = await ReadLineAsync<ToolResult>(pipe, MaxAnswerBytes, limit.Token).ConfigureAwait(false);
+            return result is { Text: not null, Images.Count: <= FrameRecorder.MaxFrames } && result.Images.All(image => image is not null)
+                ? result : null;
         }
         catch (Exception e) when (e is IOException or TimeoutException or UnauthorizedAccessException or JsonException
                                       or FormatException or OperationCanceledException)
@@ -109,21 +116,50 @@ public sealed class FramesRelay : IAsyncDisposable
         }
     }
 
-    static async Task<string?> ReadLineAsync(Stream stream, int maxBytes, CancellationToken ct)
+    static async Task<T?> ReadLineAsync<T>(Stream stream, int maxBytes, CancellationToken ct) where T : class
     {
-        using var kept = new MemoryStream();
-        var chunk = new byte[1 << 16];
-        while (true)
+        var pool = ArrayPool<byte>.Shared;
+        var data = pool.Rent(64 * 1024);
+        try
         {
-            var read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false);
-            if (read == 0)
-                return kept.Length == 0 ? null : Encoding.UTF8.GetString(kept.GetBuffer(), 0, (int)kept.Length);
-            var end = Array.IndexOf(chunk, (byte)'\n', 0, read);
-            kept.Write(chunk, 0, end < 0 ? read : end);
-            if (end >= 0)
-                return Encoding.UTF8.GetString(kept.GetBuffer(), 0, (int)kept.Length);
-            if (kept.Length > maxBytes)
+            var used = 0;
+            while (true)
+            {
+                if (used == maxBytes)
+                {
+                    // Check for a terminator without doubling the entire buffer.
+                    var tail = new byte[1];
+                    if (await stream.ReadAsync(tail, ct).ConfigureAwait(false) != 0 && tail[0] != '\n')
+                        return null;
+                    break;
+                }
+                if (used == data.Length)
+                {
+                    var larger = pool.Rent(Math.Min(used * 2, maxBytes));
+                    data.CopyTo(larger, 0);
+                    pool.Return(data, clearArray: true);
+                    data = larger;
+                }
+                var room = Math.Min(data.Length, maxBytes) - used;
+                var read = await stream.ReadAsync(data.AsMemory(used, room), ct).ConfigureAwait(false);
+                var end = Array.IndexOf(data, (byte)'\n', used, read);
+                used = end < 0 ? used + read : end;
+                if (end >= 0 || read == 0)
+                    break;
+            }
+            try
+            {
+                return used == 0 ? null : JsonSerializer.Deserialize<T>(data.AsSpan(0, used), Wire);
+            }
+            catch (ArgumentException)
+            {
+                // On .NET 10 the JsonObject converter reports a duplicate key as ArgumentException.
                 return null;
+            }
+        }
+        finally
+        {
+            pool.Return(data, clearArray: true);
         }
     }
 

@@ -255,7 +255,7 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
         foreach (var jpeg in result.Images)
             content.Add(new JsonObject
             {
-                ["type"] = "image", ["data"] = Convert.ToBase64String(jpeg), ["mimeType"] = "image/jpeg",
+                ["type"] = "image", ["data"] = JsonValue.Create(jpeg), ["mimeType"] = "image/jpeg",
             });
         return new JsonObject { ["content"] = content, ["isError"] = result.Error };
     }

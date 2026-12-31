@@ -130,7 +130,7 @@ What leaves the machine:
 Nothing else leaves the machine. There is no upload, telemetry, accounts, sign-in or billing in Cluewren.
 
 What stays local:
-- Frames (pictures of the game) are kept only in the cluewren process's memory (the last 160 MiB) and are never written to disk. Traces, reports and run memory stay on disk in the project's `.cluewren` folder.
+- Cluewren keeps the most recent pictures of the game in memory, up to 160 MiB of JPEG data or 72,000 pictures, whichever comes first. It never writes them to disk. Traces, reports and run memory stay on disk in the project's `.cluewren` folder.
 - API keys are never sent to the plugin, logs or run records.
 
 ## Security
