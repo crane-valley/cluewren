@@ -130,7 +130,7 @@ func refused(obj: Object, member: String, op: String) -> String:
 			return "%s.%s is refused: of %s rc reaches %s" % [singleton, member, singleton,
 				", ".join(LISTED_SINGLETONS[singleton])]
 		return ""
-	if obj is Script and member != "" and declares(obj, member):
+	if obj is Script and member != "" and declares(obj, member, op):
 		return ""
 	var cls := obj.get_class()
 	var whole = _class_verdicts.get(cls)
@@ -161,7 +161,7 @@ func _decide(cls: String, member: String, op: String) -> String:
 			return "%s is refused: rc doesn't reach files, the network, threads or code loading (%s)" % [cls, c]
 	if member == "" or op == "argument":
 		return ""
-	if ClassDB.is_parent_class(cls, "Script") and (ClassDB.class_has_method(cls, member) or _class_property(cls, member)):
+	if ClassDB.is_parent_class(cls, "Script"):
 		return "%s.%s is refused: of a script rc reaches only what it declares" % [cls, member]
 	var method := member
 	if op == "write":
@@ -196,17 +196,27 @@ func _class_property(cls: String, name: String) -> bool:
 	return _class_properties[cls].has(name)
 
 
-func declares(script: Script, member: String) -> bool:
+## The engine puts a static function before a method of the same name of its own, but its own property before a variable
+## or a constant of that name.
+func declares(script: Script, member: String, op: String) -> bool:
 	if not _declared.has(script):
 		var known := {}
+		for p in script.get_script_property_list() + script.get_property_list():
+			if p.usage & PROPERTY_USAGE_SCRIPT_VARIABLE:
+				known[p.name] = "variable"
+		var at := script
+		while at:
+			for k in at.get_script_constant_map():
+				known[k] = "constant"
+			at = at.get_base_script()
 		for m in script.get_script_method_list():
-			known[m.name] = true
-		for p in script.get_script_property_list():
-			known[p.name] = true
-		for k in script.get_script_constant_map():
-			known[k] = true
+			known[m.name] = "static function" if m.flags & METHOD_FLAG_STATIC else "function"
 		_declared[script] = known
-	return _declared[script].has(member)
+	var kind: String = _declared[script].get(member, "")
+	var cls := script.get_class()
+	if op == "call":
+		return kind == "static function" or kind == "function" and not ClassDB.class_has_method(cls, member)
+	return kind != "" and not _class_property(cls, member)
 
 
 func refused_arguments(json, values) -> String:

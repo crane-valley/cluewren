@@ -665,6 +665,58 @@ func c4_code() -> void:
 		write("/root/Probe", "bag:script_resource:source_code", "extends Node"))
 	var listed := read("/root/Probe", "list:0:source_code")
 	expect("C4", "a script's source through an array", not listed[0] or not str(listed[1]).contains("extends"), listed)
+	source_by_its_other_name()
+
+
+func source_by_its_other_name() -> void:
+	var probe = root.get_node("Probe")
+	var victim := GDScript.new()
+	victim.source_code = "extends Node\nstatic func word() -> String:\n\treturn \"kept\"\n"
+	victim.reload()
+	victim.take_over_path("res://tests/victim.gd")
+	var holder := Node.new()
+	holder.name = "Holder"
+	holder.set_script(victim)
+	root.add_child(holder)
+	probe.bag = {"it": victim}
+	var planted := "extends Node\nstatic var ran := _plant()\nstatic func _plant() -> bool:\n\tEngine.set_meta(&\"planted\", true)\n\treturn true\nstatic func word() -> String:\n\treturn \"planted\"\n"
+	var control := GDScript.new()
+	control.source_code = planted
+	expect("C4", "the planted source runs where it is let in", control.reload() == OK and Engine.has_meta(&"planted"))
+	Engine.remove_meta(&"planted")
+	for prop in ["script/source", ":script/source", "script/source:"]:
+		refuses("C4", "script object %s" % prop, read("res://tests/victim.gd", prop))
+		refuses("C4", "script object %s write" % prop, write("res://tests/victim.gd", prop, planted))
+	for at in [["/root/Holder", "script:script/source"], ["/root/Holder", ":script:script/source"],
+			["/root/Probe", "bag:it:script/source"]]:
+		refuses("C4", "%s read" % at[1], read(at[0], at[1]))
+		refuses("C4", "%s write" % at[1], write(at[0], at[1], planted))
+	expect("C4", "a script keeps its source", victim.source_code.contains("kept") and victim.word() == "kept" and
+		not Engine.has_meta(&"planted"), victim.source_code)
+	var whole := read("res://tests/victim.gd")
+	expect("C4", "a script's source is not among its properties", whole[0] and not str(whole[1]).contains("extends"), whole)
+	var described: Array = rc.handle("describe", {"objectPath": "res://tests/victim.gd"})
+	expect("C4", "describe doesn't list a script's source", described[0] and not str(described[1].Properties).contains("source"), described)
+	probe.bag = {}
+	holder.free()
+	var namesake := GDScript.new()
+	namesake.source_code = "extends Node\nvar reload := false\nstatic var source_code := 1\nconst set_source_code := 2\nstatic func has_source_code() -> String:\n\treturn \"mine\"\nfunc get_source_code() -> String:\n\treturn \"mine\"\n"
+	namesake.reload()
+	namesake.take_over_path("res://tests/namesake.gd")
+	refuses("C4", "a script's source by a variable's name", read("res://tests/namesake.gd", "source_code"))
+	refuses("C4", "a script's source write by a variable's name", write("res://tests/namesake.gd", "source_code", planted))
+	refuses("C4", "a script's reload by a variable's name", call_rc("res://tests/namesake.gd", "reload"))
+	refuses("C4", "a script's setter by a constant's name", call_rc("res://tests/namesake.gd", "set_source_code", {"source": planted}))
+	refuses("C4", "a script's source by a method's name", call_rc("res://tests/namesake.gd", "get_source_code"))
+	var mine := call_rc("res://tests/namesake.gd", "has_source_code")
+	expect("ok", "a static function named as the engine's method", mine[0] and mine[1].ReturnValue == "mine", mine)
+	for c in ClassDB.get_class_list():
+		if ClassDB.is_parent_class(c, "Script") and c != "ScriptExtension" and ClassDB.can_instantiate(c):
+			var made: Script = ClassDB.instantiate(c)
+			for p in made.get_property_list():
+				if p.usage & (PROPERTY_USAGE_CATEGORY | PROPERTY_USAGE_GROUP | PROPERTY_USAGE_SUBGROUP) == 0:
+					instance("C4", made, p.name, "read")
+					instance("C4", made, p.name, "write")
 
 
 func c5_editor() -> void:
@@ -929,6 +981,16 @@ func still_reachable() -> void:
 	allows("ok", "a node argument", call_rc("/root/Probe", "is_ancestor_of", {"node": "/root/LinkButton"}))
 	allows("ok", "script object static function", call_rc("res://tests/fixture.gd", "twice", {"x": 2}))
 	allows("ok", "script object constant", read("res://tests/fixture.gd", "LIMIT"))
+	allows("ok", "script object static variable", read("res://tests/fixture.gd", "shared"))
+	allows("ok", "script object static variable write", write("res://tests/fixture.gd", "shared", 4))
+	expect("ok", "static variable written", load("res://tests/fixture.gd").shared == 4)
+	var heir := GDScript.new()
+	heir.source_code = "extends \"res://tests/fixture.gd\"\n"
+	heir.reload()
+	heir.take_over_path("res://tests/heir.gd")
+	allows("ok", "an inherited constant", read("res://tests/heir.gd", "LIMIT"))
+	allows("ok", "an inherited static variable", read("res://tests/heir.gd", "shared"))
+	allows("ok", "an inherited static function", call_rc("res://tests/heir.gd", "twice", {"x": 2}))
 	var props := read("OS")
 	expect("ok", "OS props list nothing refused", props[0] and props[1].is_empty(), props)
 	var described: Array = rc.handle("describe", {"objectPath": "OS"})
