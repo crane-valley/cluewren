@@ -37,6 +37,28 @@ The other case, `local-copy`, opens a different scene and changes only a copy of
 
 `--list` checks the manifest and all source files without compiling or contacting Unity. It accepts only `--project`. Selection uses the exact case ID. Each pass runs the selected cases in order in the same editor, with a fresh child process per attempt. The CLI takes one snapshot of the inputs at the start. To change a check, edit it and start a new invocation. Restart the editor after changing project settings or dependencies.
 
+### Check the run plan
+
+Use `--plan` to check the selection and time budget with Unity closed. It prints one JSON object and creates no run folder. The same selection, repeat and timeout rules apply to planning and execution.
+
+```powershell
+$selection = @('test', '--project', $game, '--case', 'chest-exit', '--repeat', '2')
+$json = & $cli @selection --plan
+if ($LASTEXITCODE -ne 0) { throw 'Cannot plan this run.' }
+$plan = ($json -join "`n") | ConvertFrom-Json
+$plan | Select-Object caseIds, attemptCount, suiteTimeoutSeconds
+```
+
+For the chest example, two attempts have a total budget of 1,130 seconds. This is a time limit. A successful run often finishes sooner.
+
+Once the dedicated editor is ready, use the same selection with the digest from the plan.
+
+```powershell
+& $cli @selection --expect-plan $plan.planSha256
+```
+
+The digest covers the exact manifest bytes, every declared harness and optional library, the ordered case selection, repeat count and effective timeout. Even an edit to an unselected case changes the digest. Game assets, the editor and project settings are outside this check. If the plan changes, the CLI returns 2 without contacting the editor. Review the inputs and request a new plan. Use `--junit` only for execution.
+
 `--repeat` accepts 1 to 100. The total is at most 100 attempts. The observation timeout is per case, from 1 to 300 seconds. Allow additional time for import, compilation, loading and recovery. The automatic budget in seconds is the larger of 600 and 360 plus the sum of 340 and the observation timeout for each attempt. An explicit `--suite-timeout-seconds` must cover that budget and be between 600 and 86400. For ten 45-second attempts allow at least 4210 seconds.
 
 ## Write a check
@@ -175,6 +197,8 @@ Use a prepared project with `Assets`, `ProjectSettings/ProjectVersion.txt` and `
 Cancelling the script can force the CLI to stop. If interrupted before clean shutdown and validation, the script returns 2 and keeps any partial output private. Once it commits a verified report it returns the CLI result. For a graceful interruption with exit code 130, run the CLI directly and press Ctrl+C once. Treat a PowerShell startup or parameter binding error as a job failure. An exit code of 1 identifies a failed expectation only with a matching verified report.
 
 The script waits up to 15 minutes for the matching editor to signal readiness, including the initial import. For a larger game, finish the import separately in a clean disposable copy and close Unity first. The script checks the project, selected cases, repeat order, run ID and exit code. After the editor closes, it compares each JSON outcome and duration with JUnit. Publication requires a matching `junitSha256` in `results.json`. Use the script from the same revision as the CLI. With the 0.3.4 download, use the script at the 0.3.4 tag.
+
+The worker requests a plan before opening Unity and checks its digest when execution starts. A change during import stops the job. Check `cli.log` and repeat with a stable copy.
 
 Use a new job path each time. Publish only `junit.xml`. The script gives it that name after report validation and a clean shutdown. Discard any `junit.unverified` file. Keep the editor log and CLI log on the worker. The job console prints the run ID. Check `cli.log` in the results directory for detailed diagnostics. If the editor or runner is killed, discard this run and inspect the local partial result. Configure the CI worker to reap any leftover processes if it forcibly stops PowerShell. Repeat from a fresh copy. The script leaves any scene backups in place for manual recovery.
 

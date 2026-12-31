@@ -197,38 +197,47 @@ try {
         $log = Join-Path $Results 'editor.log'
         $xml = Join-Path $Results 'junit.unverified'
 
-        Start-CluewrenProcess ([ref]$brain) $executable @('test', '--project', $Project, '--list') $true
-        $ids = $brain.StandardOutput.ReadToEndAsync()
+        $testArgs = @('test', '--project', $Project, '--repeat', "$Repeat")
+        if ($PSBoundParameters.ContainsKey('Case')) { $testArgs += @('--case', $Case) }
+        if ($PSBoundParameters.ContainsKey('SuiteTimeoutSeconds')) {
+            $testArgs += @('--suite-timeout-seconds', "$SuiteTimeoutSeconds")
+        }
+        Start-CluewrenProcess ([ref]$brain) $executable ($testArgs + '--plan') $true
+        $preview = $brain.StandardOutput.ReadToEndAsync()
         $errors = $brain.StandardError.ReadToEndAsync()
         if (!(Wait-CluewrenExit $brain 60) -or
-            ![Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($ids, $errors), 10000)) {
-            throw 'Timed out listing the test cases.'
+            ![Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($preview, $errors), 10000)) {
+            throw 'Timed out checking the test plan.'
         }
-        if ($brain.ExitCode -ne 0) { throw 'Cannot list test cases. Run test --list on the worker for details.' }
-        $selected = @($ids.Result -split '\r?\n' | Where-Object { $_.Length })
+        if ($brain.ExitCode -ne 0) {
+            $reason = if ($errors.Result -cmatch '\A(invalid_suite|invalid_arguments|invalid_path|unsupported_platform|output_error)\b') {
+                $Matches[1]
+            } else { 'plan_error' }
+            throw "$reason. Run test --plan with the same options and use a matching CLI and script."
+        }
         $brain.Dispose()
         $brain = $null
-        $testArgs = @('test', '--project', $Project, '--repeat', "$Repeat", '--junit', $xml)
-        if ($PSBoundParameters.ContainsKey('Case')) {
-            if ($Case -cnotin $selected) { throw 'Choose one exact case ID from test --list.' }
-            $selected = @($Case)
-            $testArgs += @('--case', $Case)
+        try { $plan = $preview.Result | ConvertFrom-Json -AsHashtable -NoEnumerate }
+        catch { throw 'The CLI returned an unreadable test plan.' }
+        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        if ($plan -isnot [Collections.IDictionary] -or $plan.schemaVersion -isnot [long] -or $plan.schemaVersion -ne 1 -or
+            $plan.caseIds -isnot [array] -or !$plan.caseIds.Count -or
+            $plan.repeat -isnot [long] -or $plan.repeat -ne $Repeat -or
+            $plan.attemptCount -isnot [long] -or $plan.attemptCount -ne $plan.caseIds.Count * $Repeat -or $plan.attemptCount -gt 100 -or
+            $plan.suiteTimeoutSeconds -isnot [long] -or $plan.suiteTimeoutSeconds -lt 600 -or $plan.suiteTimeoutSeconds -gt 86400 -or
+            $plan.planSha256 -isnot [string] -or $plan.planSha256 -cnotmatch '\A[0-9a-f]{64}\z' -or
+            ($PSBoundParameters.ContainsKey('Case') -and ($plan.caseIds.Count -ne 1 -or $plan.caseIds[0] -cne $Case)) -or
+            ($PSBoundParameters.ContainsKey('SuiteTimeoutSeconds') -and $plan.suiteTimeoutSeconds -ne $SuiteTimeoutSeconds)) {
+            throw 'The CLI returned an unexpected test plan.'
         }
-        $attempts = $Repeat * $selected.Count
-        if ($attempts -lt 1 -or $attempts -gt 100) { throw 'Select 1 to 100 attempts.' }
-        # Mirror the v1 budget before import. The CLI validates the actual snapshot again.
-        $manifest = Get-Content -LiteralPath (Join-Path $Project 'CluewrenTests/suite.json') -Raw | ConvertFrom-Json -AsHashtable -NoEnumerate
-        if ($manifest -isnot [Collections.IDictionary] -or $manifest.cases -isnot [array]) { throw 'Invalid test manifest.' }
-        $minimum = 360
-        foreach ($item in $manifest.cases) {
-            if ($item.id -cin $selected) { $minimum += $Repeat * (340 + $item.timeoutSeconds) }
+        foreach ($id in $plan.caseIds) {
+            if ($id -isnot [string] -or $id.Length -gt 48 -or $id -cnotmatch '\A[a-z0-9]+(-[a-z0-9]+)*\z' -or !$seen.Add($id)) {
+                throw 'The CLI returned an unexpected case ID.'
+            }
         }
-        $watchdog = $minimum
-        if ($PSBoundParameters.ContainsKey('SuiteTimeoutSeconds')) {
-            if ($SuiteTimeoutSeconds -lt $minimum) { throw "Allow at least $minimum seconds for the suite." }
-            $testArgs += @('--suite-timeout-seconds', "$SuiteTimeoutSeconds")
-            $watchdog = $SuiteTimeoutSeconds
-        }
+        $selected = $plan.caseIds
+        $watchdog = $plan.suiteTimeoutSeconds
+        $testArgs += @('--expect-plan', $plan.planSha256, '--junit', $xml)
 
         [void](New-Item -ItemType Directory -Path $Results)
         $readyDir = (New-Item -ItemType Directory -Path (Join-Path $Results 'ready')).FullName

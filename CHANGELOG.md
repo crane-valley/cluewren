@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `cluewren test --plan` prints the selected cases, attempt count, time budget and plan digest as JSON without starting a run. Use `--expect-plan` to check the same inputs and settings at execution. The Unity worker checks the plan across editor startup.
+
+### Performance
+
+- Regression runs reuse the input hashes from the in-memory snapshot when saving progress.
+
 ### Fixed
 
 - The Unity regression worker keeps the JUnit report locked from validation through publication. It rejects extra XML fields, mismatched durations and a file that differs from the SHA-256 digest recorded by the CLI.

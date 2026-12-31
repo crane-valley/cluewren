@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -106,4 +107,21 @@ public sealed record TestSuite(int SchemaVersion, string KitVersion, string Prof
 }
 
 public sealed record Attempt(TestCase Test, int Number, Guid Id);
-public sealed record TestPlan(Attempt[] Attempts, int Seconds);
+public sealed record TestPlan(Attempt[] Attempts, int Seconds)
+{
+    internal PlanPreview Preview(SuiteFiles files)
+    {
+        var caseIds = Attempts.Where(a => a.Number == 1).Select(a => a.Test.Id).ToArray();
+        int repeat = Attempts[^1].Number;
+        var inputs = new
+        {
+            schemaVersion = 1, caseIds, repeat, suiteTimeoutSeconds = Seconds,
+            inputHashes = files.Hashes.OrderBy(pair => pair.Key, StringComparer.Ordinal),
+        };
+        var hash = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(inputs, TestJson.Format));
+        return new(1, caseIds, repeat, Attempts.Length, Seconds, Convert.ToHexStringLower(hash));
+    }
+}
+
+internal sealed record PlanPreview(int SchemaVersion, string[] CaseIds, int Repeat, int AttemptCount,
+    int SuiteTimeoutSeconds, string PlanSha256);
