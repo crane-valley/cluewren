@@ -1,3 +1,4 @@
+using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -680,6 +681,113 @@ public class FrameRecorderTests
         recorder.Keep(frame.RootElement);
     }
 
+    [Theory]
+    [InlineData("null")]
+    [InlineData("12")]
+    [InlineData("[]")]
+    [InlineData("""{"jpeg":null}""")]
+    [InlineData("""{"jpeg":12}""")]
+    [InlineData("""{"jpeg":{}}""")]
+    [InlineData("""{"jpeg":""}""")]
+    [InlineData("""{"jpeg":"%%%"}""")]
+    [InlineData("""{"jpeg":"\uDEAD"}""")]
+    [InlineData("""{"jpeg":"YQ==","wall":1e999}""")]
+    public async Task An_unusable_picture_does_not_displace_the_last_good_one_or_interrupt_recording(string bad)
+    {
+        await using var recorder = Recorder(keptBytes: 16);
+        recorder.Begin(1);
+        Feed(recorder, 1);
+        using var frame = JsonDocument.Parse(bad);
+        recorder.Keep(frame.RootElement);
+        Feed(recorder, 2);
+        var pick = recorder.Pick(1, null, null, null);
+        Assert.Equal(2, pick.Jpegs.Count);
+        Assert.Contains("at game times 1.00, 2.00 s", pick.Text);
+    }
+
+    [Fact]
+    public async Task An_overflowing_game_time_is_unknown()
+    {
+        await using var recorder = Recorder();
+        recorder.Begin(1);
+        using var frame = JsonDocument.Parse("""{"t":1e999,"jpeg":"YQ=="}""");
+        recorder.Keep(frame.RootElement);
+        Assert.Contains("at game times ? s", recorder.Pick(1, null, null, null).Text);
+        Assert.Empty(recorder.Pick(1, 0, null, null).Jpegs);
+    }
+
+    [Fact]
+    public async Task Even_tiny_pictures_are_kept_in_a_bounded_window()
+    {
+        await using var recorder = Recorder();
+        recorder.Begin(1);
+        Feed(recorder, 1);
+        using var frame = JsonDocument.Parse("""{"t":2,"jpeg":"YQ=="}""");
+        for (var i = 0; i < 72_000; i++)
+            recorder.Keep(frame.RootElement);
+        Assert.Empty(recorder.Pick(1, 1, 1, null).Jpegs);
+        Assert.Contains("frames of 72000", recorder.Pick(1, null, null, null).Text);
+    }
+
+    [Fact]
+    public async Task One_oversized_picture_cannot_fill_the_window_or_exceed_the_answer_budget()
+    {
+        await using var recorder = Recorder(keptBytes: 2_250_000);
+        recorder.Begin(1);
+        Feed(recorder, 1, 2_250_000);
+        Feed(recorder, 2, 2_250_001);
+        var only = Assert.Single(recorder.Pick(1, null, null, null).Jpegs);
+        Assert.Equal(3_000_000, Convert.ToBase64String(only).Length);
+        Assert.Empty(recorder.Pick(1, 2, 2, null).Jpegs);
+    }
+
+    [Fact]
+    public async Task A_bad_recording_explains_why_the_run_has_no_pictures()
+    {
+        await using var recorder = Recorder();
+        recorder.Begin(1);
+        Feed(recorder, 1, 2_250_001);
+        recorder.End(1);
+        recorder.Begin(2);
+        Assert.Contains("invalid or oversized pictures", recorder.Pick(1, null, null, null).Text);
+        Assert.Contains("no picture came", recorder.Pick(2, null, null, null).Text);
+        recorder.End(2);
+        recorder.Begin(3);
+        using var invalid = JsonDocument.Parse("""{"wall":1e999,"jpeg":"YQ=="}""");
+        recorder.Keep(invalid.RootElement);
+        Assert.Contains("invalid or oversized pictures", recorder.Pick(3, 1, 2, null).Text);
+        Assert.Contains("no picture came", recorder.Pick(2, null, null, null).Text);
+        recorder.Forget(3);
+        recorder.Begin(3);
+        Assert.Contains("no picture came", recorder.Pick(3, null, null, null).Text);
+    }
+
+    [Fact]
+    public async Task A_json_escape_does_not_make_a_full_size_picture_too_large()
+    {
+        await using var recorder = Recorder();
+        recorder.Begin(1);
+        using var picture = JsonDocument.Parse("""{"jpeg":"\u002B""" + new string('A', 2_999_999) + "\"}");
+        recorder.Keep(picture.RootElement);
+        var only = Assert.Single(recorder.Pick(1, null, null, null).Jpegs);
+        Assert.Equal(2_250_000, only.Length);
+        Assert.Equal(248, only[0]);
+    }
+
+    [Fact]
+    public async Task The_image_budget_includes_the_padding_of_each_picture()
+    {
+        await using var recorder = Recorder();
+        recorder.Begin(1);
+        Feed(recorder, 1, 1_125_001);
+        Feed(recorder, 2, 1_124_999);
+        Feed(recorder, 3, 1_125_000);
+        Assert.Single(recorder.Pick(1, 1, 2, 2).Jpegs);
+        var exact = recorder.Pick(1, 2, 3, 2);
+        Assert.Equal(2, exact.Jpegs.Count);
+        Assert.Equal(3_000_000, exact.Jpegs.Sum(jpeg => Convert.ToBase64String(jpeg).Length));
+    }
+
     [Fact]
     public async Task Spreads_the_count_over_the_episode()
     {
@@ -1244,6 +1352,142 @@ public class FramesRelayTests
         Assert.Equal(new byte[] { 2 }, Assert.Single(answers[0]!.Images));
         Assert.Equal(new byte[] { 1 }, Assert.Single(answers[1]!.Images));
         Assert.Null(await FramesRelay.AskAsync(folder, new JsonObject(), default));
+    }
+
+    [Theory]
+    [InlineData(65536, true)]
+    [InlineData(65537, false)]
+    [InlineData(131072, false)]
+    public async Task The_relay_counts_the_last_chunk_of_a_request_before_its_newline(int bytes, bool fits)
+    {
+        var folder = Folder();
+        var calls = 0;
+        await using var relay = FramesRelay.Serve(folder, FrameRun, _ =>
+        {
+            Interlocked.Increment(ref calls);
+            return Task.FromResult(ToolResult.Say("served"));
+        });
+        using var limit = new CancellationTokenSource(Patience);
+        await using var pipe = new NamedPipeClientStream(".", Name(folder), PipeDirection.InOut,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        await pipe.ConnectAsync(limit.Token);
+        var request = new JsonObject { ["frame_run"] = FrameRun }.ToJsonString().PadRight(bytes);
+        string? reply;
+        try
+        {
+            await pipe.WriteAsync(Encoding.UTF8.GetBytes(request + "\n"), limit.Token);
+            using var reader = new StreamReader(pipe);
+            reply = await reader.ReadLineAsync(limit.Token);
+        }
+        catch (IOException) when (!fits)
+        {
+            reply = null;
+        }
+        Assert.Equal(fits, reply?.Contains("served") == true);
+        Assert.Equal(fits ? 1 : 0, calls);
+        Assert.Equal("served", (await Ask(folder, []))!.Text);
+    }
+
+    [Fact]
+    public async Task The_relay_keeps_argument_names_case_sensitive()
+    {
+        var folder = Folder();
+        await using var relay = FramesRelay.Serve(folder, FrameRun,
+            args => Task.FromResult(ToolResult.Say(args["count"]?.ToString() ?? "default")));
+        Assert.Equal("default", (await Ask(folder, new JsonObject { ["Count"] = 8 }))?.Text);
+        Assert.Equal("5", (await Ask(folder, new JsonObject { ["count"] = 5, ["Count"] = 8 }))?.Text);
+        Assert.Equal("default", (await Ask(folder, []))?.Text);
+    }
+
+    [Fact]
+    public async Task A_duplicate_key_cannot_end_the_relay()
+    {
+        var folder = Folder();
+        await using var relay = FramesRelay.Serve(folder, FrameRun, _ => Task.FromResult(ToolResult.Say("served")));
+        using var limit = new CancellationTokenSource(Patience);
+        await using var pipe = new NamedPipeClientStream(".", Name(folder), PipeDirection.InOut,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        await pipe.ConnectAsync(limit.Token);
+        var request = $$"""{"frame_run":"{{FrameRun}}","count":2,"count":3}""";
+        await pipe.WriteAsync(Encoding.UTF8.GetBytes(request + "\n"), limit.Token);
+        using var reader = new StreamReader(pipe);
+        Assert.Null(await reader.ReadLineAsync(limit.Token));
+        Assert.Equal("served", (await Ask(folder, []))!.Text);
+    }
+
+    [Fact]
+    public async Task The_caller_explains_an_oversized_request_without_sending_it()
+    {
+        var folder = Folder();
+        var calls = 0;
+        await using var relay = FramesRelay.Serve(folder, FrameRun, _ =>
+        {
+            Interlocked.Increment(ref calls);
+            return Task.FromResult(ToolResult.Say("served"));
+        });
+        var result = await Ask(folder, new JsonObject { ["extra"] = new string('a', 65536) });
+        Assert.NotNull(result);
+        Assert.True(result.Error);
+        Assert.Contains("too large", result.Text);
+        Assert.Equal(0, calls);
+        Assert.Equal("served", (await Ask(folder, []))!.Text);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task The_answer_limit_allows_exactly_eight_mib_and_the_next_call_still_works(int extra)
+    {
+        var folder = Folder();
+        var calls = 0;
+        var overhead = JsonSerializer.SerializeToUtf8Bytes(ToolResult.Say(""), JsonSerializerOptions.Web).Length;
+        var text = new string('a', (8 << 20) - overhead + extra);
+        await using var relay = FramesRelay.Serve(folder, FrameRun, _ => Task.FromResult(
+            Interlocked.Increment(ref calls) == 1 ? ToolResult.Say(text) : ToolResult.Say("served")));
+        var first = await Ask(folder, []);
+        if (extra == 0)
+            Assert.Equal(text, first?.Text);
+        else
+            Assert.Null(first);
+        Assert.Equal("served", (await Ask(folder, []))!.Text);
+    }
+
+    [Fact]
+    public async Task Incomplete_or_excessive_image_results_are_refused()
+    {
+        var folder = Folder();
+        ToolResult[] bad = [new(null!, []), new("no list", null!), new("no picture", [null!]),
+            new("too many", Enumerable.Repeat(new byte[] { 1 }, FrameRecorder.MaxFrames + 1).ToArray())];
+        var calls = 0;
+        await using var relay = FramesRelay.Serve(folder, FrameRun, _ =>
+            Task.FromResult(calls < bad.Length ? bad[calls++] : ToolResult.Say("served")));
+        foreach (var _ in bad)
+            Assert.Null(await Ask(folder, []));
+        Assert.Equal("served", (await Ask(folder, []))!.Text);
+    }
+
+    [Fact]
+    public async Task A_relayed_frame_reaches_the_agent_as_one_base64_image()
+    {
+        var folder = Folder();
+        byte[] jpeg = [0xfb, 0xef, 0xff, 0x02];
+        await using var relay = FramesRelay.Serve(folder, FrameRun, _ => Task.FromResult(new ToolResult("one frame", [jpeg])));
+        var output = new LineOutput();
+        await using var server = new McpServer(output) { WorkingFolder = folder };
+        var call = new JsonObject
+        {
+            ["jsonrpc"] = "2.0", ["id"] = 1, ["method"] = "tools/call",
+            ["params"] = new JsonObject { ["name"] = "frames", ["arguments"] = new JsonObject { ["frame_run"] = FrameRun } },
+        };
+        await server.ServeAsync(new StringReader(call.ToJsonString()));
+        var result = (await output.Answer(1).WaitAsync(Patience))["result"]!;
+        Assert.False(result["isError"]!.GetValue<bool>());
+        var content = result["content"]!.AsArray();
+        Assert.Equal(2, content.Count);
+        Assert.Equal("one frame", content[0]!["text"]!.GetValue<string>());
+        Assert.Equal("image", content[1]!["type"]!.GetValue<string>());
+        Assert.Equal("image/jpeg", content[1]!["mimeType"]!.GetValue<string>());
+        Assert.Equal(Convert.ToBase64String(jpeg), content[1]!["data"]!.GetValue<string>());
     }
 
     [Fact]

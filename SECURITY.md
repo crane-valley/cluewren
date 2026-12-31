@@ -34,7 +34,7 @@ There is no service level agreement. The report is acknowledged and handled thro
 - The bridge listens on 127.0.0.1 on an OS-assigned port. It refuses non-loopback connections and connections carrying an Origin header. No plugin's WebSocket client follows an HTTP redirect; Unreal's socket also sends no credentials or cookies.
 - The coding agent talks to its own provider directly. Game frames reach the agent's model through the frame-describer subagent when checking visual appearance.
 - Cluewren contains no upload, telemetry, account, sign-in, or billing code.
-- Frames are kept only in the cluewren process memory (the last 160 MiB) and are never written to disk by Cluewren.
+- Cluewren keeps frames only in process memory and never writes them to disk. It drops the oldest frames to stay within both limits of 160 MiB of JPEG data and 72,000 frames.
 - API keys are never sent to the engine plugin, logs, or run records. The plain child fallback receives no keys in its environment.
 
 ### Which editor a run takes and how it is decided
