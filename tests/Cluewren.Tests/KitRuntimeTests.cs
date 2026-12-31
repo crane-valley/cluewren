@@ -19,7 +19,8 @@ public abstract class TempTests : IDisposable
     protected static IEnumerable<JsonElement> OfKind(string path, string kind) =>
         Events(path).Where(e => e.GetProperty("kind").GetString() == kind);
 
-    protected static Game Looking(IGameLink link) => new(link) { Look = new LookScale { X = 0.1, Y = 0.1 } };
+    protected static Game Looking(IGameLink link, IClock? clock = null) =>
+        new(link, clock) { Look = new LookScale { X = 0.1, Y = 0.1 } };
 
     public static Executor Ticks(int n) => async (game, _) =>
     {
@@ -790,11 +791,17 @@ public class KitRuntimeTests : TempTests
         }
     }
 
+    static Game Simulated(FakeLink link)
+    {
+        link.Clock = new VirtualClock();
+        return Looking(link, link.Clock);
+    }
+
     [Fact]
     public async Task Look_at_and_walk_to_work_when_every_read_takes_a_frame()
     {
-        var link = new SlowFrameLink { Clock = new VirtualClock() };
-        var game = new Game(link, link.Clock) { Look = new LookScale { X = 0.1, Y = 0.1 } };
+        var link = new SlowFrameLink();
+        var game = Simulated(link);
         var r = await Drive(game, ct => Control.LookAt(game, new Vec(0, 3000, 100), tolerance: 1.5, timeout: 0.6, ct: ct));
         Assert.True(r.Ok, r.ToString());
         var target = new Vec(1200, 3000, 100);
@@ -908,7 +915,7 @@ public class KitRuntimeTests : TempTests
     public async Task Walk_to_a_higher_goal_goes_by_a_way_up_it_sees()
     {
         var link = new RampLink();
-        var game = Looking(link);
+        var game = Simulated(link);
         var r = await Drive(game, ct => Control.WalkTo(game, new Vec(600, 800, 400), within: 100, timeout: 30, ct: ct), 40);
         Assert.True(r.Ok, r.ToString());
         Assert.True(link.Path.Min(p => p.Dist2d(new Vec(600, -400))) < 120);
@@ -919,7 +926,7 @@ public class KitRuntimeTests : TempTests
     public async Task Walk_to_without_ways_up_walks_straight()
     {
         var link = new RampLink(ways: false);
-        var game = Looking(link);
+        var game = Simulated(link);
         var r = await Drive(game, ct => Control.WalkTo(game, new Vec(600, 800, 400), within: 100, timeout: 30, ct: ct), 40);
         Assert.True(r.Ok, r.ToString());
         Assert.True(link.Path.Min(p => p.Dist2d(new Vec(600, -400))) > 300);
@@ -929,7 +936,7 @@ public class KitRuntimeTests : TempTests
     public async Task Look_at_puts_a_third_person_crosshair_on_a_small_thing_below()
     {
         var link = new BoomLink { Crate = new Vec(220, 0, 10) };
-        var game = Looking(link);
+        var game = Simulated(link);
         var r = await Drive(game, ct => Control.LookAt(game, FakeLink.CratePath, timeout: 1.5, ct: ct), 10);
         Assert.True(r.Ok, r.ToString());
         var (right, up) = await game.AimError(link.Crate);
@@ -941,7 +948,7 @@ public class KitRuntimeTests : TempTests
     public async Task Walk_to_lets_go_early_by_the_slide_it_measured()
     {
         var link = new BoomLink();
-        var game = Looking(link);
+        var game = Simulated(link);
         var ends = new List<double>();
         foreach (var target in new[] { new Vec(1500, 0, 100), new Vec(1500, 1500, 100), new Vec(0, 1500, 100) })
         {
