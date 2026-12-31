@@ -1,5 +1,5 @@
-using System.Globalization;
 using System.Text;
+using Cluewren;
 using Cluewren.Bridge;
 using Cluewren.Decisions;
 using Cluewren.Kit;
@@ -12,10 +12,12 @@ const string Usage = """
       cluewren connect claude|codex [--remove]   set up your own agent to use Cluewren
       cluewren connect codex --approve-tools     the same, and Codex calls Cluewren's tools without asking
       cluewren mcp                               the MCP server your agent starts
-      cluewren run <run folder> [seconds] [--project <folder>]
+      cluewren run <run folder> [seconds] [--project <folder>] [--connect-timeout-seconds <n>]
                                                  play <run folder>/harness.cs once, without an agent, in the
                                                  editor or built game of <folder> (default: this folder, inside
                                                  or around it)
+                                                 play for 30 seconds by default (limited to 5 through 360)
+                                                 optional connection limit of 1 to 4294967 whole seconds
       cluewren test [--project <folder>] [--list | [--case <id>] [--repeat <n>]
                     [--suite-timeout-seconds <n>] [--plan | [--expect-plan <sha256>] [--junit <new absolute file>]]]
                                                  run checked-in Unity tests on Windows 11 x64
@@ -40,27 +42,18 @@ switch (args.FirstOrDefault())
     case "describer":
         Console.WriteLine(Connect.DescriberInstructions());
         return 0;
-    case "run" when args.Length >= 2:
-        return await RunHarness();
-    case "test":
-        using (var stop = new CancellationTokenSource())
-        {
-            void Cancel(object? sender, ConsoleCancelEventArgs e)
-            {
-                e.Cancel = true;
-                if (stop.IsCancellationRequested) return;
-                try { stop.Cancel(); }
-                catch (ObjectDisposedException) { }
-            }
-            Console.CancelKeyPress += Cancel;
-            try { return await TestCommand.Run(args[1..], Console.Out, Console.Error, stop.Token); }
-            finally { Console.CancelKeyPress -= Cancel; }
-        }
-    case "--version":
-        Console.WriteLine($"cluewren {McpServer.Version}");
-        return 0;
+    case "run" when args.Length == 2 && args[1] is "--help" or "-h":
     case "--help" or "-h":
         Console.WriteLine(Usage);
+        return 0;
+    case "run" when args.Length >= 2:
+        if (SandboxSetting() is not { } sandbox)
+            return 2;
+        return await WithCancellation(ct => RunCommand.RunAsync(args[1..], sandbox, Rendezvous.DefaultFolder, ct));
+    case "test":
+        return await WithCancellation(ct => TestCommand.Run(args[1..], Console.Out, Console.Error, ct));
+    case "--version":
+        Console.WriteLine($"cluewren {McpServer.Version}");
         return 0;
     default:
         Console.Error.WriteLine(Usage);
@@ -88,81 +81,101 @@ static async Task<int> ServeMcp()
     return 0;
 }
 
-async Task<int> RunHarness()
+static async Task<int> WithCancellation(Func<CancellationToken, Task<int>> action)
 {
-    if (SandboxSetting() is not { } sandbox)
-        return 2;
-    var positional = new List<string>();
-    string? project = null;
-    for (var i = 1; i < args.Length; i++)
-    {
-        if (args[i] != "--project")
-            positional.Add(args[i]);
-        else if (i + 1 < args.Length)
-            project = args[++i];
-        else
-            project = "";
-    }
-    if (positional.Count == 0)
-    {
-        Console.Error.WriteLine(Usage);
-        return 2;
-    }
-    if (project is not null && (!ProjectScope.IsLocalPath(project) || !Directory.Exists(project)))
-    {
-        Console.Error.WriteLine($"--project needs the game project's folder as a full local path: \"{project}\" isn't one.");
-        return 2;
-    }
-    var scope = project is null ? ProjectScope.Related(Environment.CurrentDirectory) : ProjectScope.ExactlyAt(project);
-    var seconds = positional.Count > 1 && double.TryParse(positional[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
-        ? parsed : 30;
-    using var cancel = new CancellationTokenSource();
-    Console.CancelKeyPress += (_, e) =>
+    using var stop = new CancellationTokenSource();
+    void Cancel(object? sender, ConsoleCancelEventArgs e)
     {
         e.Cancel = true;
-        cancel.Cancel();
-    };
-
-    var secret = Handshake.NewSecret();
-    await using var server = await BridgeServer.StartAsync(secret, scope);
-    server.Refusing += refusal => Console.WriteLine($"Refused an editor: {refusal}");
-    Invitation? invitation = null;
-    try
-    {
-        Console.WriteLine($"Looking for an editor or a built game whose project is {scope.Described}");
-        var chosen = await Rendezvous.ChooseAsync(Rendezvous.DefaultFolder, scope, BridgeServer.Protocol, Console.WriteLine,
-            cancel.Token);
-        server.Expect(ProjectScope.ExactlyThe(chosen.Folder));
-        var editor = chosen.Editor;
-        invitation = Rendezvous.Invite(Rendezvous.DefaultFolder, editor, server.Url, secret, BridgeServer.Protocol);
-        Console.WriteLine($"Invited the {invitation.Editor.Kind} of {invitation.Editor.ProjectDir} ({invitation.Editor.Engine}) to {server.Url}");
-        var link = await server.NextLinkAsync(cancel.Token);
-        return await Cluewren.RunCommand.PlayAsync(link, positional[0], seconds, sandbox, cancel.Token);
+        if (stop.IsCancellationRequested) return;
+        try { stop.Cancel(); }
+        catch (ObjectDisposedException) { }
     }
-    catch (RendezvousException) when (cancel.IsCancellationRequested)
-    {
-        return 130;
-    }
-    catch (RendezvousException e)
-    {
-        Console.Error.WriteLine($"The run didn't start: {e.Message}");
-        return 1;
-    }
-    catch (OperationCanceledException)
-    {
-        return 130;
-    }
-    finally
-    {
-        if (invitation is not null)
-            Rendezvous.Withdraw(invitation.Path, invitation.Invite);
-    }
+    Console.CancelKeyPress += Cancel;
+    try { return await action(stop.Token); }
+    finally { Console.CancelKeyPress -= Cancel; }
 }
 
 namespace Cluewren
 {
     public static class RunCommand
     {
+        public static async Task<int> RunAsync(string[] args, SandboxMode sandbox, string rendezvousFolder, CancellationToken ct)
+        {
+            RunOptions options;
+            try { options = RunOptions.Parse(args); }
+            catch (ArgumentException e)
+            {
+                Console.Error.WriteLine(e.Message);
+                return 2;
+            }
+            if (!File.Exists(Path.Combine(options.Folder, "harness.cs")))
+            {
+                Console.Error.WriteLine("Give the run folder that contains harness.cs.");
+                return 2;
+            }
+
+            var secret = Handshake.NewSecret();
+            var scope = options.Project is null
+                ? ProjectScope.Related(Environment.CurrentDirectory)
+                : ProjectScope.ExactlyAt(options.Project);
+            await using var server = await BridgeServer.StartAsync(secret, scope);
+            server.Refusing += refusal => Console.WriteLine($"Refused an editor: {refusal}");
+            Invitation? invitation = null;
+            try
+            {
+                var link = await ConnectAsync();
+                return await PlayAsync(link, options.Folder, options.Seconds, sandbox, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                return 130;
+            }
+            catch (RendezvousException) when (ct.IsCancellationRequested)
+            {
+                return 130;
+            }
+            catch (RendezvousException e)
+            {
+                Console.Error.WriteLine($"The run didn't start: {e.Message}");
+                return 1;
+            }
+            finally
+            {
+                if (invitation is not null)
+                    Rendezvous.Withdraw(invitation.Path, invitation.Invite);
+            }
+
+            async Task<BridgeLink> ConnectAsync()
+            {
+                using var connecting = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                if (options.ConnectTimeout is { } wait)
+                    connecting.CancelAfter(wait);
+                try
+                {
+                    Console.WriteLine($"Looking for an editor or a built game whose project is {scope.Described}");
+                    var chosen = await Rendezvous.ChooseAsync(rendezvousFolder, scope, BridgeServer.Protocol,
+                        Console.WriteLine, connecting.Token);
+                    server.Expect(ProjectScope.ExactlyThe(chosen.Folder));
+                    connecting.Token.ThrowIfCancellationRequested();
+                    var editor = chosen.Editor;
+                    invitation = Rendezvous.Invite(rendezvousFolder, editor, server.Url, secret, BridgeServer.Protocol);
+                    Console.WriteLine($"Invited the {editor.Kind} of {editor.ProjectDir} ({editor.Engine}) to {server.Url}");
+                    var link = await server.NextLinkAsync(connecting.Token);
+                    connecting.Token.ThrowIfCancellationRequested();
+                    return link;
+                }
+                catch (Exception e) when (connecting.IsCancellationRequested && !ct.IsCancellationRequested
+                    && e is RendezvousException or OperationCanceledException)
+                {
+                    var stage = invitation is null
+                        ? "find a matching editor or built game"
+                        : "connect to the invited editor or built game";
+                    throw new RendezvousException($"Cluewren could not {stage} within {options.ConnectTimeout?.TotalSeconds:0} s.");
+                }
+            }
+        }
+
         public static async Task<int> PlayAsync(BridgeLink link, string runFolder, double seconds, SandboxMode sandbox,
             CancellationToken ct)
         {

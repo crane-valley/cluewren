@@ -100,10 +100,22 @@ This requires the .NET 10 SDK. The binary is `src/Cluewren/bin/Release/net10.0/c
 - `cluewren connect claude|codex [--remove]`: set up your agent (`--remove` takes it out)
 - `cluewren connect codex --approve-tools`: set up Codex and write `default_tools_approval_mode = "approve"` so Codex calls Cluewren's tools without asking
 - `cluewren mcp`: the MCP server your agent starts
-- `cluewren run <run folder> [seconds] [--project <folder>]`: play `<run folder>/harness.cs` once, without an agent (default 30 seconds; `--project` specifies the game project folder). It prints the result and leaves the traces in `<run folder>/work`; it writes no `report.json`, which only an agent's run has
+- `cluewren run <run folder> [seconds] [--project <folder>] [--connect-timeout-seconds <n>]` plays `<run folder>/harness.cs` once without an agent. It prints the result and leaves traces in `<run folder>/work`. Only an agent's run writes `report.json`.
 - [`cluewren test`](docs/REGRESSION.md) (preview) lists, selects or repeats saved checks in a dedicated Unity 6 editor and returns a build result.
 - `cluewren --version`: this build's version
 - `cluewren --help`: the usage text
+
+### Play a harness once
+
+Put `harness.cs` in the run folder first. Use `--project` with the full local path of the game project to select it exactly. For example, the following command allows 15 seconds to find the game and connect, then plays for up to 45 seconds.
+
+```powershell
+cluewren run .\checks\lobby 45 --project D:\Games\Sample --connect-timeout-seconds 15
+```
+
+By default the command waits until a game connects or you press Ctrl+C. For a timeout, give a whole number of seconds from 1 to 4,294,967. Play time defaults to 30 seconds. Cluewren adjusts positive play times below 5 seconds to 5 and times above 360 to 360.
+
+Invalid arguments or a missing `harness.cs` return exit code 2 before the command looks for a game. A connection timeout returns 1. Pressing Ctrl+C to cancel returns 130.
 
 ## Environment variables
 

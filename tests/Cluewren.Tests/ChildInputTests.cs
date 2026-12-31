@@ -384,22 +384,22 @@ public sealed class ChildInputTests : IDisposable
     public async Task A_cancel_at_the_delivery_of_a_reply_gives_the_value_or_the_cancellation_only()
     {
         var child = new ScriptedChild();
-        CancellationTokenSource? cancel = null;
-        var armed = 0;
-        child.Out.Reading = _ =>
-        {
-            if (Interlocked.Exchange(ref armed, 0) == 1)
-                cancel!.Cancel();
-        };
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        child.Out.Reading = _ => reading.TrySetResult();
         using var session = Start(child, new RecordingLink());
+        await reading.Task.WaitAsync(Patience);
         var (answered, cancelled) = (0, 0);
         for (var i = 0; i < 40; i++)
         {
             using var source = new CancellationTokenSource();
-            cancel = source;
             var call = session.Call("ping", null, 30, source.Token);
             var id = await CallId(child);
-            Volatile.Write(ref armed, 1);
+            var delivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            child.Out.Reading = _ =>
+            {
+                source.Cancel();
+                delivered.TrySetResult();
+            };
             child.Out.Write(Reply(id));
             try
             {
@@ -410,7 +410,9 @@ public sealed class ChildInputTests : IDisposable
             {
                 cancelled++;
             }
+            await delivered.Task.WaitAsync(Patience);
         }
+        child.Out.Reading = null;
         Assert.Equal(40, answered + cancelled);
         Assert.Equal("pong", await Ping(session, child));
     }

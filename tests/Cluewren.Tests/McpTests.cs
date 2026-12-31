@@ -178,6 +178,8 @@ public class McpServerTests
     [Theory]
     [InlineData("--version", 0, null)]
     [InlineData("--help", 0, null)]
+    [InlineData("run|--help", 0, null)]
+    [InlineData("run|-h", 0, null)]
     [InlineData("-h", 0, null)]
     [InlineData("", 2, null)]
     [InlineData("serve", 2, null)]
