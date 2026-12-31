@@ -1332,11 +1332,8 @@ public class FramesRelayTests
                 Directory.Delete(link);
             }
             var sensitive = Directory.CreateDirectory(Path.Combine(root, "Sensitive")).FullName;
-            if (await ProjectBindingTests.RunAsync("fsutil.exe", "file", "setCaseSensitiveInfo", sensitive, "enable") != 0)
-                return;
-            var upper = Directory.CreateDirectory(Path.Combine(sensitive, "Foo")).FullName;
-            var lower = Directory.CreateDirectory(Path.Combine(sensitive, "foo")).FullName;
-            Assert.NotEqual(Name(upper), Name(lower));
+            if (await ProjectBindingTests.CreateCasePairAsync(sensitive) is { } pair)
+                Assert.NotEqual(Name(pair.Upper), Name(pair.Lower));
         }
         finally
         {

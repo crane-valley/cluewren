@@ -2,6 +2,9 @@ using System.Diagnostics;
 using System.IO.Pipes;
 using System.Net.WebSockets;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -274,15 +277,12 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
     {
         if (!OperatingSystem.IsWindows())
             return;
-        var parent = Folder("Sensitive");
-        var made = await RunAsync("fsutil.exe", "file", "setCaseSensitiveInfo", parent, "enable");
-        if (made != 0)
+        if (await CreateCasePairAsync(Folder("Sensitive")) is not { } pair)
         {
-            output.WriteLine($"Skipped: fsutil can't make a case-sensitive folder on this machine (exit {made}).");
+            output.WriteLine("Skipped: fsutil can't make a case-sensitive folder on this machine.");
             return;
         }
-        var upper = Folder(@"Sensitive\Foo");
-        var lower = Folder(@"Sensitive\foo");
+        var (upper, lower) = pair;
         using (var scope = ProjectScope.ExactlyAt(upper))
             Assert.Null(scope.Admit(lower));
         await using var server = await BridgeServer.StartAsync(Secret, ProjectScope.Related(upper));
@@ -846,6 +846,25 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         var name = "cluewren-test-" + Guid.NewGuid().ToString("N");
         var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
         return (pipe, pipe.WaitForConnectionAsync(), $@"\\.\pipe\{name}");
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal static async Task<(string Upper, string Lower)?> CreateCasePairAsync(string parent)
+    {
+        var folder = new DirectoryInfo(parent);
+        var acl = folder.GetAccessControl();
+        using var identity = WindowsIdentity.GetCurrent();
+        // The common Modify grant omits DeleteSubdirectoriesAndFiles, which fsutil also needs.
+        const FileSystemRights rights = FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.WriteAttributes |
+            FileSystemRights.CreateFiles | FileSystemRights.CreateDirectories;
+        acl.AddAccessRule(new FileSystemAccessRule(identity.User!, rights, AccessControlType.Allow));
+        folder.SetAccessControl(acl);
+        if (await RunAsync("fsutil.exe", "file", "setCaseSensitiveInfo", parent, "enable") != 0)
+            return null;
+        var upper = Directory.CreateDirectory(Path.Combine(parent, "Foo")).FullName;
+        var lower = Directory.CreateDirectory(Path.Combine(parent, "foo")).FullName;
+        Assert.Equal(new[] { "Foo", "foo" }, folder.EnumerateDirectories().Select(d => d.Name).Order(StringComparer.Ordinal));
+        return (upper, lower);
     }
 
     internal static async Task<int> RunAsync(string file, params string[] arguments)

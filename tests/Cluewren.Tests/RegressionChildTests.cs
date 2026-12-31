@@ -139,6 +139,9 @@ public sealed class RegressionChildTests : IDisposable
             path = Path.Combine(path, new string('x', 150), new string('y', 140));
         var info = Directory.CreateDirectory(path);
         var acl = info.GetAccessControl();
+        // The package grant only gives the child rights the user also holds.
+        using var identity = WindowsIdentity.GetCurrent();
+        acl.AddAccessRule(new FileSystemAccessRule(identity.User!, right, AccessControlType.Allow));
         acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier("S-1-15-2-1"), right, AccessControlType.Allow));
         info.SetAccessControl(acl);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
