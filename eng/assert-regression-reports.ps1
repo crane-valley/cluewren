@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $Report,
-    [Parameter(Mandatory)][string] $Xml,
+    [Parameter(Mandatory, ParameterSetName='Path')][string] $Xml,
+    [Parameter(Mandatory, ParameterSetName='Locked')][IO.FileStream] $LockedXml,
     [Parameter(Mandatory)][string] $RunId,
     [Parameter(Mandatory)][int] $ExitCode,
     [ValidateNotNullOrEmpty()][string] $ExpectedProject,
@@ -26,21 +27,42 @@ if ($json.attempts.Count % $Repeat -ne 0 -or
     throw 'Unexpected attempt count in results.json.'
 }
 
+if ($LockedXml -and !$json.Contains('junitSha256')) {
+    throw 'Missing JUnit digest. Use the script from the same revision as the CLI.'
+}
+$file = $LockedXml ?? [IO.File]::OpenRead((Resolve-Path -LiteralPath $Xml).Path)
+try {
+    if ($file.Length -gt 128KB) { throw 'JUnit exceeds the size limit for 100 attempts.' }
+    $file.Position = 0
+    $bytes = [byte[]]::new($file.Length)
+    $file.ReadExactly($bytes, 0, $bytes.Length)
+}
+finally { if (!$LockedXml) { $file.Dispose() } }
+if ($json.Contains('junitSha256')) {
+    $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+    if ($json.junitSha256 -isnot [string] -or !$digest.Equals($json.junitSha256, [StringComparison]::Ordinal)) {
+        throw 'JUnit does not match the file recorded by the CLI.'
+    }
+}
+
 $settings = [Xml.XmlReaderSettings]::new()
 $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
 $settings.XmlResolver = $null
+$settings.CloseInput = $true
 $document = [Xml.XmlDocument]::new()
 $document.XmlResolver = $null
-$reader = [Xml.XmlReader]::Create((Resolve-Path -LiteralPath $Xml).Path, $settings)
+$reader = [Xml.XmlReader]::Create([IO.MemoryStream]::new($bytes, $false), $settings)
 try { $document.Load($reader) }
 finally { $reader.Dispose() }
-$suite = $document.DocumentElement
+$suite = $document.get_DocumentElement()
 $entries = @($suite.SelectNodes('testcase'))
 $hasSuiteError = $json.suiteErrors.Count -gt 0 -or $json.interrupted -or
     $json.counts.notRun -eq $json.attempts.Count
-if ($suite.LocalName -cne 'testsuite' -or $suite.NamespaceURI -or $document.ChildNodes.Count -gt 2 -or $suite.GetAttribute('name') -cne 'Cluewren' -or
-    $suite.ChildNodes.Count -ne $entries.Count -or $entries.Count -ne $json.attempts.Count + [int]$hasSuiteError -or
-    $suite.GetAttribute('tests') -cne [string]$entries.Count) { throw 'JUnit has an unexpected set of tests.' }
+if ($document.get_ChildNodes().Count -ne (1 + [int]($document.get_FirstChild() -is [Xml.XmlDeclaration])) -or
+    !$suite.get_LocalName().Equals('testsuite') -or $suite.get_NamespaceURI() -or $suite.get_Attributes().Count -ne 5 -or
+    !$suite.GetAttribute('name').Equals('Cluewren') -or
+    $suite.get_ChildNodes().Count -ne $entries.Count -or $entries.Count -ne $json.attempts.Count + [int]$hasSuiteError -or
+    !$suite.GetAttribute('tests').Equals([string]$entries.Count)) { throw 'JUnit has an unexpected set of tests.' }
 
 $statuses = @{ passed = ''; failed = 'failure'; inconclusive = 'error'; error = 'error'
     cancelled = 'error'; notRun = 'skipped' }
@@ -55,23 +77,34 @@ for ($i = 0; $i -lt $entries.Count; $i++) {
         $name = "$($attempt.caseId)#$($attempt.number)"
         $kind = $statuses[$attempt.status]
         $reason = $attempt.reason
+        $seconds = $attempt.seconds
+        if ($attempt.status -ceq 'notRun') {
+            if ($null -ne $seconds) { throw 'An unstarted attempt has a duration.' }
+            $seconds = 0
+        }
+        elseif (($seconds -isnot [double] -and $seconds -isnot [long]) -or
+            ![double]::IsFinite($seconds) -or [double]::IsNegative($seconds)) { throw 'Invalid attempt duration.' }
     }
     else {
         $name = '__suite__'
         $kind = 'error'
+        $seconds = 0
         $reason = if ($json.suiteErrors.Count) { $json.suiteErrors[0] }
             elseif ($json.interrupted) { 'cancelled' } else { 'invalid_result' }
     }
-    if ($node.GetAttribute('name') -cne $name -or
-        $node.NamespaceURI -or $node.GetAttribute('classname') -cne 'Cluewren' -or $node.GetAttribute('time') -notmatch '\A[0-9]+\.[0-9]{6}\z' -or
-        $node.ChildNodes.Count -ne [int][bool]$kind -or
-        ($kind -and ($node.FirstChild.LocalName -cne $kind -or $node.FirstChild.NamespaceURI -or $node.FirstChild.HasChildNodes -or
-            $node.FirstChild.GetAttribute('type') -cne $reason -or $node.FirstChild.GetAttribute('message') -cne $reason))) {
+    $time = ([double]$seconds).ToString('0.000000', [Globalization.CultureInfo]::InvariantCulture)
+    $outcome = $node.get_FirstChild()
+    if ($node.get_Attributes().Count -ne 3 -or !$node.GetAttribute('name').Equals($name) -or
+        $node.get_NamespaceURI() -or !$node.GetAttribute('classname').Equals('Cluewren') -or !$node.GetAttribute('time').Equals($time) -or
+        $node.get_ChildNodes().Count -ne [int][bool]$kind -or
+        ($kind -and ($outcome -isnot [Xml.XmlElement] -or $outcome.get_Attributes().Count -ne 2 -or
+            !$outcome.get_LocalName().Equals($kind) -or $outcome.get_NamespaceURI() -or $outcome.get_HasChildNodes() -or
+            !$outcome.GetAttribute('type').Equals($reason) -or !$outcome.GetAttribute('message').Equals($reason)))) {
         throw "JUnit disagrees with results.json for $name."
     }
 }
 foreach ($pair in @(@('failures','failure'), @('errors','error'), @('skipped','skipped'))) {
-    if ($suite.GetAttribute($pair[0]) -cne [string]$suite.SelectNodes("testcase/$($pair[1])").Count) {
+    if (!$suite.GetAttribute($pair[0]).Equals([string]$suite.SelectNodes("testcase/$($pair[1])").Count)) {
         throw "Unexpected JUnit count for $($pair[0])."
     }
 }

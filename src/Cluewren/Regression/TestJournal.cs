@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Xml;
 using Cluewren.Bridge;
@@ -69,6 +70,7 @@ public sealed class TestJournal(TestPlan plan, SuiteFiles files, string project,
     }
     public bool Interrupted { get; set; }
     public string JunitStatus { get; set; } = "notRequested";
+    public string? JunitSha256 { get; internal set; }
     public int Exit => Results.Exit(Trials.Select(t => t.Verdict), Interrupted, Errors.Count > 0);
     public string[] Inconsistent => Trials.Where(t => t.Verdict is Verdict.Passed or Verdict.Failed or Verdict.Inconclusive)
         .GroupBy(t => t.Attempt.Test.Id).Where(group => group.Select(t => t.Verdict).Distinct().Count() > 1)
@@ -88,7 +90,7 @@ public sealed class TestJournal(TestPlan plan, SuiteFiles files, string project,
                 project, mode = "stateless", git = "unknown", baseline = Baseline, inputHashes = files.Hashes,
                 suiteTimeoutSeconds = plan.Seconds, attempts = Trials.Select(t => t.Report()), counts = Counts,
                 suiteErrors = Errors.Select(e => e.Code()), interrupted = Interrupted, inconsistentCases = Inconsistent,
-                junit = JunitStatus, exitCode = complete ? (int?)Exit : null,
+                junit = JunitStatus, junitSha256 = JunitSha256, exitCode = complete ? (int?)Exit : null,
             };
             AtomicReport.Write(aggregate, "results.json", true, stream =>
                 JsonSerializer.Serialize(stream, data, TestJson.Format));
@@ -176,9 +178,11 @@ public sealed class JunitOutput : IDisposable
             problem = Reason.Cancelled;
         if (problem == null || problem == Reason.None)
             problem = trials.All(t => t.Verdict == Verdict.NotRun) ? Reason.InvalidResult : null;
+        using var hash = SHA256.Create();
         AtomicReport.Write(_parent, _name, false, stream =>
         {
-            using var xml = XmlWriter.Create(stream, new XmlWriterSettings { Encoding = TestJson.Utf8, Indent = true });
+            using var output = new CryptoStream(stream, hash, CryptoStreamMode.Write, leaveOpen: true);
+            using var xml = XmlWriter.Create(output, new XmlWriterSettings { Encoding = TestJson.Utf8, Indent = true });
             xml.WriteStartElement("testsuite");
             xml.WriteAttributeString("name", "Cluewren");
             void Count(string name, int count) => xml.WriteAttributeString(name, XmlConvert.ToString(count));
@@ -218,6 +222,8 @@ public sealed class JunitOutput : IDisposable
                 Item("__suite__", Verdict.Error, issue, 0);
             xml.WriteEndElement();
         });
+        if (journal != null)
+            journal.JunitSha256 = Convert.ToHexStringLower(hash.Hash!);
     }
 
     public void Dispose() => _parent.Dispose();
