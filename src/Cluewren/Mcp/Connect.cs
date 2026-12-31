@@ -120,6 +120,8 @@ public sealed partial class Connect(Action<string> say, Func<string[], (int? Cod
         {
             string[] line = [program, .. command.Skip(1)];
             info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe")) { Arguments = $"/d /s /c \"{Shown(line)}\"" };
+            // An npm shim calls a bare `node`, which cmd.exe looks for in the current directory first.
+            info.Environment["NoDefaultCurrentDirectoryInExePath"] = "1";
         }
         else
         {

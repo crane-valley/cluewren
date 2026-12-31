@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   When resuming a suspended session, the plugin must report a valid request position.
   See [the protocol](docs/PROTOCOL.md) for the bounds and conditions for refusing a resume.
 
+### Security
+
+- Godot rc: harness code could replace a script's source and so run any code in the game's process. A GDScript has its source under a second property, `script/source`, which the engine doesn't list with the class, and rc looked only at that list. Writing it reloaded the script, and the reload ran its static initialisers. It worked on a script of the project, and on the script of a node or a dictionary value through a property path, in every release up to 0.3.3. An export with compiled scripts is not affected. Of a script object rc now reaches only what the script declares, whatever the engine calls the rest: its static functions and variables and its constants, inherited ones too. Reading or describing a script no longer gives its source. A misspelt member of a script object is therefore answered as refused, not as missing. As with every rc refusal, this is defense in depth, not a boundary.
+- `cluewren connect claude`: when Claude Code's command is an npm shim, a `node` program in the folder that `connect` was run from could start instead of the installed one. The shim now looks for it on `PATH` only.
+
 ## [0.3.3] - 2026-12-28
 
 Install the command and plugin together. After upgrading from 0.3.0, 0.3.1 or 0.3.2, run `cluewren connect claude` or `cluewren connect codex` again only if the command's folder moved. This release uses protocol 2.
