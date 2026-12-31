@@ -136,7 +136,17 @@ try {
     $notices = 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.txt' | ForEach-Object {
         [pscustomobject] @{ Name = $_; Source = Join-Path $root $_ }
     }
-    New-Zip (Join-Path $out "cluewren-$version-win-x64.zip") (@(Get-Folder $app '') + @($notices)) $stamp
+    $worker = 'assert-regression-path.ps1', 'assert-regression-reports.ps1', 'compare-regression-check.ps1',
+        'read-regression-results.ps1', 'test-regression.ps1' | ForEach-Object {
+            [pscustomobject] @{ Name = "worker/$_"; Source = Join-Path $PSScriptRoot $_ }
+        }
+    $windows = Join-Path $stage "cluewren-$version-win-x64.zip"
+    New-Zip $windows (@(Get-Folder $app '') + @($notices) + @($worker)) $stamp
+    $install = Join-Path $stage 'unpacked'
+    [IO.Compression.ZipFile]::ExtractToDirectory($windows, $install)
+    & (Join-Path $PSScriptRoot 'test-regression-reports.ps1') -InstallDirectory $install `
+        -OutputDirectory (Join-Path $stage 'regression-reports')
+    Copy-Item -LiteralPath $windows -Destination $out
 
     $plugins = @(
         @{ Zip = "cluewren-unity-$version.zip"; Folder = 'plugin/unity/com.cranevalley.cluewren'; Prefix = 'com.cranevalley.cluewren/'; Forbidden = @() },

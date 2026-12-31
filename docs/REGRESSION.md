@@ -185,18 +185,30 @@ For `--junit`, create a dedicated local directory outside the game and specify a
 
 Use a reviewed revision on a protected branch and an isolated, licensed machine. Never expose the editor worker to external pull requests. Run the editor under an unlocked interactive desktop. Complete any licensing or first-run dialogs separately. Give the job enough time for the initial import, the suite budget and shutdown. Keep the job directory and its `ready` folder intact until the editor has exited. Use the CLI and Unity package from the same build. Match the editor version in `ProjectSettings/ProjectVersion.txt` and perform upgrades separately. Point the example creator's `-Plugin` at the extracted `com.cranevalley.cluewren` directory to exercise a packaged build.
 
-Run the following command from the repository root with the paths from the example above. Supply a new results directory for each job. Set the job command to run `pwsh -File` directly so the worker receives the script's exit code.
+Use the script from the same revision as the CLI. Run the following command from the repository root with the paths from the example above. Supply a new results directory for each job. Set the job command to run `pwsh -File` directly so the worker receives the script's exit code.
 
 ```powershell
 $job = Join-Path 'D:\Jobs' ([guid]::NewGuid().ToString('N'))
 pwsh -NoProfile -File ./eng/test-regression.ps1 -Project "$game" -Results "$job" -Unity "$unity" -Cli "$cli" -Repeat 2
 ```
 
+If your extracted Windows ZIP has a `worker` folder, keep it alongside `cluewren.exe`. You can run a prepared game without a source checkout. Supply the absolute path to the executable from the same folder, even if another copy is on `PATH`.
+
+PowerShell can block scripts from a downloaded ZIP. Verify the download against the release checksums and review the scripts. If your organization permits it, use the file's Properties dialog to unblock the verified ZIP and extract it into a new folder. Follow your organization's [PowerShell execution policy](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_execution_policies).
+
+```powershell
+$install = 'D:\Tools\Cluewren'
+$job = Join-Path 'D:\Jobs' ([guid]::NewGuid().ToString('N'))
+pwsh -NoProfile -File "$install\worker\test-regression.ps1" -Project "$game" -Results "$job" -Unity "$unity" -Cli "$install\cluewren.exe" -Repeat 2
+```
+
+Use `worker\compare-regression-check.ps1` from the same ZIP for the comparison. With the 0.3.4 download, use the scripts from the 0.3.4 tag.
+
 Use a prepared project with `Assets`, `ProjectSettings/ProjectVersion.txt` and `Packages/manifest.json`. The script checks the editor version, project paths and case selection before starting Unity in windowed mode.
 
 Cancelling the script can force the CLI to stop. If interrupted before clean shutdown and validation, the script returns 2 and keeps any partial output private. Once it commits a verified report it returns the CLI result. For a graceful interruption with exit code 130, run the CLI directly and press Ctrl+C once. Treat a PowerShell startup or parameter binding error as a job failure. An exit code of 1 identifies a failed expectation only with a matching verified report.
 
-The script waits up to 15 minutes for the matching editor to signal readiness, including the initial import. For a larger game, finish the import separately in a clean disposable copy and close Unity first. The script checks the project, selected cases, repeat order, run ID and exit code. After the editor closes, it compares each JSON outcome and duration with JUnit. Publication requires a matching `junitSha256` in `results.json`. Use the script from the same revision as the CLI. With the 0.3.4 download, use the script at the 0.3.4 tag.
+The script waits up to 15 minutes for the matching editor to signal readiness, including the initial import. For a larger game, finish the import separately in a clean disposable copy and close Unity first. The script checks the project, selected cases, repeat order, run ID and exit code. After the editor closes, it compares each JSON outcome and duration with JUnit. Publication requires a matching `junitSha256` in `results.json`.
 
 The worker requests a plan before opening Unity and checks its digest when execution starts. A change during import stops the job. Check `cli.log` and repeat with a stable copy.
 
