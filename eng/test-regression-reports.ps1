@@ -85,6 +85,87 @@ function Assert-Rejected([string] $Name, [scriptblock] $Check) {
     throw "Accepted inconsistent evidence: $Name."
 }
 
+function New-GroupReport([bool] $Failed) {
+    $run = New-Report $Failed
+    $run.inputHashes['map/harness.cs.txt'] = 'e' * 64
+    $run.inputHashes['map/lib.cs.txt'] = $null
+    $run.attempts = @(foreach ($pass in 1, 2) {
+        $other = (New-Report $false).attempts[0]
+        $other.caseId = 'map'
+        $other.number = $pass
+        $other.items[-1].id = 'loaded'
+        $other
+        $door = (New-Report $Failed).attempts[0]
+        $door.number = $pass
+        $door
+    })
+    $run.counts.failed = 2 * [int]$Failed
+    $run.counts.passed = 4 - $run.counts.failed
+    return $run
+}
+
+function Test-GroupComparison {
+    $single = New-Report $true
+    $second = (New-Report $true).attempts[0]
+    $second.number = 2
+    $single.attempts += $second
+    $single.counts.failed++
+    $single | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $before
+    New-Report $false | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
+    $result = & $pair
+    if ($result.Failed -ne 2 -or $result.Passed -ne 1) { throw 'Single-case repeat counts changed.' }
+
+    $mixed = { & $compare -Before $before -After $after -Case door -WithPassingCases }
+    $left = New-GroupReport $true
+    $right = New-GroupReport $false
+    $left | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $before
+    $right | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
+    Assert-Rejected 'other cases without opt-in' $pair
+    $result = & $mixed
+    if ($result.Expectation -cne 'open' -or $result.Failed -ne 2 -or $result.Passed -ne 2 -or
+        ($result.ChangedSources -join ',') -cne 'Assets/Door.cs') {
+        throw 'Expected only the selected case in the comparison.'
+    }
+    Assert-Rejected 'missing target' { & $compare -Before $before -After $after -Case absent -WithPassingCases }
+    foreach ($edit in @(
+        { $right.attempts = $right.attempts[1, 0, 3, 2] }
+        { $right.attempts = $right.attempts[1, 3]; $right.counts.passed = 2 }
+        { $right.attempts = $right.attempts[0, 1]; $right.counts.passed = 2 }
+        { $right.attempts = $right.attempts[0, 1, 2]; $right.counts.passed = 3 }
+        { $right.attempts[2].number = 3 }
+        { $right.attempts[2].items[-1].id = 'other' }
+        { $right.attempts[0].items[-1].id = 'other'; $right.attempts[2].items[-1].id = 'other' }
+        { $left.inputHashes.Remove('map/lib.cs.txt'); $right.inputHashes.Remove('map/lib.cs.txt') }
+        { $left.attempts = $left.attempts[0, 1, 3, 2]; $right.attempts = $right.attempts[0, 1, 3, 2] }
+        {
+            $left.attempts[0].status = 'inconclusive'
+            $left.attempts[0].reason = 'unknown'
+            $left.attempts[0].items[-1].state = 'unknown'
+            $left.counts.passed--
+            $left.counts.inconclusive++
+        }
+        {
+            $left.attempts[0] = (New-Report $true).attempts[0]
+            $left.attempts[0].caseId = 'map'
+            $left.attempts[0].items[-1].id = 'loaded'
+            $left.counts.failed++
+            $left.counts.passed--
+        }
+        {
+            $left.attempts[1] = (New-Report $false).attempts[0]
+            $left.counts.failed--
+            $left.counts.passed++
+        }
+    )) {
+        $left = New-GroupReport $true
+        $right = New-GroupReport $false
+        & $edit
+        $left | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $before
+        $right | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
+        Assert-Rejected "$edit" $mixed
+    }
+}
+
 function Test-OtherVerdicts {
     $partial = New-Report $false
     $partial.exitCode = 130
@@ -323,4 +404,5 @@ $fixed | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
 & $success
 & $pair | Out-Null
 Test-OtherVerdicts
+Test-GroupComparison
 Write-Output 'Checked report consistency and before/after comparison.'
