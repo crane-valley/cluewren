@@ -28,13 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - part: runtime
-            filter: --category runtime
-          - part: sandbox
-            filter: --category sandbox
-          - part: others
-            filter: --exclude-category runtime --exclude-category sandbox
+        part: [runtime, sandbox, others]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,7 +37,13 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - run: dotnet build tests/Cluewren.Tests -c Release
-      - run: dotnet test --project tests/Cluewren.Tests -c Release --no-build ${{ matrix.filter }}
+      - name: Run the selected tests
+        shell: pwsh
+        env:
+          PART: ${{ matrix.part }}
+          JOB_INDEX: ${{ strategy.job-index }}
+          JOB_TOTAL: ${{ strategy.job-total }}
+        run: ./eng/test-groups.ps1 -Part $env:PART -Index $env:JOB_INDEX -Total $env:JOB_TOTAL
 
   checks:
     runs-on: windows-latest
@@ -56,6 +56,9 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - run: dotnet build Cluewren.slnx -c Release
+      - name: Check that the test groups cover every discovered test exactly once
+        shell: pwsh
+        run: ./eng/test-groups.ps1 -Check
       - name: Test package and release checks
         shell: pwsh
         run: |
