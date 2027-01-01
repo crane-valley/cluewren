@@ -24,6 +24,7 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 
 ### Fixed
 
+- `cluewren mcp` replies to malformed requests with a JSON-RPC error. If you supply `arguments`, pass a JSON object. An array or a string can no longer act as an empty `stop` or `wait` call.
 - `cluewren connect` rejects unknown, repeated or conflicting options without changing agent settings. Use `-h` or `--help` after `connect`, `connect claude`, `connect codex`, `mcp`, `run` or `test` to read the usage instructions.
 - A recording keeps up to 160 MiB of pictures and 72,000 frames, and the frame relay refuses requests over 64 KiB and answers over 8 MiB. A picture that cannot be used no longer replaces the last good one.
 - `cluewren run` rejects invalid durations, extra arguments, repeated options and a missing `harness.cs` before looking for a game.
