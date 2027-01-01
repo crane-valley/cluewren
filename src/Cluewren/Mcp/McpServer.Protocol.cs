@@ -64,7 +64,7 @@ public sealed partial class McpServer
     {
         var input = JsonNode.Parse(schema)!.AsObject();
         input["additionalProperties"] = false;
-        if (name == "start_run")
+        if (name is "start_run" or "host_status")
             return input;
         var field = name switch { "wait" or "stop" => "call_handle", "frames" => "frame_run", _ => "run_handle" };
         input["properties"]![field] = new JsonObject

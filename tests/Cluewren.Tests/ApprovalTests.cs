@@ -663,7 +663,7 @@ public class ToolAnnotationTests
             ["probe"] = (false, true, true),
             ["use_harness"] = (false, true, false), ["check_harness"] = (false, true, true), ["run_harness"] = (false, true, true),
             ["snapshot"] = (false, true, false), ["restart_level"] = (false, true, false), ["frames"] = (true, false, false),
-            ["report"] = (false, true, false),
+            ["report"] = (false, true, false), ["host_status"] = (true, false, false),
         };
         var tools = McpServer.ToolList().Select(tool => tool!.AsObject()).ToList();
         Assert.Equal(expected.Keys.Order(), tools.Select(tool => tool["name"]!.GetValue<string>()).Order());

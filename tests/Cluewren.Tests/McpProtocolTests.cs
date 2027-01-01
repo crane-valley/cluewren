@@ -52,6 +52,12 @@ public sealed class McpProtocolTests
             var name = (string)tool!["name"]!;
             var schema = tool["inputSchema"]!;
             Assert.False((bool)schema["additionalProperties"]!);
+            if (name == "host_status")
+            {
+                Assert.Empty(schema["required"]!.AsArray());
+                Assert.Equal(["project", "host"], schema["properties"]!.AsObject().Select(pair => pair.Key));
+                continue;
+            }
             if (name == "start_run")
             {
                 Assert.Null(schema["properties"]!["run_handle"]);

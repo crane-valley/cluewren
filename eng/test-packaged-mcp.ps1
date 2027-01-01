@@ -43,7 +43,8 @@ try {
         catch { throw "Incomplete or invalid JSON in reply $($i + 1) from the packaged MCP server." }
         if ($reply -isnot [Collections.IDictionary] -or $reply.jsonrpc -isnot [string] -or $reply.jsonrpc -cne '2.0' -or
             $reply.id -isnot [long] -or -not $pending.Remove($reply.id) -or $reply.Contains('error') -or
-            $reply.result.tools -isnot [array] -or $reply.result.tools.name -cnotcontains 'start_run') {
+            $reply.result.tools -isnot [array] -or $reply.result.tools.name -cnotcontains 'start_run' -or
+            $reply.result.tools.name -cnotcontains 'host_status') {
             throw "Invalid tools/list reply $($i + 1) from the packaged MCP server."
         }
     }

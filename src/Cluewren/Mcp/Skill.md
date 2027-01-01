@@ -15,7 +15,8 @@ harness you write for this game and this request. You research the game's code, 
 revise the harness, and report what play showed. Its tools come from the `cluewren` MCP server.
 
 1. The editor or built game needs the Cluewren plugin. When the user asks for a built game, set `host` to `game` in
-   `start_run`. For the editor only, set it to `editor`. Otherwise omit it. When the project does not match, retry with
+   `start_run`. For the editor only, set it to `editor`. Otherwise omit it. To check for a host without starting a run,
+   use `host_status` with the same `project` and `host` options. When the project does not match, retry with
    `project` set to the full path of the game's project folder and keep the same host choice. If it still cannot connect,
    tell the user and stop.
 2. Call `start_run` with the request in the user's words and its kind. A request is one of four types:

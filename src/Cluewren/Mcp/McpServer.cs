@@ -32,9 +32,11 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
         ["restart_level"] = ("Restart the level", false, false),
         ["frames"] = ("Frames of an episode", true, false),
         ["report"] = ("Report the outcome", false, false),
+        ["host_status"] = ("Check for a playtest host", true, false),
     };
 
     static readonly TimeSpan StopPatience = TimeSpan.FromSeconds(15);
+    static readonly ToolResult HostBusy = ToolResult.Say("""{"status":"busy"}""");
 
     static readonly (string Name, string Description, string Schema)[] Tools =
     [
@@ -95,6 +97,11 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
             + "each suspected bug with its observation. visual: true when the outcome rests on how something looks. The game's developer "
             + "reads it: call the player \"the agent\" (never Jev).",
             """{"type":"object","properties":{"outcome":{"type":"string"},"summary":{"type":"string"},"evidence":{"type":"array","items":{"type":"string"}},"findings":{"type":"array","items":{"type":"string"}},"visual":{"type":"boolean"}},"required":["outcome","summary","evidence"]}"""),
+        ("host_status",
+            "Check once for a matching editor or built game without connecting or starting a run. Use the same project "
+            + "(full local folder path) and host (editor or game) as start_run. Returns advertised, missing, ambiguous, "
+            + "incompatible or busy. An announcement does not reserve the host.",
+            """{"type":"object","properties":{"project":{"type":"string"},"host":{"type":"string","enum":["editor","game"]}},"required":[],"additionalProperties":false}"""),
     ];
 
     static readonly Dictionary<string, JsonObject> ModernInputs = Tools.ToDictionary(tool => tool.Name,
@@ -411,7 +418,7 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
 
     async Task<ToolResult> CallAsync(string tool, JsonObject args, string? requestId, string? modernClient)
     {
-        if (modernClient is not null && ArgumentProblem(tool, args) is { } problem)
+        if ((modernClient is not null || tool == "host_status") && ArgumentProblem(tool, args) is { } problem)
             return ToolResult.Say(problem, true);
         if (modernClient is null && (args.ContainsKey("call_handle") || args.ContainsKey("run_handle")))
             return ToolResult.Say("Include the protocol version and client capabilities when using handles.", true);
@@ -419,6 +426,8 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
         Pending pending;
         lock (_gate)
         {
+            if (tool == "host_status" && _pending is not null)
+                return HostBusy;
             if (tool is "wait" or "stop" && Text(args["call_handle"]) != _pending?.Handle)
                 return ToolResult.Say("The call_handle does not match a pending call.", true);
             if (tool == "stop")
@@ -487,6 +496,8 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
         }
         try
         {
+            if (tool == "host_status")
+                return CheckHost(args);
             if (tool == "start_run")
                 return await StartAsync(args, modernClient).ConfigureAwait(false);
             if (tool != "frames" && Text(args["run_handle"]) != _runHandle)
@@ -512,6 +523,23 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
         finally
         {
             _runLock.Release();
+        }
+    }
+
+    ToolResult CheckHost(JsonObject args)
+    {
+        var project = Text(args["project"]);
+        if (project is not null && !HostSelectionOptions.IsProjectFolder(project))
+            return ToolResult.Say("Specify project as the full local path of an existing game folder.", true);
+        if (_run is { Ended: null })
+            return HostBusy;
+        try
+        {
+            return ToolResult.Say(HostStatus.Check(WorkingFolder, RendezvousFolder, project, Text(args["host"])).Json);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return ToolResult.Say(HostStatus.Failure, true);
         }
     }
 
@@ -567,7 +595,7 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
         if (string.IsNullOrWhiteSpace(request) || kind is not ("verify" or "goal" or "explore"))
             return ToolResult.Say("start_run needs request and kind (verify, goal or explore).", true);
         var project = args["project"]?.GetValue<string>();
-        if (project is not null && (!ProjectScope.IsLocalPath(project) || !Directory.Exists(project)))
+        if (project is not null && !HostSelectionOptions.IsProjectFolder(project))
             return ToolResult.Say($"project must be the game project's folder as a full local path (like C:\\Games\\Foo): {project} "
                 + "isn't one.", true);
         string? host = null;
