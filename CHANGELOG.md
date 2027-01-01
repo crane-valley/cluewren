@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewren connect codex` again: the skill it writes now covers choosing the editor or a built game, and running several regression cases together.
+
 ### Added
 
+- `cluewren run --host` and the `host` argument of `start_run` choose the open editor or a running built game for a playtest. Without it the project's most recent compatible one is used, as before.
+- `cluewren test` accepts `--case` more than once and runs the cases in the order given. The Unity worker takes an array in `-Case`.
+- `compare-regression-check.ps1 -WithPassingCases` compares a failing case that ran alongside other cases, which must pass in both reports.
 - `cluewren run --connect-timeout-seconds` can limit the wait to find and connect to an editor or built game without shortening play time.
 - `cluewren test --plan` prints the selected cases, attempt count, time budget and plan digest as JSON without starting a run. Use `--expect-plan` to check the same inputs and settings at execution. The Unity worker checks the plan across editor startup.
 - The Windows ZIP includes the matching Unity regression worker and comparison scripts in `worker/`. A prepared game can run on an isolated worker without a Cluewren checkout.
@@ -19,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A recording keeps up to 160 MiB of pictures and 72,000 frames, and the frame relay refuses requests over 64 KiB and answers over 8 MiB. A picture that cannot be used no longer replaces the last good one.
 - `cluewren run` rejects invalid durations, extra arguments, repeated options and a missing `harness.cs` before looking for a game.
 - The Unity regression worker keeps the JUnit report locked from validation through publication. It rejects extra XML fields, mismatched durations and a file that differs from the SHA-256 digest recorded by the CLI.
 

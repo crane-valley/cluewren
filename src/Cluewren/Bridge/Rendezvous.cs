@@ -292,7 +292,11 @@ public static class Rendezvous
             {
                 var old = matching.FirstOrDefault(m => host is null || m.Editor.Host == host)?.Editor;
                 if (old is null)
-                    return new Choice(null, $"No matching {host} has announced this project", false);
+                {
+                    var others = editors.Where(e => e.Host == host).Select(e => e.Described).ToList();
+                    return new Choice(null, $"No matching {host} has announced this project"
+                        + (others.Count > 0 ? $". Open: {string.Join("; ", others)}" : ""), false);
+                }
                 return new Choice(null, $"The Cluewren plugin in {old.ProjectDir} ({old.PluginVersion ?? "unknown version"}) speaks "
                     + $"protocol {old.ProtocolMin}-{old.ProtocolMax} and this cluewren speaks {protocol}: tell the user to install the "
                     + "plugin and the cluewren command of the same release", true);

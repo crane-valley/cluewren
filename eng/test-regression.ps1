@@ -214,7 +214,7 @@ try {
             throw 'Timed out checking the test plan.'
         }
         if ($brain.ExitCode -ne 0) {
-            $reason = if ($errors.Result -cmatch '\A(invalid_suite|invalid_arguments|invalid_path|unsupported_platform|output_error)\b') {
+            $reason = if ($errors.Result -cmatch '\A(invalid_suite|kit_mismatch|invalid_arguments|invalid_path|unsupported_platform|output_error)\b') {
                 $Matches[1]
             } else { 'plan_error' }
             throw "$reason. Run test --plan with the same options and use a matching CLI and script."

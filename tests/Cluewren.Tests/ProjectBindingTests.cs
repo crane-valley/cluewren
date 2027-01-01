@@ -854,7 +854,6 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         var folder = new DirectoryInfo(parent);
         var acl = folder.GetAccessControl();
         using var identity = WindowsIdentity.GetCurrent();
-        // The common Modify grant omits DeleteSubdirectoriesAndFiles, which fsutil also needs.
         const FileSystemRights rights = FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.WriteAttributes |
             FileSystemRights.CreateFiles | FileSystemRights.CreateDirectories;
         acl.AddAccessRule(new FileSystemAccessRule(identity.User!, rights, AccessControlType.Allow));
