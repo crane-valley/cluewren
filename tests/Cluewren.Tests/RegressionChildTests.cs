@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -30,8 +31,7 @@ public sealed class RegressionChildTests : IDisposable
         }
         """;
 
-    [SupportedOSPlatform("windows")]
-    TestChild Start(string source, CancellationToken ct, string? junit = null)
+    (string Project, string Folder, Guid Id) Prepare(string source)
     {
         string project = Directory.CreateDirectory(Path.Combine(_root, "game")).FullName;
         string attempts = Directory.CreateDirectory(Path.Combine(project, ".cluewren", "runs")).FullName;
@@ -40,8 +40,41 @@ public sealed class RegressionChildTests : IDisposable
         var tests = Directory.CreateDirectory(Path.Combine(project, "CluewrenTests")).FullName;
         File.WriteAllText(Path.Combine(tests, "suite.json"), RegressionSuiteTests.Manifest);
         File.WriteAllText(Path.Combine(folder, "harness.cs"), source);
+        return (project, folder, id);
+    }
+
+    [SupportedOSPlatform("windows")]
+    TestChild Start(string source, CancellationToken ct, string? junit = null)
+    {
+        var (project, folder, id) = Prepare(source);
         using var trial = new LocalFolder(folder);
         return TestChild.Start(project, trial, id, 1, junit, ct);
+    }
+
+    [WindowsFact]
+    public async Task An_idle_diagnostic_pipe_leaves_the_last_worker_for_the_child_protocol()
+    {
+        var (project, folder, id) = Prepare(Source);
+        using var probe = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "Cluewren.Tools.exe"))
+        {
+            UseShellExecute = false,
+            ArgumentList = { "test-pipes", project, id.ToString() },
+            RedirectStandardError = true,
+        })!;
+        var errors = probe.StandardError.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        try { await probe.WaitForExitAsync(timeout.Token); }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            if (!probe.HasExited)
+            {
+                probe.Kill(entireProcessTree: true);
+                await probe.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            }
+            throw;
+        }
+        Assert.True(probe.ExitCode == 0, $"Exit {probe.ExitCode} {await errors.WaitAsync(timeout.Token)}");
+        Assert.False(File.Exists(Path.Combine(folder, ".container")));
     }
 
     [SupportedOSPlatform("windows")]

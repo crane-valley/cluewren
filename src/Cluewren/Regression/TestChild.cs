@@ -34,7 +34,9 @@ public sealed class TestChild : IDisposable
         _lines = new LineReader(process.Output, 65536);
         _order = new MessageOrder(trial, requestId);
         _log = log;
-        _diagnostics = Task.Run(DrainErrors);
+        // Stderr stays open until the child exits, which itself needs a pool worker to send the final reply.
+        _diagnostics = Task.Factory.StartNew(DrainErrors, CancellationToken.None,
+            TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
     }
 
     public static void RetireLeftovers(LocalFolder runs)
