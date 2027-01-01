@@ -542,25 +542,25 @@ public static partial class Control
 
     static object Rounded(IEnumerable<Vec>? path) => (path ?? []).Select(q => q.Rounded()).ToList();
 
-    static SonarWay? DropInArc(List<SonarWay> ways, double heading, double halfAngle, double maxDrop)
+    static SonarWay? DropInArc(List<SonarWay> ways, double heading, double halfAngle, double maxDrop, double clearance)
     {
         foreach (var way in ways)
-            if (DeepDrop(way, maxDrop) && ClearOr(way, 1e9) < DropClearance
+            if (DeepDrop(way, maxDrop) && ClearOr(way, 1e9) < clearance
                 && Math.Abs(Geom.Wrap(way.Turn - heading)) < halfAngle)
                 return way;
         return null;
     }
 
-    static double? ClearHeading(List<SonarWay> ways, double heading, double maxDrop)
+    static double? ClearHeading(List<SonarWay> ways, double heading, double maxDrop, double clearance)
     {
         double? best = null;
         var closest = double.PositiveInfinity;
         foreach (var way in ways)
         {
             var off = Math.Abs(Geom.Wrap(way.Turn - heading));
-            if (off >= closest || !way.HasClear || way.Clear < DropClearance)
+            if (off >= closest || !way.HasClear || way.Clear < clearance)
                 continue;
-            if (DropInArc(ways, way.Turn, 2 * EdgeTurnTolerance, maxDrop) is null)
+            if (DropInArc(ways, way.Turn, 2 * EdgeTurnTolerance, maxDrop, clearance) is null)
                 (best, closest) = (way.Turn, off);
         }
         return best;
@@ -586,7 +586,7 @@ public static partial class Control
         var replans = 0;
         PendingPlan? planning = null;
         List<SonarWay> ways = [];
-        var waysYaw = 0.0;
+        var (waysAt, waysYaw) = (new Vec(), 0.0);
         (double Time, double Yaw)? turningSince = null;
         (double Yaw, double Degrees, int Ticks)? turnSent = null;
         var turnedBackAt = -1e9;
@@ -643,7 +643,7 @@ public static partial class Control
                     (sonarAt, flip) = (now, !flip);
                     var heading = Geom.Bearing(at, p.Yaw, path is { Count: > 0 } ? path[0] : goal);
                     ways = await Sonar(game, LookTurns(heading, flip), Math.Min(1500, d + 200), ct);
-                    waysYaw = p.Yaw;
+                    (waysAt, waysYaw) = (at, p.Yaw);
                     if (ways.Count > 0)
                         nav.Observe(at, p.Yaw, ways, now, avoidDrops, maxDrop, feet);
                 }
@@ -711,10 +711,11 @@ public static partial class Control
                 var steer = Geom.Bearing(at, p.Yaw, aim);
                 var turnLimit = aim.Dist2d(at) > 3 * within + 150 ? 50.0 : 20.0;
                 var bearing = p.Yaw + steer - waysYaw;
-                if (avoidDrops && DropInArc(ways, bearing, 360.0 / SonarRing + EdgeTurnTolerance, maxDrop) is { } edge)
+                var clearance = Math.Min(DropClearance, Math.Max(at.Dist2d(waysAt), goal.Dist2d(waysAt)));
+                if (avoidDrops && DropInArc(ways, bearing, 360.0 / SonarRing + EdgeTurnTolerance, maxDrop, clearance) is { } edge)
                 {
                     // A waypoint between a clear ray and a drop can cut the corner before the next scan.
-                    if (ClearHeading(ways, bearing, maxDrop) is not { } clear)
+                    if (ClearHeading(ways, bearing, maxDrop, clearance) is not { } clear)
                         return new Result(false, $"a drop of {(edge.Drop is { } drop ? Fmt.G(drop) : "unknown depth")} ahead",
                             D(("distance", Fmt.Round(d)), ("replans", replans)));
                     steer = Geom.Wrap(waysYaw + clear - p.Yaw);
@@ -766,7 +767,7 @@ public static partial class Control
                         return new Result(false, "stuck",
                             D(("distance", Fmt.Round(d)), ("replans", replans), ("way", Rounded(path))));
                     nav.BlockAhead(at, Geom.Wrap(p.Yaw + steer), now, feet);
-                    if (jumpWhenStuck && (!avoidDrops || DropInArc(ways, p.Yaw + steer - waysYaw, 45, maxDrop) is null))
+                    if (jumpWhenStuck && (!avoidDrops || DropInArc(ways, p.Yaw + steer - waysYaw, 45, maxDrop, DropClearance) is null))
                     {
                         game.Press(game.Keys["jump"]);
                         await Wait(game, 0.3, ct);

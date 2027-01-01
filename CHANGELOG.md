@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `cluewren run` rejects invalid durations, extra arguments, repeated options and a missing `harness.cs` before looking for a game.
 - The Unity regression worker keeps the JUnit report locked from validation through publication. It rejects extra XML fields, mismatched durations and a file that differs from the SHA-256 digest recorded by the CLI.
+- `WalkTo` keeps away from deep drops between sonar scans and falls less often at the corners of pits and narrow bridges. It still reaches a goal that is nearer than the drop, such as one on a small platform or by the end of a catwalk.
 
 ## [0.3.4] - 2026-12-31
 
