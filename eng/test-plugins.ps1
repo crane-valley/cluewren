@@ -23,23 +23,12 @@ Set-StrictMode -Version Latest
 $root = Split-Path -Parent $PSScriptRoot
 $utf8 = [System.Text.UTF8Encoding]::new($false)
 
-# The files git would commit, as package.ps1 packages them, so a build's leftovers in a plugin folder are not tested.
 function Copy-Source([string] $folder, [string] $destination, [string[]] $skip = @()) {
-    $listed = (git -C $root ls-files -z --cached --others --exclude-standard -- $folder) -join ''
-    $files = @($listed.Split([char] 0, [System.StringSplitOptions]::RemoveEmptyEntries) |
-        Sort-Object -Unique |
-        Where-Object { Test-Path -LiteralPath (Join-Path $root $_) -PathType Leaf })
-    if ($files.Count -eq 0) {
-        throw "no files under $folder"
-    }
+    $files = & (Join-Path $PSScriptRoot 'get-plugin-files.ps1') -Folder $folder -Excluded $skip
     foreach ($file in $files) {
-        $inside = $file.Substring($folder.Length + 1)
-        if (@($inside.Split('/') | Where-Object { $skip -contains $_ }).Count -gt 0) {
-            continue
-        }
-        $to = Join-Path $destination $inside
+        $to = Join-Path $destination $file.Name
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to) | Out-Null
-        Copy-Item -LiteralPath (Join-Path $root $file) -Destination $to
+        Copy-Item -LiteralPath $file.Source -Destination $to
     }
 }
 
@@ -156,8 +145,9 @@ function Test-Unity([string] $folder) {
     }
     $project = Join-Path $folder 'project'
     $settings = Join-Path $project 'ProjectSettings/ProjectSettings.asset'
-    & (Join-Path $PSScriptRoot 'new-unity-test-project.ps1') -Editor $editor -Project $project `
-        -Plugin (Join-Path $root 'plugin/unity/com.cranevalley.cluewren')
+    $plugin = Join-Path $project 'LocalPackages/com.cranevalley.cluewren'
+    Copy-Source 'plugin/unity/com.cranevalley.cluewren' $plugin
+    & (Join-Path $PSScriptRoot 'new-unity-test-project.ps1') -Editor $editor -Project $project -Plugin $plugin
     $results = Join-Path $folder 'results.xml'
     $log = Join-Path $folder 'editor.log'
     $batch = if ($Windowed) { '' } else { '-batchmode ' }
@@ -279,6 +269,26 @@ IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl, CluewrenTests, "CluewrenTe
     New-Result $passed $failed $problems @($index, $log, $buildLog)
 }
 
+function Remove-PassedProject {
+    param([string] $project)
+    for ($delay = 100; ; $delay *= 2) {
+        try {
+            Remove-Item -LiteralPath $project -Recurse -Force
+            return
+        }
+        catch {
+            # Unity's asset workers can still hold their logs open after the editor exits.
+            if ($IsWindows -and $_.Exception -is [IO.IOException] -and
+                ($_.Exception.HResult -band 0xffff) -eq 32 -and $delay -le 1600) {
+                Start-Sleep -Milliseconds $delay
+                continue
+            }
+            Write-Warning "could not remove ${project}: $($_.Exception.Message)"
+            return
+        }
+    }
+}
+
 $work = [System.IO.Path]::GetFullPath($WorkDirectory)
 if (($work + '\').StartsWith($root.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "$work is inside the repository: give a -WorkDirectory outside $root"
@@ -311,12 +321,7 @@ $lines = foreach ($name in 'Godot', 'Unity', 'Unreal') {
     # An Unreal project weighs gigabytes once built; one that failed is kept to look into.
     $project = Join-Path $folder 'project'
     if ($result.Status -eq 'PASSED' -and (Test-Path -LiteralPath $project)) {
-        try {
-            Remove-Item -LiteralPath $project -Recurse -Force
-        }
-        catch {
-            Write-Warning "could not remove ${project}: $($_.Exception.Message)"
-        }
+        Remove-PassedProject $project
     }
     $files = @($result.Files | Where-Object { Test-Path -LiteralPath $_ })
     $line = "${name}: $($result.Status), $($result.Passed) passed, $($result.Failed) failed, in $took"
