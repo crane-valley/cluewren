@@ -10,7 +10,44 @@ permissions:
 
 jobs:
   test:
+    needs: [tests, checks]
+    # The ruleset requires this job, and a skipped one would pass.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every part
+        env:
+          PASSED: ${{ needs.tests.result == 'success' && needs.checks.result == 'success' }}
+        run: test "$PASSED" = true
+
+  tests:
+    name: tests (${{ matrix.part }})
     runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: runtime
+            filter: --category runtime
+          - part: sandbox
+            filter: --category sandbox
+          - part: others
+            filter: --exclude-category runtime --exclude-category sandbox
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build tests/Cluewren.Tests -c Release
+      - run: dotnet test --project tests/Cluewren.Tests -c Release --no-build ${{ matrix.filter }}
+
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +66,6 @@ jobs:
       - name: Check direct and transitive packages for vulnerabilities
         shell: pwsh
         run: ./eng/check-packages.ps1
-      - run: dotnet test --project tests/Cluewren.Tests -c Release --no-build
       - name: Check the user-facing documents
         shell: pwsh
         run: ./eng/check-docs.ps1
