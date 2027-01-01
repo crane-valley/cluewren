@@ -183,7 +183,7 @@ public class McpServerTests
         {
             Assert.Equal(-32602, (int)byId[id]["error"]!["code"]!);
             Assert.False(byId[id].ContainsKey("result"));
-            Assert.DoesNotContain("private", byId[id].ToJsonString());
+            Assert.DoesNotContainSubstring("private", byId[id].ToJsonString());
         }
         Assert.False((bool)byId[8]["result"]!["isError"]!);
         Assert.False((bool)byId[9]["result"]!["isError"]!);
@@ -199,7 +199,7 @@ public class McpServerTests
         Assert.All(answers, answer =>
         {
             Assert.Equal(-32601, (int)answer["error"]!["code"]!);
-            Assert.DoesNotContain("nope", answer.ToJsonString());
+            Assert.DoesNotContainSubstring("nope", answer.ToJsonString());
         });
         Assert.Equal(["18446744073709551616", "bad"], answers.Select(a => a["id"]!.ToString()).Order());
     }
@@ -360,7 +360,7 @@ public class WordHitsTests
         }
     }
 
-    [Fact]
+    [Test]
     public void Counts_non_overlapping_hits_in_each_file_after_decoding_its_own_preamble()
     {
         var project = Directory.CreateTempSubdirectory().FullName;
@@ -380,7 +380,7 @@ public class WordHitsTests
         }
     }
 
-    [Fact]
+    [Test]
     public void Keeps_the_last_hit_at_the_byte_limit_and_skips_a_file_one_byte_over_it()
     {
         var project = Directory.CreateTempSubdirectory().FullName;
