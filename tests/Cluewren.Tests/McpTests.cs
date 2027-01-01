@@ -36,21 +36,18 @@ public class McpServerTests
         }
     }
 
-    static async Task<List<JsonObject>> Talk(params string[] lines)
+    static async Task<List<JsonObject>> Talk(int replies, params string[] lines)
     {
-        var output = new StringWriter();
+        var output = new LineOutput();
         await using var server = new McpServer(output) { DecisionKey = "test-key" };
         await server.ServeAsync(new StringReader(string.Join('\n', lines)));
-        for (var i = 0; i < 300 && output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Length < lines.Length; i++)
-            await Task.Delay(10);
-        return output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries)
-            .Select(line => JsonNode.Parse(line)!.AsObject()).ToList();
+        return await output.ReadAnswers(replies);
     }
 
     [Fact]
     public async Task Lists_the_adrs_tools_and_answers_on_stdout_alone()
     {
-        var answers = await Talk(
+        var answers = await Talk(2,
             """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"claude-code"}}}""",
             """{"jsonrpc":"2.0","method":"notifications/initialized"}""",
             """{"jsonrpc":"2.0","id":2,"method":"tools/list"}""");
@@ -104,7 +101,7 @@ public class McpServerTests
     [Fact]
     public async Task A_cancellation_with_no_call_in_progress_is_ignored()
     {
-        var answers = await Talk(
+        var answers = await Talk(1,
             """{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1,"reason":"gave up"}}""",
             """{"jsonrpc":"2.0","method":"notifications/cancelled"}""",
             """{"jsonrpc":"2.0","id":2,"method":"ping"}""");
@@ -136,10 +133,75 @@ public class McpServerTests
     }
 
     [Fact]
+    public async Task A_bad_request_gets_one_error_and_the_next_line_still_works()
+    {
+        var answers = await Talk(11,
+            "{",
+            """{"jsonrpc":"2.0","id":1,"method":"ping","method":"ping"}""",
+            "[]",
+            """{"jsonrpc":"2.0","id":null,"method":"ping"}""",
+            """{"jsonrpc":"2.0","id":2.5,"method":"ping"}""",
+            """{"jsonrpc":"2.0","id":false,"method":"ping"}""",
+            """{"jsonrpc":"2.0","id":1,"method":42}""",
+            """{"jsonrpc":"1.0","id":"v","method":"ping"}""",
+            """{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"clientInfo":{"name":5}}}""",
+            """{"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":false}}""",
+            """{"jsonrpc":"2.0","method":"notifications/cancelled","params":"ignored"}""",
+            """{"jsonrpc":"2.0","id":42,"result":{}}""",
+            """{"jsonrpc":"2.0","id":43,"error":{"code":-32602,"message":"Invalid params"}}""",
+            """{"jsonrpc":"2.0","id":"next","method":"ping"}""");
+        Assert.All(answers, answer => Assert.Equal("2.0", (string?)answer["jsonrpc"]));
+        var errors = answers.Where(a => a.ContainsKey("error")).ToList();
+        Assert.All(errors, error => Assert.False(error.ContainsKey("result")));
+        Assert.Equal([-32700, -32700, -32600, -32600, -32600, -32600], errors.Where(e => e["id"] is null)
+            .Select(e => (int)e["error"]!["code"]!).Order());
+        var codes = errors.Where(e => e["id"] is not null)
+            .ToDictionary(e => e["id"]!.ToString(), e => (int)e["error"]!["code"]!);
+        Assert.Equal(-32600, codes["1"]);
+        Assert.Equal(-32600, codes["v"]);
+        Assert.Equal(-32602, codes["2"]);
+        Assert.Equal(-32602, codes["3"]);
+        Assert.Empty(answers.Single(a => a["id"]?.ToString() == "next")["result"]!.AsObject());
+    }
+
+    [Fact]
+    public async Task A_malformed_call_is_not_an_empty_call_and_a_tool_failure_is_still_a_result()
+    {
+        var answers = await Talk(10,
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call"}""",
+            """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":[]}""",
+            """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":5}}""",
+            """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"missing"}}""",
+            """{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"wait","arguments":false}}""",
+            """{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"stop","arguments":null}}""",
+            """{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"stop","arguments":["private"]}}""",
+            """{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"stop"}}""",
+            """{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"wait","arguments":{}}}""",
+            """{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"snapshot"}}""");
+        var byId = answers.ToDictionary(answer => (int)answer["id"]!);
+        for (var id = 1; id <= 7; id++)
+        {
+            Assert.Equal(-32602, (int)byId[id]["error"]!["code"]!);
+            Assert.False(byId[id].ContainsKey("result"));
+            Assert.DoesNotContain("private", byId[id].ToJsonString());
+        }
+        Assert.False((bool)byId[8]["result"]!["isError"]!);
+        Assert.False((bool)byId[9]["result"]!["isError"]!);
+        Assert.True((bool)byId[10]["result"]!["isError"]!);
+    }
+
+    [Fact]
     public async Task An_unknown_method_is_refused_by_number()
     {
-        var answers = await Talk("""{"jsonrpc":"2.0","id":7,"method":"nope"}""");
-        Assert.Equal(-32601, answers[0]["error"]!["code"]!.GetValue<int>());
+        var answers = await Talk(2,
+            """{"jsonrpc":"2.0","id":18446744073709551616,"method":"nope"}""",
+            """{"jsonrpc":"2.0","id":"bad","method":"nope"}""");
+        Assert.All(answers, answer =>
+        {
+            Assert.Equal(-32601, (int)answer["error"]!["code"]!);
+            Assert.DoesNotContain("nope", answer.ToJsonString());
+        });
+        Assert.Equal(["18446744073709551616", "bad"], answers.Select(a => a["id"]!.ToString()).Order());
     }
 
     [Theory]
@@ -997,6 +1059,16 @@ sealed class LineOutput : TextWriter
         return Task.CompletedTask;
     }
 
+    public async Task<List<JsonObject>> ReadAnswers(int count)
+    {
+        using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var answers = new List<JsonObject>();
+        while (answers.Count < count)
+            answers.Add(await _written.Reader.ReadAsync(patience.Token));
+        Assert.False(_written.Reader.TryRead(out _));
+        return answers;
+    }
+
     public bool Answered(int id)
     {
         while (_written.Reader.TryRead(out var answer))
@@ -1346,6 +1418,11 @@ public sealed class McpRunTests : IDisposable
         input.Send(Call(2, "probe", new JsonObject { ["code"] = Endless }));
         await editor.Saw("find").WaitAsync(Patience);
         input.Send(Cancelled(7));
+        input.Send("""{"jsonrpc":"1.0","method":"notifications/cancelled","params":{"requestId":2}}""");
+        input.Send("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"stop","arguments":[]}}""");
+        var invalid = await output.Answer(4);
+        Assert.Null(invalid["result"]);
+        Assert.Equal(-32602, (int)invalid["error"]!["code"]!);
         input.Send("""{"jsonrpc":"2.0","id":3,"method":"ping"}""");
         await output.Answer(3);
         Assert.False(output.Answered(2), "the cancellation of another request stopped the call");

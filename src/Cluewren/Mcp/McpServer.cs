@@ -127,20 +127,29 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
         {
             if (string.IsNullOrWhiteSpace(line))
                 continue;
-            JsonObject? message;
-            try
-            {
-                message = JsonNode.Parse(line) as JsonObject;
-            }
-            catch (JsonException)
-            {
-                continue;
-            }
-            if (message is not null)
-                calls.Add(HandleAsync(message));
+            calls.Add(HandleLineAsync(line));
             calls.RemoveAll(call => call.IsCompleted);
         }
     }
+
+    Task HandleLineAsync(string line)
+    {
+        JsonNode? value;
+        try
+        {
+            value = JsonNode.Parse(line, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false });
+        }
+        catch (JsonException)
+        {
+            return ErrorAsync(null, -32700, "Parse error");
+        }
+        return value is JsonObject message ? HandleAsync(message) : ErrorAsync(null, -32600, "Invalid Request");
+    }
+
+    Task ErrorAsync(JsonNode? id, int code, string message) => SendAsync(new JsonObject
+    {
+        ["id"] = id, ["error"] = new JsonObject { ["code"] = code, ["message"] = message },
+    });
 
     async Task SendAsync(JsonObject message)
     {
@@ -165,9 +174,9 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
         }
     }
 
-    static string ClientName(JsonNode? info)
+    static string ClientName(string? client)
     {
-        var name = (info?["name"]?.GetValue<string>() ?? "").Trim();
+        var name = (client ?? "").Trim();
         return name.Contains("claude", StringComparison.OrdinalIgnoreCase) ? "claude-code"
             : name.Contains("codex", StringComparison.OrdinalIgnoreCase) ? "codex" : name.Length > 0 ? name : "an MCP client";
     }
@@ -191,28 +200,61 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
         return list;
     }
 
+    static string? Text(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    static JsonNode? RequestId(JsonNode? node) => node?.GetValueKind() switch
+    {
+        JsonValueKind.String => node.DeepClone(),
+        JsonValueKind.Number when !node.ToJsonString().AsSpan().ContainsAny('.', 'e', 'E') => node.DeepClone(),
+        _ => null,
+    };
+
     async Task HandleAsync(JsonObject message)
     {
-        var id = message["id"]?.DeepClone();
-        var method = message["method"]?.GetValue<string>();
-        if (id is null)
+        if (!message.ContainsKey("method") && (message.ContainsKey("result") || message.ContainsKey("error")))
+            return;
+        var method = Text(message["method"]);
+        var version = Text(message["jsonrpc"]);
+        if (!message.TryGetPropertyValue("id", out var requestId) && method is not null)
         {
             // A client that gives up on a call says so: what the call was playing must not go on for minutes with keys held.
-            if (method == "notifications/cancelled" && message["params"]?["requestId"]?.ToJsonString() is { } cancelled)
+            if (version == "2.0" && method == "notifications/cancelled" && message["params"] is JsonObject notification
+                && notification["requestId"]?.ToJsonString() is { } cancelled)
                 lock (_gate)
                     if (_pending is { } going && !going.Task.IsCompleted && _pendingRequest == cancelled && Stoppable(going.Tool))
                         _run?.StopPlaying();
             return;
         }
+        var id = RequestId(requestId);
+        if (id is null || version != "2.0" || method is null)
+        {
+            await ErrorAsync(id, -32600, "Invalid Request").ConfigureAwait(false);
+            return;
+        }
+        if (message.TryGetPropertyValue("params", out var data) && data is not JsonObject)
+        {
+            await ErrorAsync(id, -32602, "Invalid params").ConfigureAwait(false);
+            return;
+        }
+        var parameters = data as JsonObject;
         JsonNode? result;
         switch (method)
         {
             case "initialize":
-                var parameters = message["params"];
-                _client = ClientName(parameters?["clientInfo"]);
+                var info = parameters?["clientInfo"] as JsonObject;
+                var client = Text(info?["name"]);
+                var protocol = Text(parameters?["protocolVersion"]);
+                if (parameters?.ContainsKey("clientInfo") == true && client is null ||
+                    parameters?.ContainsKey("protocolVersion") == true && protocol is null)
+                {
+                    await ErrorAsync(id, -32602, "Invalid clientInfo or protocolVersion").ConfigureAwait(false);
+                    return;
+                }
+                _client = ClientName(client);
                 result = new JsonObject
                 {
-                    ["protocolVersion"] = parameters?["protocolVersion"]?.GetValue<string>() ?? Protocol,
+                    ["protocolVersion"] = protocol ?? Protocol,
                     ["capabilities"] = new JsonObject { ["tools"] = new JsonObject { ["listChanged"] = false } },
                     ["serverInfo"] = new JsonObject { ["name"] = Name, ["version"] = Version },
                     ["instructions"] = Instructions,
@@ -225,9 +267,17 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
                 result = new JsonObject();
                 break;
             case "tools/call":
-                var call = message["params"];
-                var tool = call?["name"]?.GetValue<string>() ?? "";
-                var args = call?["arguments"]?.DeepClone() as JsonObject ?? [];
+                if (parameters is null || Text(parameters["name"]) is not { } tool || !Hints.ContainsKey(tool))
+                {
+                    await ErrorAsync(id, -32602, "Unknown or missing tool name").ConfigureAwait(false);
+                    return;
+                }
+                if (parameters.TryGetPropertyValue("arguments", out var arguments) && arguments is not JsonObject)
+                {
+                    await ErrorAsync(id, -32602, "Tool arguments must be an object").ConfigureAwait(false);
+                    return;
+                }
+                var args = arguments?.DeepClone() as JsonObject ?? [];
                 ToolResult answer;
                 try
                 {
@@ -240,10 +290,7 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
                 result = Render(answer);
                 break;
             default:
-                await SendAsync(new JsonObject
-                {
-                    ["id"] = id, ["error"] = new JsonObject { ["code"] = -32601, ["message"] = $"No method {method}" },
-                }).ConfigureAwait(false);
+                await ErrorAsync(id, -32601, "Method not found").ConfigureAwait(false);
                 return;
         }
         await SendAsync(new JsonObject { ["id"] = id, ["result"] = result }).ConfigureAwait(false);
