@@ -1929,7 +1929,7 @@ public class FramesRelayTests
 
         var frames = await Ask(folder, new JsonObject { ["episode"] = 2, ["start"] = 1.5 });
         Assert.Equal(("3 frames of episode 2", false), (frames!.Text, frames.Error));
-        Assert.Equal(jpegs.Select(Convert.ToHexString), frames.Images.Select(Convert.ToHexString));
+        Assert.Equal(jpegs, frames.Images);
 
         var none = await Ask(folder.ToUpperInvariant() + Path.DirectorySeparatorChar, new JsonObject { ["episode"] = 7 });
         Assert.Equal(("No episode 7: the latest is 2.", true), (none!.Text, none.Error));
