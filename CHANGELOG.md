@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewren connect codex` again: the skill it writes now covers choosing the editor or a built game, and running several regression cases together.
+After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewren connect codex` again. The skill covers choosing the editor or a built game, passing playtest handles and running several regression cases together.
 
 ### Added
+
+- `cluewren mcp` supports the 2026-07-28 stdio protocol alongside clients that use `initialize`. Clients can discover the server, identify a playtest with `run_handle` and wait for or stop a specific call with `call_handle`. Frame describers still use only `frame_run`.
 
 - `cluewren run --host` and the `host` argument of `start_run` choose the open editor or a running built game for a playtest. Without it the project's most recent compatible one is used, as before.
 - `cluewren test` accepts `--case` more than once and runs the cases in the order given. The Unity worker takes an array in `-Case`.

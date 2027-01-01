@@ -1396,6 +1396,161 @@ public sealed class McpRunTests : IDisposable
 
     static string Text(JsonObject answer) => answer["result"]!["content"]![0]!["text"]!.GetValue<string>();
 
+    sealed class Modern(McpServer server, LineOutput output)
+    {
+        int _id;
+
+        public async Task<JsonObject> Invoke(string tool, JsonObject args, string? client = null)
+        {
+            var meta = McpProtocolTests.Meta;
+            if (client is not null)
+                meta["io.modelcontextprotocol/clientInfo"] = new JsonObject { ["name"] = client, ["version"] = "1" };
+            var id = ++_id;
+            var message = JsonNode.Parse(Call(id, tool, args))!;
+            message["params"]!["_meta"] = meta;
+            await server.ServeAsync(new StringReader(message.ToJsonString()));
+            var answer = await output.Answer(id);
+            Assert.Equal("complete", (string?)answer["result"]!["resultType"]);
+            return answer;
+        }
+
+        public Task CancelLast() => server.ServeAsync(new StringReader(Cancelled(_id)));
+
+        public async Task<JsonObject> Finish(JsonObject answer)
+        {
+            var deadline = DateTime.UtcNow + Patience;
+            while (answer["result"]!["structuredContent"]?["call_handle"] is { } handle)
+            {
+                Assert.True(DateTime.UtcNow < deadline, "the call never ended");
+                answer = await Invoke("wait", new JsonObject { ["call_handle"] = (string)handle! });
+            }
+            return answer;
+        }
+    }
+
+    static string Handle(JsonObject answer, string field)
+    {
+        Assert.False((bool)answer["result"]!["isError"]!, Text(answer));
+        var handle = (string)answer["result"]!["structuredContent"]![field]!;
+        Assert.NotEmpty(handle);
+        var json = (string)answer["result"]!["content"]![1]!["text"]!;
+        Assert.True(JsonNode.DeepEquals(answer["result"]!["structuredContent"], JsonNode.Parse(json)));
+        return handle;
+    }
+
+    [Test]
+    public async Task Only_the_named_run_can_be_controlled_and_frame_describers_need_only_frame_run()
+    {
+        var output = new LineOutput();
+        await using var server = Server(output);
+        var calls = new Modern(server, output);
+        var starting = calls.Invoke("start_run", Request, "codex");
+        await using var editor = await FakeEditor.InvitedAsync(_rendezvous, _project);
+        var run = Handle(await starting, "run_handle");
+        var folder = Assert.Single(Directory.GetDirectories(PlaytestRun.RunsFolder(_project)));
+        var instructions = await File.ReadAllTextAsync(Path.Combine(folder, "INSTRUCTIONS.md"));
+        var frame = Regex.Match(instructions, "frame_run=\"([a-f0-9]{32})\"").Groups[1].Value;
+        Assert.NotEmpty(frame);
+        Assert.NotEqual(frame, run);
+        Assert.DoesNotContainSubstring(run, instructions);
+        Assert.True((await server.CallAsync("snapshot", [])).Error);
+        Assert.True((await server.CallAsync("frames", [])).Error);
+        foreach (var wrong in new[] { "", frame, Guid.NewGuid().ToString("N") })
+        {
+            var denied = await calls.Invoke("snapshot", new JsonObject { ["run_handle"] = wrong });
+            Assert.True((bool)denied["result"]!["isError"]!);
+            Assert.DoesNotContainSubstring(run, Text(denied));
+        }
+
+        var other = new LineOutput();
+        await using var second = Server(other);
+        var frames = await new Modern(second, other).Invoke("frames", new JsonObject { ["frame_run"] = frame, ["episode"] = 3 });
+        Assert.StartsWith("No episode 3 has been played", Text(frames));
+        var report = await calls.Invoke("report", new JsonObject
+        {
+            ["run_handle"] = run, ["outcome"] = "INCONCLUSIVE", ["summary"] = "No episode", ["evidence"] = new JsonArray(),
+        }, "claude-code");
+        Assert.StartsWith("Reported.", Text(report));
+        var saved = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(folder, "report.json")))!;
+        Assert.Equal("codex", (string?)saved["client"]);
+        Assert.DoesNotContainSubstring(run, saved.ToJsonString());
+    }
+
+    [Test]
+    public async Task A_late_caller_cannot_read_the_end_of_another_run_or_control_the_next_one()
+    {
+        var output = new LineOutput();
+        await using var server = Server(output);
+        var calls = new Modern(server, output);
+        await server.ServeAsync(new StringReader(
+            """{"jsonrpc":"2.0","method":"initialize","id":99,"params":{"clientInfo":{"name":"codex"}}}"""));
+        await output.Answer(99);
+        var starting = calls.Invoke("start_run", Request);
+        await using var editor = await FakeEditor.InvitedAsync(_rendezvous, _project);
+        var first = Handle(await starting, "run_handle");
+        var folder = Assert.Single(Directory.GetDirectories(PlaytestRun.RunsFolder(_project)));
+        await editor.LeaveAsync();
+        var deadline = DateTime.UtcNow + Patience;
+        while (File.Exists(InvitePath))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "the run never ended");
+            await Task.Delay(20);
+        }
+
+        var file = Path.Combine(folder, "report.json");
+        Assert.Equal("an MCP client", (string?)JsonNode.Parse(await File.ReadAllTextAsync(file))!["client"]);
+        Assert.DoesNotContainSubstring(folder, (await server.CallAsync("snapshot", [])).Text);
+        Assert.DoesNotContainSubstring(folder, Text(await calls.Invoke("snapshot", new JsonObject { ["run_handle"] = "wrong" })));
+        Assert.Contains(file, Text(await calls.Invoke("snapshot", new JsonObject { ["run_handle"] = first })));
+
+        var restarting = server.CallAsync("start_run", Request);
+        await using var second = await FakeEditor.InvitedAsync(_rendezvous, _project);
+        Assert.False((await restarting).Error);
+        var stale = await calls.Invoke("snapshot", new JsonObject { ["run_handle"] = first });
+        Assert.True((bool)stale["result"]!["isError"]!);
+        Assert.True((await server.CallAsync("snapshot", new JsonObject { ["run_handle"] = first })).Error);
+        Assert.False((await server.CallAsync("snapshot", [])).Error);
+    }
+
+    [Test]
+    public async Task A_delayed_start_and_a_probe_have_separate_handles_for_wait_and_stop()
+    {
+        var output = new LineOutput();
+        await using var server = Server(output, waitSeconds: 0.5);
+        var calls = new Modern(server, output);
+        var starting = await calls.Invoke("start_run", Request);
+        var start = Handle(starting, "call_handle");
+        Assert.True((await server.CallAsync("wait", [])).Error);
+        var waiting = await calls.Invoke("wait", new JsonObject { ["call_handle"] = start });
+        Assert.Equal(start, Handle(waiting, "call_handle"));
+        await using var editor = await FakeEditor.InvitedAsync(_rendezvous, _project);
+        var run = Handle(await calls.Finish(waiting), "run_handle");
+        var probing = await calls.Invoke("probe", new JsonObject { ["run_handle"] = run, ["code"] = Endless });
+        var probe = Handle(probing, "call_handle");
+        Assert.NotEqual(start, probe);
+        Assert.NotEqual(run, probe);
+        await editor.Saw("find").WaitAsync(Patience);
+        await calls.CancelLast();
+        var stillGoing = await calls.Invoke("wait", new JsonObject { ["call_handle"] = probe });
+        Assert.Equal(probe, Handle(stillGoing, "call_handle"));
+        Assert.True((await server.CallAsync("stop", [])).Error);
+        foreach (var tool in new[] { "stop", "wait" })
+        {
+            var denied = await calls.Invoke(tool, new JsonObject { ["call_handle"] = start });
+            Assert.True((bool)denied["result"]!["isError"]!);
+            Assert.DoesNotContainSubstring(probe, Text(denied));
+        }
+        var busy = await calls.Invoke("snapshot", new JsonObject { ["run_handle"] = run });
+        Assert.True((bool)busy["result"]!["isError"]!);
+        Assert.DoesNotContainSubstring(probe, Text(busy));
+        var stopped = await calls.Invoke("stop", new JsonObject { ["call_handle"] = probe });
+        Assert.StartsWith("Stopping probe", Text(stopped));
+        var result = await calls.Finish(probing);
+        Assert.Contains("before the stop", Text(result));
+        Assert.Contains("THE PROBE WAS STOPPED HERE", Text(result));
+        Assert.True((bool)(await calls.Invoke("wait", new JsonObject { ["call_handle"] = probe }))["result"]!["isError"]!);
+    }
+
     [Test]
     public async Task A_client_that_cancels_the_request_of_the_call_in_progress_stops_it()
     {
