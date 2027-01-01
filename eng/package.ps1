@@ -171,7 +171,16 @@ try {
     finally {
         Pop-Location
     }
-    Copy-Item -LiteralPath (Join-Path $stage "sbom/cluewren-$version.cdx.json") -Destination $out
+    $inventory = Join-Path $stage "sbom/cluewren-$version.cdx.json"
+    $sbom = Get-Content -Raw -LiteralPath $inventory -Encoding utf8 | ConvertFrom-Json -AsHashtable -NoEnumerate
+    $manifests = @{}
+    foreach ($file in Get-ChildItem -LiteralPath $install -File -Filter '*.deps.json') {
+        $name = $file.Name.Substring(0, $file.Name.Length - '.deps.json'.Length)
+        $manifests[$name] = Get-Content -Raw -LiteralPath $file.FullName -Encoding utf8 |
+            ConvertFrom-Json -AsHashtable -NoEnumerate
+    }
+    & (Join-Path $PSScriptRoot 'assert-release-sbom.ps1') -Version $version -Sbom $sbom -Manifests $manifests
+    Copy-Item -LiteralPath $inventory -Destination $out
 
     $assets = [System.Collections.Generic.List[string]]::new()
     Get-ChildItem -LiteralPath $out -File | ForEach-Object { $assets.Add($_.Name) }
