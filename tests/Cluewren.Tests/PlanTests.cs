@@ -107,7 +107,7 @@ public class StuckHarness : LeverHarness
     public override List<Option> Options(Obs obs) => base.Options(obs)[..1];
 }
 
-[NotInParallel]
+[NotInParallel, Category("runtime")]
 public class PlanTests : TempTests
 {
     readonly Game _game = Looking(new FakeLink());

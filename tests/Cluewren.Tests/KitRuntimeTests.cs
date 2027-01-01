@@ -463,7 +463,7 @@ public sealed class BoomLink : FakeLink
     protected override Vec ExtentOf(string obj) => obj.Contains("Crate") ? new Vec(12, 12, 8) : base.ExtentOf(obj);
 }
 
-[NotInParallel]
+[NotInParallel, Category("runtime")]
 public class KitRuntimeTests : TempTests
 {
     readonly FakeLink _link;

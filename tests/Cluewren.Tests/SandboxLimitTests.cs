@@ -7,7 +7,7 @@ using NextUnit.Core;
 
 namespace Cluewren.Tests;
 
-[NotInParallel]
+[NotInParallel, NextUnit.Category("sandbox")]
 public sealed class SandboxLimitTests(ITestOutput output) : IDisposable
 {
     readonly string _root = Path.Combine(Path.GetTempPath(), "playtest-limits-" + Guid.NewGuid().ToString("N"));

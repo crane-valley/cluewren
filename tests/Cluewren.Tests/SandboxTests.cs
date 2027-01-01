@@ -117,7 +117,7 @@ sealed class FixedJev(string? answer) : IDecisionRelay
     }
 }
 
-[NotInParallel]
+[NotInParallel, Category("sandbox")]
 public sealed class SandboxTests : IDisposable
 {
     readonly string _root = Path.Combine(Path.GetTempPath(), "playtest-sandbox-" + Guid.NewGuid().ToString("N"));
