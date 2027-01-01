@@ -98,6 +98,98 @@ public sealed class RendezvousTests : IDisposable
     static Invite By(int brain, long? born = null) =>
         new(Url, "c2VjcmV0", brain, born ?? Rendezvous.Born(brain), DateTimeOffset.UnixEpoch, Protocol, "editor-1");
 
+    (int Code, string Output, string Error) Status(params string[] args)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        int code = HostStatus.Run(args, _projects, _folder, output, error);
+        return (code, output.ToString().Trim(), error.ToString().Trim());
+    }
+
+    [Test]
+    public void Status_leaves_absent_folders_and_stale_adverts_alone()
+    {
+        Assert.Equal((1, """{"status":"missing"}""", ""), Status());
+        Assert.False(Directory.Exists(_folder));
+
+        var path = Advert.Write(_folder, Dead(), Project("Game"), host: "game");
+        var original = File.ReadAllBytes(path);
+        Assert.Equal((1, """{"status":"missing"}""", ""), Status("--host", "game"));
+        Assert.Equal(original, File.ReadAllBytes(path));
+        Assert.False(Directory.Exists(Rendezvous.InvitesFolder(_folder)));
+    }
+
+    [Test]
+    public void Status_selects_the_same_host_as_a_run_without_inviting_it()
+    {
+        var project = Project("Private project");
+        var game = Advert.Write(_folder, Me, project, "Unreal", host: "game");
+        File.SetLastWriteTimeUtc(game, DateTime.UtcNow.AddSeconds(-1));
+        Advert.Write(_folder, Other().Pid, project, "Unity", host: "editor");
+
+        Assert.Equal((0, """{"status":"advertised","engine":"unity","host":"editor"}""", ""), Status());
+        Assert.Equal((0, """{"status":"advertised","engine":"unreal","host":"game"}""", ""),
+            Status("--host", "game", "--project", project));
+        Assert.False(Directory.Exists(Rendezvous.InvitesFolder(_folder)));
+    }
+
+    [Test]
+    public void Status_requires_one_project_before_applying_the_host_filter_and_keeps_paths_private()
+    {
+        var a = Project("Project A");
+        var b = Project("Project B");
+        Advert.Write(_folder, Me, a, "Godot", host: "editor");
+        Advert.Write(_folder, Other().Pid, b, host: "game");
+
+        Assert.Equal((1, """{"status":"ambiguous"}""", ""), Status("--host", "editor"));
+        Assert.Equal((1, """{"status":"missing"}""", ""), Status("--project", b, "--host", "editor"));
+        Assert.Equal((0, """{"status":"advertised","engine":"godot","host":"editor"}""", ""),
+            Status("--project", a));
+    }
+
+    [Test]
+    public void Status_restricts_reported_fields_and_respects_unlabelled_adverts()
+    {
+        Advert.Write(_folder, Me, Project("Foo"), "untrusted text", id: "private", pluginVersion: "private");
+        Assert.Equal((0, """{"status":"advertised","engine":"unknown","host":"unknown"}""", ""), Status());
+        Assert.Equal((1, """{"status":"missing"}""", ""), Status("--host", "editor"));
+    }
+
+    [Test]
+    public void Status_distinguishes_busy_and_incompatible_without_changing_an_invite()
+    {
+        var project = Project("Game");
+        Advert.Write(_folder, Me, project, min: 1, max: 1, host: "game");
+        Assert.Equal((1, """{"status":"incompatible"}""", ""), Status("--host", "game"));
+        Assert.Equal((1, """{"status":"missing"}""", ""), Status("--host", "editor"));
+
+        Advert.Write(_folder, Me, project, host: "game");
+        var path = Rendezvous.WriteInvite(_folder, Me, By(Other().Pid));
+        var original = File.ReadAllBytes(path);
+        Assert.Equal((1, """{"status":"busy"}""", ""), Status());
+        Assert.Equal(original, File.ReadAllBytes(path));
+    }
+
+    [Test]
+    public void Status_refuses_unknown_repeated_incomplete_and_nonlocal_options()
+    {
+        var project = Project("A");
+        string[][] invalid = [
+            ["--project"], ["--project", "relative"], ["--project", Path.Combine(project, "absent")],
+            ["--project", project, "--project", project], ["--host"], ["--host", "other"],
+            ["--host", "editor", "--host", "game"], ["--connect-timeout-seconds", "5"], [project],
+        ];
+        foreach (var args in invalid)
+        {
+            var result = Status(args);
+            Assert.Equal(2, result.Code);
+            Assert.Empty(result.Output);
+            Assert.NotEmpty(result.Error);
+            Assert.False(result.Error.Contains(project, StringComparison.Ordinal));
+        }
+        Assert.False(Directory.Exists(_folder));
+    }
+
     [Test]
     public void An_advert_is_read_with_its_engine_in_lower_case_and_the_time_it_was_written()
     {

@@ -12,6 +12,8 @@ const string Usage = """
       cluewren connect claude|codex [--remove]   set up your own agent to use Cluewren
       cluewren connect codex --approve-tools     the same, and Codex calls Cluewren's tools without asking
       cluewren mcp                               the MCP server your agent starts
+      cluewren status [--project <folder>] [--host editor|game]
+                                                 check for a matching host once and print JSON without connecting
       cluewren run <run folder> [seconds] [--project <folder>] [--host editor|game] [--connect-timeout-seconds <n>]
                                                  play <run folder>/harness.cs once, without an agent, in the
                                                  editor or built game of <folder> (default: this folder, inside
@@ -43,10 +45,12 @@ switch (args)
         Console.WriteLine(Connect.DescriberInstructions());
         return 0;
     case ["connect", "claude" or "codex", "--help" or "-h"]:
-    case ["connect" or "mcp" or "run" or "test", "--help" or "-h"]:
+    case ["connect" or "mcp" or "run" or "test" or "status", "--help" or "-h"]:
     case ["--help" or "-h", ..]:
         Console.WriteLine(Usage);
         return 0;
+    case ["status", ..]:
+        return HostStatus.Run(args[1..], Environment.CurrentDirectory, Rendezvous.DefaultFolder, Console.Out, Console.Error);
     case ["run", _, ..]:
         if (SandboxSetting() is not { } sandbox)
             return 2;

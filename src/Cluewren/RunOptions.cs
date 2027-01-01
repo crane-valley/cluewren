@@ -3,6 +3,32 @@ using Cluewren.Bridge;
 
 namespace Cluewren;
 
+sealed class HostSelectionOptions
+{
+    public string? Project { get; private set; }
+    public string? Host { get; private set; }
+
+    public bool TryRead(string[] args, ref int i)
+    {
+        switch (args[i])
+        {
+            case "--project":
+                if (Project is not null || ++i == args.Length
+                    || !ProjectScope.IsLocalPath(args[i]) || !Directory.Exists(args[i]))
+                    throw new ArgumentException("Specify --project once with the full local path of an existing game project folder.");
+                Project = args[i];
+                return true;
+            case "--host":
+                if (Host is not null || ++i == args.Length || !EditorAdvert.IsHost(args[i]))
+                    throw new ArgumentException("Specify --host once with editor or game.");
+                Host = args[i];
+                return true;
+            default:
+                return false;
+        }
+    }
+}
+
 public sealed record RunOptions(string Folder, double Seconds, string? Project, TimeSpan? ConnectTimeout)
 {
     const int MaxTimerSeconds = (int)((uint.MaxValue - 1) / 1000);
@@ -12,27 +38,15 @@ public sealed record RunOptions(string Folder, double Seconds, string? Project, 
     public static RunOptions Parse(string[] args)
     {
         string? folder = null;
-        string? project = null;
-        string? host = null;
+        var target = new HostSelectionOptions();
         double? seconds = null;
         TimeSpan? wait = null;
         for (var i = 0; i < args.Length; i++)
         {
             var arg = args[i];
-            if (arg == "--project")
-            {
-                if (project is not null || ++i == args.Length
-                    || !ProjectScope.IsLocalPath(args[i]) || !Directory.Exists(args[i]))
-                    throw new ArgumentException("Specify --project once with the full local path of an existing game project folder.");
-                project = args[i];
-            }
-            else if (arg == "--host")
-            {
-                if (host is not null || ++i == args.Length || !EditorAdvert.IsHost(args[i]))
-                    throw new ArgumentException("Specify --host once with editor or game.");
-                host = args[i];
-            }
-            else if (arg == "--connect-timeout-seconds")
+            if (target.TryRead(args, ref i))
+                continue;
+            if (arg == "--connect-timeout-seconds")
             {
                 if (wait is not null || ++i == args.Length
                     || !int.TryParse(args[i], NumberStyles.None, CultureInfo.InvariantCulture, out var limit)
@@ -61,6 +75,6 @@ public sealed record RunOptions(string Folder, double Seconds, string? Project, 
         }
         if (string.IsNullOrWhiteSpace(folder))
             throw new ArgumentException("Give the run folder that contains harness.cs.");
-        return new RunOptions(folder, seconds ?? 30, project, wait) { Host = host };
+        return new RunOptions(folder, seconds ?? 30, target.Project, wait) { Host = target.Host };
     }
 }

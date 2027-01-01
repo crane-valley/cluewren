@@ -102,6 +102,7 @@ This section describes the source in this revision of the repository. If you use
 - `cluewren connect claude|codex [--remove]`: set up your agent (`--remove` takes it out)
 - `cluewren connect codex --approve-tools`: set up Codex and write `default_tools_approval_mode = "approve"` so Codex calls Cluewren's tools without asking
 - `cluewren mcp`: the MCP server your agent starts
+- [`cluewren status`](#check-for-a-host) checks once for the editor or game a run would choose.
 - `cluewren run <run folder> [seconds] [--project <folder>] [--host editor|game] [--connect-timeout-seconds <n>]` plays `<run folder>/harness.cs` once without an agent. It prints the result and leaves traces in `<run folder>/work`. Only an agent's run writes `report.json`.
 - [`cluewren test`](docs/REGRESSION.md) (preview) lists, selects or repeats saved checks in a dedicated Unity 6 editor and returns a build result.
 - `cluewren --version`: this build's version
@@ -112,6 +113,25 @@ This section describes the source in this revision of the repository. If you use
 If you have both open for the same project, Cluewren takes the one that announced itself last. To play only the built game, ask your agent to set `host` to `game` in `start_run`, or pass `--host game` to `cluewren run`. Use `editor` for the editor. Cluewren waits for the kind you select and never falls back to the other one.
 
 If more than one project matches, select the project too. Set `project` in `start_run` or pass `--project` with the full path to its folder.
+
+### Check for a host
+
+Run `cluewren status` from your project folder. You can use the same `--project` and `--host` options as `run`.
+
+```powershell
+.\cluewren.exe status --project "D:\Games\My Game" --host game
+```
+
+The command reads local announcements once. It does not start a run, reserve the game or test the connection. It prints one JSON object without paths or process IDs. For example, a running Godot build can give `{"status":"advertised","engine":"godot","host":"game"}`. An unrecognized engine or host is `unknown`.
+
+| Exit | Status | What to do |
+| --- | --- | --- |
+| 0 | `advertised` | Start the playtest. The selection can change between commands. |
+| 1 | `missing` | Check the project and host options. Open the editor with the plugin enabled or start the build with its connect flag. |
+| 1 | `ambiguous` | Use `--project` to select one project. |
+| 1 | `incompatible` | Install the plugin and command from the same release. |
+| 1 | `busy` | Wait for the other session to finish. |
+| 2 | No JSON | Check the error message and `cluewren status --help`. |
 
 ### Play a harness once
 

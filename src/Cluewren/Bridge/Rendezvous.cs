@@ -89,7 +89,9 @@ public static class Rendezvous
 
     // An advert whose process is gone is removed: the plugin of an editor that crashed never got to. So is one older
     // than the process that has its pid now, which is some other program's.
-    public static IReadOnlyList<EditorAdvert> Editors(string folder)
+    public static IReadOnlyList<EditorAdvert> Editors(string folder) => ReadEditors(folder, removeStale: true);
+
+    internal static IReadOnlyList<EditorAdvert> ReadEditors(string folder, bool removeStale)
     {
         var editors = new List<EditorAdvert>();
         var from = EditorsFolder(folder);
@@ -108,14 +110,16 @@ public static class Rendezvous
                     using var process = Process.GetProcessById(pid);
                     if (process.HasExited)
                     {
-                        File.Delete(file);
+                        if (removeStale)
+                            File.Delete(file);
                         continue;
                     }
                     started = process.StartTime.ToUniversalTime();
                 }
                 catch (Exception e) when (e is ArgumentException or InvalidOperationException)
                 {
-                    File.Delete(file);
+                    if (removeStale)
+                        File.Delete(file);
                     continue;
                 }
                 // A process this one may not ask about (an editor run as administrator) is not known to be gone.
@@ -125,7 +129,8 @@ public static class Rendezvous
                 }
                 if (info.LastWriteTimeUtc < started - AdvertSlack)
                 {
-                    File.Delete(file);
+                    if (removeStale)
+                        File.Delete(file);
                     continue;
                 }
                 if (info.Length > MaxAdvertBytes)
@@ -269,7 +274,10 @@ public static class Rendezvous
     // The folder of the editor named is opened here and stays open in what is returned: the run is bound to that
     // identity, not to a path looked up again.
     public static Choice Choose(ProjectScope scope, IReadOnlyList<EditorAdvert> editors, string folder, int protocol,
-        string? host = null)
+        string? host = null) => Assess(scope, editors, folder, protocol, host).Choice;
+
+    internal static (Choice Choice, string Status) Assess(ProjectScope scope, IReadOnlyList<EditorAdvert> editors,
+        string folder, int protocol, string? host)
     {
         var matching = new List<ChosenEditor>();
         ChosenEditor? kept = null;
@@ -279,13 +287,13 @@ public static class Rendezvous
                 if (ProjectScope.IsLocalPath(editor.ProjectDir) && scope.Admit(editor.ProjectDir) is { } admitted)
                     matching.Add(new ChosenEditor(editor, admitted));
             if (matching.Count == 0 && host is null)
-                return new Choice(null, editors.Count == 0
+                return (new Choice(null, editors.Count == 0
                     ? "No editor with the Cluewren plugin is open"
-                    : $"No open editor has that project. Open: {string.Join("; ", editors.Select(e => e.Described))}", false);
+                    : $"No open editor has that project. Open: {string.Join("; ", editors.Select(e => e.Described))}", false), "missing");
             var speaking = matching.Where(m => m.Editor.ProtocolMin <= protocol && protocol <= m.Editor.ProtocolMax).ToList();
             if (speaking.Any(m => !m.Folder.Is(speaking[0].Folder)))
-                return new Choice(null, "Editors of more than one project are open here: "
-                    + $"{string.Join("; ", speaking.Select(m => m.Editor.Described))}. Pass `project` with the folder of the one to play", true);
+                return (new Choice(null, "Editors of more than one project are open here: "
+                    + $"{string.Join("; ", speaking.Select(m => m.Editor.Described))}. Pass `project` with the folder of the one to play", true), "ambiguous");
             if (host is not null)
                 speaking.RemoveAll(m => m.Editor.Host != host);
             if (speaking.Count == 0)
@@ -294,19 +302,19 @@ public static class Rendezvous
                 if (old is null)
                 {
                     var others = editors.Where(e => e.Host == host).Select(e => e.Described).ToList();
-                    return new Choice(null, $"No matching {host} has announced this project"
-                        + (others.Count > 0 ? $". Open: {string.Join("; ", others)}" : ""), false);
+                    return (new Choice(null, $"No matching {host} has announced this project"
+                        + (others.Count > 0 ? $". Open: {string.Join("; ", others)}" : ""), false), "missing");
                 }
-                return new Choice(null, $"The Cluewren plugin in {old.ProjectDir} ({old.PluginVersion ?? "unknown version"}) speaks "
+                return (new Choice(null, $"The Cluewren plugin in {old.ProjectDir} ({old.PluginVersion ?? "unknown version"}) speaks "
                     + $"protocol {old.ProtocolMin}-{old.ProtocolMax} and this cluewren speaks {protocol}: tell the user to install the "
-                    + "plugin and the cluewren command of the same release", true);
+                    + "plugin and the cluewren command of the same release", true), "incompatible");
             }
             var chosen = speaking.OrderByDescending(m => m.Editor.Written).First();
             if (ReadInvite(InvitePath(folder, chosen.Editor.Pid)) is { } held && held.Pid != Environment.ProcessId && Alive(held))
-                return new Choice(null, $"The editor of {chosen.Editor.ProjectDir} is already in a run of another agent session "
-                    + $"(cluewren process {held.Pid})", true);
+                return (new Choice(null, $"The editor of {chosen.Editor.ProjectDir} is already in a run of another agent session "
+                    + $"(cluewren process {held.Pid})", true), "busy");
             kept = chosen;
-            return new Choice(chosen, null, true);
+            return (new Choice(chosen, null, true), "advertised");
         }
         finally
         {
