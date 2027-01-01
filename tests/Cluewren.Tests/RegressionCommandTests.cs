@@ -43,10 +43,10 @@ public sealed class RegressionCommandTests : IDisposable
         return JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(path));
     }
 
-    [Theory]
-    [InlineData(true, false, false)]
-    [InlineData(false, false, true)]
-    [InlineData(true, true, true)]
+    [Test]
+    [Arguments(true, false, false)]
+    [Arguments(false, false, true)]
+    [Arguments(true, true, true)]
     public void Cleanup_does_not_change_the_first_suite_stop(bool interruptFirst, bool alreadyLate, bool expectedTimeout)
     {
         using var cancel = new CancellationTokenSource();
@@ -61,30 +61,30 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Equal(expectedTimeout, suite.Expiration.IsCancellationRequested);
     }
 
-    [Theory]
-    [InlineData("--project duplicate")]
-    [InlineData("--repeat 0")]
-    [InlineData("--repeat 101")]
-    [InlineData("--repeat 2 --repeat 3")]
-    [InlineData("--case chest --case chest")]
-    [InlineData("--case chest --repeat 2 --case chest")]
-    [InlineData("--case chest --case Chest")]
-    [InlineData("--case chest --case")]
-    [InlineData("--case chest --case --plan")]
-    [InlineData("--list --case chest --case door")]
-    [InlineData("--list --case chest")]
-    [InlineData("--list --junit anything")]
-    [InlineData("--list --plan")]
-    [InlineData("--plan --plan")]
-    [InlineData("--plan --junit anything")]
-    [InlineData("--expect-plan")]
-    [InlineData("--expect-plan abc")]
-    [InlineData("--expect-plan 000000000000000000000000000000000000000000000000000000000000000G")]
-    [InlineData("--plan --expect-plan 0000000000000000000000000000000000000000000000000000000000000000")]
-    [InlineData("--suite-timeout-seconds 599")]
-    [InlineData("--suite-timeout-seconds 86401")]
-    [InlineData("--repeat 1e0")]
-    [InlineData("--unsupported")]
+    [Test]
+    [Arguments("--project duplicate")]
+    [Arguments("--repeat 0")]
+    [Arguments("--repeat 101")]
+    [Arguments("--repeat 2 --repeat 3")]
+    [Arguments("--case chest --case chest")]
+    [Arguments("--case chest --repeat 2 --case chest")]
+    [Arguments("--case chest --case Chest")]
+    [Arguments("--case chest --case")]
+    [Arguments("--case chest --case --plan")]
+    [Arguments("--list --case chest --case door")]
+    [Arguments("--list --case chest")]
+    [Arguments("--list --junit anything")]
+    [Arguments("--list --plan")]
+    [Arguments("--plan --plan")]
+    [Arguments("--plan --junit anything")]
+    [Arguments("--expect-plan")]
+    [Arguments("--expect-plan abc")]
+    [Arguments("--expect-plan 000000000000000000000000000000000000000000000000000000000000000G")]
+    [Arguments("--plan --expect-plan 0000000000000000000000000000000000000000000000000000000000000000")]
+    [Arguments("--suite-timeout-seconds 599")]
+    [Arguments("--suite-timeout-seconds 86401")]
+    [Arguments("--repeat 1e0")]
+    [Arguments("--unsupported")]
     public async Task Invalid_commands_never_connect(string command)
     {
         Assert.Equal(2, await Invoke(command.Split(' ')));
@@ -93,14 +93,14 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(Project, ".cluewren")));
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task A_relative_project_is_rejected_even_without_a_duplicate_option()
     {
         Assert.Equal(2, await TestCommand.Run(["--project", ".", "--list"], _output, _error, default));
         Assert.StartsWith("invalid_path:", _error.ToString());
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task An_unknown_case_is_rejected_before_connecting()
     {
         Assert.Equal(2, await Invoke("--case", "nobody"));
@@ -109,7 +109,7 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(Project, ".cluewren")));
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task A_missing_selection_does_not_run_the_other_requested_cases()
     {
         Assert.Equal(2, await Invoke("--case", "chest", "--case", "missing", "--junit", Xml));
@@ -119,7 +119,7 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Equal("invalid_suite", (string?)Assert.Single(XDocument.Load(Xml).Descendants("error")).Attribute("type"));
     }
 
-    [Fact]
+    [Test]
     public async Task A_selection_cannot_exceed_the_attempt_limit()
     {
         var flags = Enumerable.Range(0, 101).SelectMany(i => new[] { "--case", $"case-{i}" }).ToArray();
@@ -128,7 +128,7 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Equal(0, _editor.Connections);
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task Listing_does_not_compile_or_start_a_run()
     {
         File.WriteAllText(Harness, "not C#");
@@ -147,7 +147,7 @@ public sealed class RegressionCommandTests : IDisposable
         return result;
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task Plan_uses_the_selected_cases_and_budget_without_running_code()
     {
         File.WriteAllText(Harness, "private input, not C#");
@@ -158,16 +158,16 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Equal(2, plan.GetProperty("repeat").GetInt32());
         Assert.Equal(1130, plan.GetProperty("suiteTimeoutSeconds").GetInt32());
         Assert.Matches("^[0-9a-f]{64}$", plan.GetProperty("planSha256").GetString());
-        Assert.DoesNotContain("private", plan.GetRawText());
-        Assert.DoesNotContain("project", plan.GetRawText());
+        Assert.DoesNotContainSubstring("private", plan.GetRawText());
+        Assert.DoesNotContainSubstring("project", plan.GetRawText());
         Assert.Equal(plan.GetRawText(), (await Preview("--repeat", "2")).GetRawText());
         Assert.Equal(0, _editor.Connections);
         Assert.False(Directory.Exists(Path.Combine(Project, ".cluewren")));
     }
 
-    [WindowsTheory(windows11X64: true)]
-    [InlineData("--repeat 2 --suite-timeout-seconds 1129")]
-    [InlineData("--case missing")]
+    [Test, RequiresWindows(windows11X64: true)]
+    [Arguments("--repeat 2 --suite-timeout-seconds 1129")]
+    [Arguments("--case missing")]
     public async Task Plan_applies_the_execution_limits(string command)
     {
         Assert.Equal(2, await Invoke(["--plan", .. command.Split(' ')]));
@@ -176,7 +176,7 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Equal(0, _editor.Connections);
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task Plan_preserves_suite_order_and_distinguishes_cases_with_identical_budgets()
     {
         var suite = TestSuite.Parse(File.ReadAllBytes(Suite));
@@ -198,7 +198,7 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(Project, ".cluewren")));
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task Selected_cases_control_the_plan_budget_and_order_on_every_pass()
     {
         var suite = TestSuite.Parse(File.ReadAllBytes(Suite));
@@ -224,12 +224,12 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(Project, ".cluewren")));
     }
 
-    [WindowsTheory(windows11X64: true)]
-    [InlineData("source")]
-    [InlineData("library")]
-    [InlineData("manifest")]
-    [InlineData("repeat")]
-    [InlineData("timeout")]
+    [Test, RequiresWindows(windows11X64: true)]
+    [Arguments("source")]
+    [Arguments("library")]
+    [Arguments("manifest")]
+    [Arguments("repeat")]
+    [Arguments("timeout")]
     public async Task Plan_guard_rejects_a_change_before_starting_a_run(string change)
     {
         var plan = await Preview();
@@ -248,7 +248,7 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(Project, ".cluewren")));
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task Plan_guard_accepts_the_same_inputs_and_explicit_timeout()
     {
         var plan = await Preview("--suite-timeout-seconds", "1500");
@@ -259,13 +259,13 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.True(Report().GetProperty("complete").GetBoolean());
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task Early_failure_produces_a_safe_suite_error_and_never_overwrites()
     {
         File.WriteAllText(Suite, "bad <local> text");
         Assert.Equal(2, await Invoke("--junit", Xml));
         var report = File.ReadAllText(Xml);
-        Assert.DoesNotContain("local", report);
+        Assert.DoesNotContainSubstring("local", report);
         Assert.Equal("__suite__", XDocument.Parse(report).Descendants("testcase").Single().Attribute("name")!.Value);
         Assert.Equal(2, await Invoke("--junit", Xml));
         Assert.Equal(report, File.ReadAllText(Xml));
@@ -275,7 +275,7 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_root, "out.xml")));
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     public async Task The_local_report_identifies_a_refused_inherited_grant_without_exposing_it_in_xml()
     {
@@ -290,12 +290,12 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Equal("isolation_error", attempt.GetProperty("reason").GetString());
         Assert.Contains(output.FullName, attempt.GetProperty("detail").GetString());
         Assert.Contains(output.FullName, _error.ToString());
-        Assert.DoesNotContain(output.FullName, File.ReadAllText(Xml));
+        Assert.DoesNotContainSubstring(output.FullName, File.ReadAllText(Xml));
         Assert.True(new FileInfo(Xml).GetAccessControl().AreAccessRulesProtected);
         Assert.Equal(0, _editor.Starts);
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task Navigation_is_available_for_choosing_inputs_but_not_for_evidence()
     {
         var source = RegressionChildTests.Source
@@ -307,11 +307,11 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Equal(0, await Invoke());
         var report = Report().GetRawText();
         Assert.Contains("lastAppliedFrame", report);
-        Assert.DoesNotContain("corridor", report);
-        Assert.DoesNotContain("yawDegrees", report);
+        Assert.DoesNotContainSubstring("corridor", report);
+        Assert.DoesNotContainSubstring("yawDegrees", report);
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task A_cancelled_repeat_does_not_count_as_a_different_game_result()
     {
         _editor.Change = () =>
@@ -325,9 +325,9 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Empty(report.GetProperty("inconsistentCases").EnumerateArray());
     }
 
-    [WindowsTheory(windows11X64: true)]
-    [InlineData("unavailable")]
-    [InlineData("premature")]
+    [Test, RequiresWindows(windows11X64: true)]
+    [Arguments("unavailable")]
+    [Arguments("premature")]
     public async Task Bad_checks_get_a_private_diagnostic_without_stopping_the_next_attempt(string problem)
     {
         _editor.Mode = problem;
@@ -337,20 +337,20 @@ public sealed class RegressionCommandTests : IDisposable
         var attempts = Report().GetProperty("attempts").EnumerateArray().ToArray();
         Assert.Equal(2, attempts.Length);
         var xml = File.ReadAllText(Xml);
-        Assert.DoesNotContain(Project, xml);
+        Assert.DoesNotContainSubstring(Project, xml);
         Assert.All(attempts, entry =>
         {
             Assert.Equal("kit_exception", entry.GetProperty("reason").GetString());
             var log = entry.GetProperty("diagnostics").GetString()!;
             Assert.Equal($".cluewren/runs/{entry.GetProperty("trialId").GetGuid():D}/work/compiler.log", log);
             Assert.Contains("kit_exception:", File.ReadAllText(Path.Combine(Project, log)));
-            Assert.DoesNotContain(Path.GetFileName(log), xml);
+            Assert.DoesNotContainSubstring(Path.GetFileName(log), xml);
         });
         Assert.Equal(2, _editor.Starts);
         Assert.Equal(2, _editor.Verified);
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task Repeating_does_not_erase_a_failure_or_reload_the_harness()
     {
         _editor.Change = () => File.WriteAllText(Harness, "not C#");
@@ -366,21 +366,21 @@ public sealed class RegressionCommandTests : IDisposable
         var xml = XDocument.Load(Xml);
         Assert.Single(xml.Descendants("failure"));
         Assert.Empty(xml.Descendants("error"));
-        Assert.DoesNotContain(Project, xml.ToString());
+        Assert.DoesNotContainSubstring(Project, xml.ToString());
         Assert.Equal(2, _editor.Starts);
         Assert.Equal(2, _editor.Frozen);
         Assert.Equal(2, _editor.Restored);
         Assert.True(_editor.Disposed);
     }
 
-    [WindowsTheory(windows11X64: true)]
-    [InlineData("success", 0, "passed")]
-    [InlineData("initial", 3, "inconclusive")]
-    [InlineData("disconnect", 2, "error")]
-    [InlineData("internal-cancel", 2, "error")]
-    [InlineData("cancel", 130, "cancelled")]
-    [InlineData("teardown", 2, "error")]
-    [InlineData("dispose", 2, "passed")]
+    [Test, RequiresWindows(windows11X64: true)]
+    [Arguments("success", 0, "passed")]
+    [Arguments("initial", 3, "inconclusive")]
+    [Arguments("disconnect", 2, "error")]
+    [Arguments("internal-cancel", 2, "error")]
+    [Arguments("cancel", 130, "cancelled")]
+    [Arguments("teardown", 2, "error")]
+    [Arguments("dispose", 2, "passed")]
     public async Task Runtime_results_include_cleanup_and_connection_failures(string mode, int expected, string status)
     {
         _editor.Mode = mode;
@@ -404,9 +404,9 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Equal(1, _editor.Restored);
     }
 
-    [WindowsTheory(windows11X64: true)]
-    [InlineData("missed-fault", "scenario_timeout,target_mismatch")]
-    [InlineData("received-fault", "target_mismatch")]
+    [Test, RequiresWindows(windows11X64: true)]
+    [Arguments("missed-fault", "scenario_timeout,target_mismatch")]
+    [Arguments("received-fault", "target_mismatch")]
     public async Task Freeze_confirms_a_fault_even_if_the_original_answer_missed_its_deadline(string mode, string reasons)
     {
         _editor.Mode = mode;
@@ -420,7 +420,7 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Equal(1, _editor.Verified);
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task A_compiler_failure_reports_a_private_log_and_restores_the_editor_for_the_next_attempt()
     {
         File.WriteAllText(Harness, "invalid source text");
@@ -435,14 +435,14 @@ public sealed class RegressionCommandTests : IDisposable
             Assert.Contains("CS", File.ReadAllText(Path.Combine(Project, log)));
             Assert.Contains(log, _error.ToString());
         });
-        Assert.DoesNotContain("compiler.log", File.ReadAllText(Xml));
+        Assert.DoesNotContainSubstring("compiler.log", File.ReadAllText(Xml));
         Assert.Equal(0, _editor.Starts);
         Assert.Equal(2, _editor.Verified);
     }
 
-    [WindowsTheory(windows11X64: true)]
-    [InlineData("describe", "describe_exception", 0)]
-    [InlineData("option", "kit_exception", 2)]
+    [Test, RequiresWindows(windows11X64: true)]
+    [Arguments("describe", "describe_exception", 0)]
+    [Arguments("option", "kit_exception", 2)]
     public async Task Null_harness_results_are_reported_and_do_not_poison_the_next_trial(
         string member, string reason, int starts)
     {
@@ -463,7 +463,7 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Equal(2, _editor.Verified);
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task Oversized_input_stops_the_suite_and_still_runs_teardown()
     {
         File.WriteAllText(Harness, RegressionChildTests.Source
@@ -479,7 +479,7 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Equal(1, _editor.Restored);
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     public async Task A_suite_deadline_during_preparation_is_not_a_user_interrupt()
     {
@@ -496,7 +496,7 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Equal(0, _editor.Starts);
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task A_cancelled_before_request_still_reconciles_the_prepared_editor()
     {
         _editor.Mode = "before-cancel";
@@ -508,10 +508,10 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Empty(Report().GetProperty("suiteErrors").EnumerateArray());
     }
 
-    [WindowsTheory(windows11X64: true)]
-    [InlineData("start-cancel", 130, "cancelled", 0)]
-    [InlineData("close-cancel", 130, "passed", 1)]
-    [InlineData("close-timeout", 2, "error", 1)]
+    [Test, RequiresWindows(windows11X64: true)]
+    [Arguments("start-cancel", 130, "cancelled", 0)]
+    [Arguments("close-cancel", 130, "passed", 1)]
+    [Arguments("close-timeout", 2, "error", 1)]
     public async Task Recovery_preserves_the_first_verdict_and_stops_the_remaining_attempts(
         string mode, int expected, string status, int freezes)
     {
@@ -521,20 +521,20 @@ public sealed class RegressionCommandTests : IDisposable
         var attempts = result.GetProperty("attempts");
         Assert.Equal(status, attempts[0].GetProperty("status").GetString());
         Assert.Equal("notRun", attempts[1].GetProperty("status").GetString());
-        Assert.DoesNotContain("preparation_timeout", result.ToString());
+        Assert.DoesNotContainSubstring("preparation_timeout", result.ToString());
         Assert.Equal(freezes, _editor.Frozen);
         Assert.Equal(1, _editor.Restored);
         Assert.Equal(1, _editor.Verified);
         Assert.Single(XDocument.Load(Xml).Descendants("skipped"));
     }
 
-    [WindowsTheory(windows11X64: true)]
-    [InlineData("freeze-error", "Cleanup failed while freezing the game.")]
-    [InlineData("freeze-report", "Cleanup failed while freezing the game.")]
-    [InlineData("close-timeout", "Cleanup failed while stopping play.")]
-    [InlineData("verify-error", "Cleanup failed while checking the editor state.")]
-    [InlineData("recovery-errors", "Cleanup failed while freezing the game.")]
-    [InlineData("start-error", "Initial isolation check failed.")]
+    [Test, RequiresWindows(windows11X64: true)]
+    [Arguments("freeze-error", "Cleanup failed while freezing the game.")]
+    [Arguments("freeze-report", "Cleanup failed while freezing the game.")]
+    [Arguments("close-timeout", "Cleanup failed while stopping play.")]
+    [Arguments("verify-error", "Cleanup failed while checking the editor state.")]
+    [Arguments("recovery-errors", "Cleanup failed while freezing the game.")]
+    [Arguments("start-error", "Initial isolation check failed.")]
     public async Task Cleanup_diagnostics_identify_the_first_failure_without_copying_exception_text(
         string mode, string detail)
     {
@@ -554,10 +554,10 @@ public sealed class RegressionCommandTests : IDisposable
         var xml = XDocument.Load(Xml);
         Assert.Single(xml.Descendants("error"));
         Assert.Single(xml.Descendants("skipped"));
-        Assert.DoesNotContain("private diagnostic", $"{report} {_error} {_output} {xml}");
+        Assert.DoesNotContainSubstring("private diagnostic", $"{report} {_error} {_output} {xml}");
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task An_external_file_winning_the_report_race_is_left_intact()
     {
         _editor.Change = () => File.WriteAllText(Xml, "unrelated");
@@ -569,7 +569,7 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Single(Directory.GetFiles(Path.GetDirectoryName(Xml)!));
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task The_first_on_disk_state_is_incomplete_until_the_run_closes()
     {
         JsonElement snapshot = default;
@@ -581,7 +581,7 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.True(Report().GetProperty("complete").GetBoolean());
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task A_local_editor_initialization_timeout_does_not_expire_the_suite_budget()
     {
         _editor.Mode = "initialize-timeout";
@@ -595,7 +595,7 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.True(_editor.Disposed);
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task A_cancelled_initialization_finishes_without_starting_a_trial()
     {
         _editor.Mode = "initialize-cancel-clean";
@@ -612,10 +612,10 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.True(_editor.Disposed);
     }
 
-    [WindowsTheory(windows11X64: true)]
-    [InlineData("initialize-error", "connection_error")]
-    [InlineData("initialize-cancel", "cancelled")]
-    [InlineData("initialize-cancel-timeout", "cancelled")]
+    [Test, RequiresWindows(windows11X64: true)]
+    [Arguments("initialize-error", "connection_error")]
+    [Arguments("initialize-cancel", "cancelled")]
+    [Arguments("initialize-cancel-timeout", "cancelled")]
     public async Task Shutdown_errors_do_not_mask_the_original_reason(string mode, string reason)
     {
         _editor.Mode = mode;
@@ -630,7 +630,7 @@ public sealed class RegressionCommandTests : IDisposable
             Assert.Equal("connection_error", errors[0]);
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task Broken_console_pipes_do_not_prevent_a_final_report()
     {
         _editor.Change = () => { _output.Dispose(); _error.Dispose(); };
@@ -648,7 +648,7 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.True(_editor.Disposed);
     }
 
-    [WindowsFact(windows11X64: true)]
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task A_reader_can_hold_an_intermediate_snapshot_briefly()
     {
         Task? release = null;

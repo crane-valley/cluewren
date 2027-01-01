@@ -141,7 +141,7 @@ public class PlaytestRunTests
     static Task<PlaytestRun> OpenAsync(FakeEditor editor, RunRequest request) =>
         PlaytestRun.OpenAsync(editor.Link, request, new NoJev(), "test", SandboxMode.Auto);
 
-    [Fact]
+    [Test]
     public async Task Opening_a_run_writes_its_briefing_into_its_own_folder()
     {
         await using var editor = await FakeEditor.StartAsync();
@@ -156,7 +156,7 @@ public class PlaytestRunTests
         Assert.Null(run.Ended);
     }
 
-    [Fact]
+    [Test]
     public async Task The_projects_home_is_one_dot_folder_that_git_ignores_whatever_the_engine()
     {
         await using var editor = await FakeEditor.StartAsync();
@@ -175,9 +175,9 @@ public class PlaytestRunTests
             Assert.Contains(folder, instructions);
     }
 
-    [Theory]
-    [InlineData("unity", "editor")]
-    [InlineData("godot", "game")]
+    [Test]
+    [Arguments("unity", "editor")]
+    [Arguments("godot", "game")]
     public async Task Opening_a_run_waits_for_the_export_summary_in_the_dot_folder(string engine, string host)
     {
         await using var editor = await FakeEditor.StartAsync(exported: false, engine: engine, host: host);
@@ -196,10 +196,10 @@ public class PlaytestRunTests
         await using var run = await opening.WaitAsync(TimeSpan.FromSeconds(30));
     }
 
-    [Theory]
-    [InlineData("unity", false)]
-    [InlineData("unity", true)]
-    [InlineData("unreal", false)]
+    [Test]
+    [Arguments("unity", false)]
+    [Arguments("unity", true)]
+    [Arguments("unreal", false)]
     public async Task A_built_game_is_not_waited_on_for_an_export_only_the_editor_writes(string engine, bool exported)
     {
         await using var game = await FakeEditor.StartAsync(exported: exported, engine: engine, host: "game");
@@ -209,7 +209,7 @@ public class PlaytestRunTests
         Assert.Equal(exported, instructions.Contains(PlaytestRun.ExportFolder(game.Project), StringComparison.Ordinal));
     }
 
-    [Fact]
+    [Test]
     public async Task Unreal_waits_for_the_current_export_even_with_an_existing_summary()
     {
         var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -226,9 +226,9 @@ public class PlaytestRunTests
         Assert.Contains(folder, await File.ReadAllTextAsync(Path.Combine(run.RunFolder, "INSTRUCTIONS.md")));
     }
 
-    [Theory]
-    [InlineData("unavailable", true)]
-    [InlineData("ready", false)]
+    [Test]
+    [Arguments("unavailable", true)]
+    [Arguments("ready", false)]
     public async Task Unreal_omits_an_unusable_export_from_instructions_and_search(string state, bool summaryExists)
     {
         await using var editor = await FakeEditor.StartAsync(project =>
@@ -240,14 +240,14 @@ public class PlaytestRunTests
         }, exported: summaryExists, engine: "unreal", exportState: action => action == "status" ? state : "pending");
         await using var run = await OpenAsync(editor, new RunRequest("Open the gate", "goal")).WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Contains("Source/LiveGate.cpp", run.Opening);
-        Assert.DoesNotContain("StaleGate.txt", run.Opening);
-        Assert.DoesNotContain(PlaytestRun.ExportFolder(editor.Project),
+        Assert.DoesNotContainSubstring("StaleGate.txt", run.Opening);
+        Assert.DoesNotContainSubstring(PlaytestRun.ExportFolder(editor.Project),
             await File.ReadAllTextAsync(Path.Combine(run.RunFolder, "INSTRUCTIONS.md")));
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
     public async Task Older_Unreal_plugins_need_a_new_summary_write_to_supply_an_export(bool rewrite)
     {
         var old = DateTime.UtcNow.AddDays(-1);
@@ -267,7 +267,7 @@ public class PlaytestRunTests
         Assert.Equal(rewrite, run.Opening.Contains(".cluewren/export/summary.txt", StringComparison.Ordinal));
     }
 
-    [Fact]
+    [Test]
     public async Task A_gitignore_the_user_changed_is_left_as_it_is()
     {
         const string shared = "*\n!memory/\n";
@@ -277,7 +277,7 @@ public class PlaytestRunTests
         Assert.Equal(shared, await File.ReadAllTextAsync(Path.Combine(PlaytestRun.HomeFolder(editor.Project), ".gitignore")));
     }
 
-    [Fact]
+    [Test]
     public async Task A_run_past_its_time_limit_ends_itself_with_a_report()
     {
         await using var editor = await FakeEditor.StartAsync();
@@ -292,7 +292,7 @@ public class PlaytestRunTests
         Assert.Contains("has ended", after.Text);
     }
 
-    [Fact]
+    [Test]
     public async Task A_finished_run_records_the_kit_it_was_played_with()
     {
         Assert.NotEqual("", PlaytestRun.KitVersion);
@@ -313,12 +313,12 @@ public class PlaytestRunTests
         Assert.Equal(JsonValueKind.Null, report.RootElement.GetProperty("sandbox_note").ValueKind);
     }
 
-    [Theory]
-    [InlineData("0.0.1", true, false, true)]
-    [InlineData("0.0.1", false, true, true)]
-    [InlineData("0.0.1", false, false, false)]
-    [InlineData("this", true, true, false)]
-    [InlineData(null, true, true, false)]
+    [Test]
+    [Arguments("0.0.1", true, false, true)]
+    [Arguments("0.0.1", false, true, true)]
+    [Arguments("0.0.1", false, false, false)]
+    [Arguments("this", true, true, false)]
+    [Arguments(null, true, true, false)]
     public async Task The_briefing_says_the_kit_changed_when_what_was_written_for_it_last_ran_on_another(string? kit, bool lib,
         bool earlier, bool said)
     {
@@ -339,12 +339,12 @@ public class PlaytestRunTests
             Assert.Contains($"## The kit changed\nlib.cs and the earlier harnesses were last used with kit {kit}; this is kit "
                 + $"{PlaytestRun.KitVersion}.", run.Opening);
         else
-            Assert.DoesNotContain("The kit changed", run.Opening);
+            Assert.DoesNotContainSubstring("The kit changed", run.Opening);
         Assert.Equal(lib, run.Opening.Contains("## lib.cs (compiled with every harness)"));
         Assert.Equal(earlier, run.Opening.Contains("- runs/20250101-000000: Close the gate -> no report"));
     }
 
-    [Fact]
+    [Test]
     public async Task A_call_waiting_behind_the_report_finds_the_run_ended()
     {
         await using var editor = await FakeEditor.StartAsync();

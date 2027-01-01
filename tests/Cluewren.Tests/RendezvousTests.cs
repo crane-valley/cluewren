@@ -98,7 +98,7 @@ public sealed class RendezvousTests : IDisposable
     static Invite By(int brain, long? born = null) =>
         new(Url, "c2VjcmV0", brain, born ?? Rendezvous.Born(brain), DateTimeOffset.UnixEpoch, Protocol, "editor-1");
 
-    [Fact]
+    [Test]
     public void An_advert_is_read_with_its_engine_in_lower_case_and_the_time_it_was_written()
     {
         var foo = Project("Foo");
@@ -117,7 +117,7 @@ public sealed class RendezvousTests : IDisposable
         Assert.Equal($"unity {foo}", read.Described);
     }
 
-    [Fact]
+    [Test]
     public void An_advert_whose_process_is_gone_is_deleted()
     {
         var foo = Project("Foo");
@@ -128,7 +128,7 @@ public sealed class RendezvousTests : IDisposable
         Assert.True(File.Exists(mine));
     }
 
-    [Fact]
+    [Test]
     public void An_advert_older_than_the_process_that_has_its_pid_is_deleted()
     {
         var path = Advert.Write(_folder, Me, Project("Foo"));
@@ -140,15 +140,15 @@ public sealed class RendezvousTests : IDisposable
         Assert.False(File.Exists(path));
     }
 
-    [Theory]
-    [InlineData("")]
-    [InlineData("""{"pid":""")]
-    [InlineData("[]")]
-    [InlineData("{}")]
-    [InlineData("""{"pid":PID,"id":"a","engine":"unity","project_dir":"","protocol_min":2,"protocol_max":2}""")]
-    [InlineData("""{"pid":PID,"id":"","engine":"unity","project_dir":"C:\\Games\\Foo","protocol_min":2,"protocol_max":2}""")]
-    [InlineData("""{"pid":PID,"id":"a","project_dir":"C:\\Games\\Foo","protocol_min":2,"protocol_max":2}""")]
-    [InlineData("""{"pid":1,"id":"a","engine":"unity","project_dir":"C:\\Games\\Foo","protocol_min":2,"protocol_max":2}""")]
+    [Test]
+    [Arguments("")]
+    [Arguments("""{"pid":""")]
+    [Arguments("[]")]
+    [Arguments("{}")]
+    [Arguments("""{"pid":PID,"id":"a","engine":"unity","project_dir":"","protocol_min":2,"protocol_max":2}""")]
+    [Arguments("""{"pid":PID,"id":"","engine":"unity","project_dir":"C:\\Games\\Foo","protocol_min":2,"protocol_max":2}""")]
+    [Arguments("""{"pid":PID,"id":"a","project_dir":"C:\\Games\\Foo","protocol_min":2,"protocol_max":2}""")]
+    [Arguments("""{"pid":1,"id":"a","engine":"unity","project_dir":"C:\\Games\\Foo","protocol_min":2,"protocol_max":2}""")]
     public void A_file_that_is_no_whole_advert_of_its_process_is_skipped_and_left_for_the_next_look(string content)
     {
         var path = Path.Combine(Directory.CreateDirectory(Rendezvous.EditorsFolder(_folder)).FullName, $"{Me}.json");
@@ -159,7 +159,7 @@ public sealed class RendezvousTests : IDisposable
         Assert.Single(Rendezvous.Editors(_folder));
     }
 
-    [Fact]
+    [Test]
     public void A_file_not_named_by_a_pid_and_an_advert_too_large_are_left_alone()
     {
         var foo = Project("Foo");
@@ -170,7 +170,7 @@ public sealed class RendezvousTests : IDisposable
         Assert.True(File.Exists(large) && File.Exists(named));
     }
 
-    [Fact]
+    [Test]
     public void With_no_editor_open_the_choice_says_so_and_is_not_final()
     {
         using var scope = ProjectScope.Related(Project("Foo"));
@@ -178,7 +178,7 @@ public sealed class RendezvousTests : IDisposable
             Rendezvous.Choose(scope, [], _folder, Protocol));
     }
 
-    [Fact]
+    [Test]
     public void Editors_of_other_projects_only_are_named_and_the_choice_is_not_final()
     {
         var (bar, baz) = (Project("Bar"), Project("Baz"));
@@ -189,7 +189,7 @@ public sealed class RendezvousTests : IDisposable
             $@"No open editor has that project. Open: unity {bar}; godot {baz}; unreal \\server\share\Foo", false), choice);
     }
 
-    [Fact]
+    [Test]
     public void An_editor_of_the_project_whose_plugin_speaks_another_protocol_is_final()
     {
         var foo = Project("Foo");
@@ -207,7 +207,7 @@ public sealed class RendezvousTests : IDisposable
         Assert.Equal(8, spoken.Chosen.Editor.Pid);
     }
 
-    [Fact]
+    [Test]
     public void Editors_of_two_projects_inside_a_related_scope_are_final_and_ask_for_project()
     {
         var games = Project("Games");
@@ -226,7 +226,7 @@ public sealed class RendezvousTests : IDisposable
         Assert.True(folder.Holds(bar));
     }
 
-    [Fact]
+    [Test]
     public void A_host_does_not_resolve_ambiguous_projects_or_accept_unlabelled_adverts()
     {
         var games = Project("Games");
@@ -247,7 +247,7 @@ public sealed class RendezvousTests : IDisposable
         }
     }
 
-    [Fact]
+    [Test]
     public void A_host_without_the_project_names_the_other_projects_open_with_that_host()
     {
         var (foo, bar, baz) = (Project("Foo"), Project("Bar"), Project("Baz"));
@@ -266,7 +266,7 @@ public sealed class RendezvousTests : IDisposable
             Rendezvous.Choose(scope, editors[1..], _folder, Protocol, "editor"));
     }
 
-    [Fact]
+    [Test]
     public void Only_a_matching_host_can_cause_a_protocol_error()
     {
         var foo = Project("Foo");
@@ -280,7 +280,7 @@ public sealed class RendezvousTests : IDisposable
         Assert.False(Rendezvous.Choose(scope, [game], _folder, Protocol, "editor").Final);
     }
 
-    [Fact]
+    [Test]
     public void Of_two_adverts_of_one_project_the_one_written_last_is_chosen()
     {
         var foo = Project("Foo");
@@ -298,7 +298,7 @@ public sealed class RendezvousTests : IDisposable
         Assert.True(folder.Holds(foo));
     }
 
-    [Fact]
+    [Test]
     public void An_editor_whose_invite_is_a_live_other_brains_is_busy()
     {
         var foo = Project("Foo");
@@ -314,7 +314,7 @@ public sealed class RendezvousTests : IDisposable
         Assert.Equal(brain.Pid, free.Chosen.Editor.Pid);
     }
 
-    [Fact]
+    [Test]
     public void This_brains_own_invite_does_not_make_the_editor_busy()
     {
         var foo = Project("Foo");
@@ -326,7 +326,7 @@ public sealed class RendezvousTests : IDisposable
         Assert.Null(choice.Problem);
     }
 
-    [Fact]
+    [Test]
     public void A_dead_brains_invite_is_replaced()
     {
         var foo = Project("Foo");
@@ -351,7 +351,7 @@ public sealed class RendezvousTests : IDisposable
 
     // Before, an invite written in the second of the one it replaced had the same time for a plugin that counts
     // whole seconds, which took it for the one it had refused and never read it.
-    [Fact]
+    [Test]
     public void An_invite_that_replaces_one_is_written_in_a_later_second()
     {
         var path = Rendezvous.InvitePath(_folder, Me);
@@ -362,13 +362,13 @@ public sealed class RendezvousTests : IDisposable
         Assert.True(second.Ticks / TimeSpan.TicksPerSecond > first.Ticks / TimeSpan.TicksPerSecond, $"{first:O} then {second:O}");
     }
 
-    [Fact]
+    [Test]
     public void Inviting_is_refused_while_a_live_brain_holds_the_editor()
     {
         var brain = Other();
         var theirs = By(brain.Pid);
         var path = Rendezvous.WriteInvite(_folder, Me, theirs);
-        var refused = Assert.Throws<RendezvousException>(
+        var refused = Assert.ThrowsExactly<RendezvousException>(
             () => Rendezvous.Invite(_folder, Editor(Me, Project("Foo")), Url, [1, 2, 3], Protocol));
         Assert.Equal($"That editor is already in a run of another agent session (cluewren process {brain.Pid})", refused.Message);
         Assert.Equal(theirs, Rendezvous.ReadInvite(path));
@@ -376,7 +376,7 @@ public sealed class RendezvousTests : IDisposable
         Assert.Equal(path, Rendezvous.WriteInvite(_folder, Me, theirs));
     }
 
-    [Fact]
+    [Test]
     public async Task Inviting_waits_for_a_brain_that_holds_the_lock_beside_the_invite_and_leaves_no_lock_behind()
     {
         var editor = Editor(Me, Project("Foo"));
@@ -394,7 +394,7 @@ public sealed class RendezvousTests : IDisposable
         Assert.Equal([path], Directory.GetFiles(Rendezvous.InvitesFolder(_folder)));
     }
 
-    [Fact]
+    [Test]
     public async Task A_lock_held_past_the_wait_refuses_the_invite_and_leaves_a_withdrawal_undone()
     {
         var editor = Editor(Me, Project("Foo"));
@@ -402,7 +402,7 @@ public sealed class RendezvousTests : IDisposable
         using (new FileStream(mine.Path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose))
         {
             var withdrawing = Task.Run(() => Rendezvous.Withdraw(mine.Path, mine.Invite));
-            var refused = await Assert.ThrowsAsync<RendezvousException>(
+            var refused = await Assert.ThrowsExactlyAsync<RendezvousException>(
                 () => Task.Run(() => Rendezvous.Invite(_folder, editor, Url, [4, 5, 6], Protocol)).WaitAsync(Patience));
             Assert.Equal("That editor is being invited by another agent session", refused.Message);
             await withdrawing.WaitAsync(Patience);
@@ -411,7 +411,7 @@ public sealed class RendezvousTests : IDisposable
         Assert.Equal([mine.Path], Directory.GetFiles(Rendezvous.InvitesFolder(_folder)));
     }
 
-    [Fact]
+    [Test]
     public void An_invite_names_this_brain_and_the_advert_it_answers()
     {
         var editor = Editor(Me, Project("Foo"), id: "the-advert");
@@ -438,7 +438,7 @@ public sealed class RendezvousTests : IDisposable
         Assert.Equal([invitation.Path], Directory.GetFiles(Rendezvous.InvitesFolder(_folder)));
     }
 
-    [Fact]
+    [Test]
     public void Withdrawing_leaves_an_invite_another_brain_has_written_since()
     {
         var mine = Rendezvous.Invite(_folder, Editor(Me, Project("Foo")), Url, [1, 2, 3], Protocol);
@@ -454,7 +454,7 @@ public sealed class RendezvousTests : IDisposable
         Rendezvous.Withdraw(Rendezvous.InvitePath(Path.Combine(_folder, "missing"), Me), theirs);
     }
 
-    [Fact]
+    [Test]
     public void Only_the_owner_has_access_to_an_invite_and_its_folders()
     {
         var path = Rendezvous.Invite(_folder, Editor(Me, Project("Foo")), Url, [1, 2, 3], Protocol).Path;
@@ -487,7 +487,7 @@ public sealed class RendezvousTests : IDisposable
         return await reasons.Reader.ReadAsync(patience.Token);
     }
 
-    [Fact]
+    [Test]
     public async Task Choosing_waits_until_an_editor_of_the_project_adverts()
     {
         var foo = Project("Foo");
@@ -504,7 +504,7 @@ public sealed class RendezvousTests : IDisposable
         Assert.False(reasons.Reader.TryRead(out _));
     }
 
-    [Fact]
+    [Test]
     public async Task Choosing_gives_up_at_the_deadline_with_the_last_reason_it_had()
     {
         var bar = Project("Bar");
@@ -517,18 +517,18 @@ public sealed class RendezvousTests : IDisposable
         var named = await Next(reasons);
         Assert.Equal($"No open editor has that project. Open: unity {bar}", named);
         deadline.Cancel();
-        var gaveUp = await Assert.ThrowsAsync<RendezvousException>(() => choosing.WaitAsync(Patience));
+        var gaveUp = await Assert.ThrowsExactlyAsync<RendezvousException>(() => choosing.WaitAsync(Patience));
         Assert.Equal(named, gaveUp.Message);
     }
 
-    [Fact]
+    [Test]
     public async Task Choosing_does_not_wait_on_a_final_reason()
     {
         var foo = Project("Foo");
         Advert.Write(_folder, Me, foo, min: 1, max: 1);
         using var scope = ProjectScope.Related(foo);
         var said = new List<string>();
-        var final = await Assert.ThrowsAsync<RendezvousException>(
+        var final = await Assert.ThrowsExactlyAsync<RendezvousException>(
             () => Rendezvous.ChooseAsync(_folder, scope, Protocol, said.Add).WaitAsync(Patience));
         Assert.Contains("speaks protocol 1-1", final.Message);
         Assert.Empty(said);

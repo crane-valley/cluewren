@@ -224,7 +224,7 @@ public sealed class ArenaLink : SimLink
     }
 }
 
-[Collection("wall clock")]
+[NotInParallel]
 public class ResearchTests
 {
     const string Hero = ArenaLink.Hero;
@@ -244,7 +244,7 @@ public class ResearchTests
 
     static double?[] Pair(Dictionary<string, object?> r, string field) => (double?[])r[field]!;
 
-    [Fact]
+    [Test]
     public async Task Foes_are_the_living_nearest_first()
     {
         const string cls = "/Game/BP_Goblin.BP_Goblin_C";
@@ -258,7 +258,7 @@ public class ResearchTests
         Assert.Empty(await Research.Foes(_game, cls));
     }
 
-    [Fact]
+    [Test]
     public async Task Nearest_sorts_by_distance_from_the_player()
     {
         var found = await Research.Nearest(_game, "/Game/BP_Goblin.BP_Goblin_C");
@@ -268,11 +268,11 @@ public class ResearchTests
         Assert.Equal([new Near(Gob1, new Vec(600, 0, 90), 600.0)], await Research.Nearest(_game, "/Game/BP_Goblin.BP_Goblin_C", within: 700));
         Assert.Equal([Crate], (await Research.Nearest(_game, new[] { Crate, Gob1, Hero }, n: 1)).Select(near => near.Actor));
         Assert.Empty(await Research.Nearest(_game, "/Game/Nothing.Nothing_C"));
-        var error = await Assert.ThrowsAsync<GameException>(async () => await Research.Nearest(_game, "Nothing"));
+        var error = await Assert.ThrowsExactlyAsync<GameException>(async () => await Research.Nearest(_game, "Nothing"));
         Assert.Matches("nearest.*no class named Nothing", error.Message);
     }
 
-    [Fact]
+    [Test]
     public async Task Teleport_goes_through_the_games_call_and_is_reported()
     {
         var at = await Research.Teleport(_game, new Vec(100, 200, 90), why: "measure the gap");
@@ -298,7 +298,7 @@ public class ResearchTests
         Assert.Equal(90 - 90 + 90 + 5, crate.Z);
         Assert.Equal(Crate, _game.Writes[^1]["object"]);
         Assert.Equal("clear the way", _game.Writes[^1]["why"]);
-        var error = await Assert.ThrowsAsync<GameException>(async () => await Research.Teleport(_game, "Arena:/Nobody_0"));
+        var error = await Assert.ThrowsExactlyAsync<GameException>(async () => await Research.Teleport(_game, "Arena:/Nobody_0"));
         Assert.Contains("teleport", error.Message);
     }
 
@@ -337,7 +337,7 @@ public class ResearchTests
         }
     }
 
-    [Fact]
+    [Test]
     public async Task Teleport_on_the_other_engines()
     {
         var unity = new Game(new DuckLink("Main:/Player"));
@@ -348,12 +348,12 @@ public class ResearchTests
         Assert.Equal(new Vec(2.0, 3.0, 1.0), Native(write["value"]));
         Assert.Equal("check", write["why"]);
         Assert.Equal(true, at["landed"]);
-        var error = await Assert.ThrowsAsync<GameException>(async () =>
+        var error = await Assert.ThrowsExactlyAsync<GameException>(async () =>
             await Research.Teleport(new Game(new DuckLink("")), new Vec(1, 2, 3)));
         Assert.Contains("no player pawn", error.Message);
     }
 
-    [Fact]
+    [Test]
     public async Task Fight_trial_measures_hits_and_says_whether_it_can_be_won()
     {
         var r = await Research.FightTrial(_game, "/Game/BP_Goblin.BP_Goblin_C", seconds: 6, every: 0.05);
@@ -403,7 +403,7 @@ public class ResearchTests
         Assert.Null(r["healed"]);
     }
 
-    [Fact]
+    [Test]
     public async Task Fight_trial_on_a_slope_reports_the_stance()
     {
         _link.Slope = 0.25;
@@ -416,7 +416,7 @@ public class ResearchTests
         Assert.Equal(_link.Ground(_link.Pos[Hero].X), _link.Pos[Hero].Z - 90, 6);
     }
 
-    [Fact]
+    [Test]
     public async Task Fight_trial_steps_closer_once_when_nothing_lands()
     {
         _link.Slope = 0.6;
@@ -440,7 +440,7 @@ public class ResearchTests
         Assert.True((double)r["seconds"]! < 3.0);
     }
 
-    [Fact]
+    [Test]
     public async Task Fight_trial_heals_the_player_or_says_it_died()
     {
         _link.Health[Hero] = 5;
@@ -479,7 +479,7 @@ public class ResearchTests
         return copy;
     }
 
-    [Fact]
+    [Test]
     public void Fight_trial_verdict_projects_the_fight()
     {
         var stance = new Dictionary<string, object?> { ["distance"] = 118L, ["height"] = 3L };
@@ -508,7 +508,7 @@ public class ResearchTests
         Assert.EndsWith("(run_harness restarts it by default)", Research.Verdict(With(fight, ("player_dead", true)), 0.6));
     }
 
-    [Fact]
+    [Test]
     public async Task Enemy_profile_measures_an_enemy_without_fighting_it()
     {
         _link.Enemy = new Enemy(Gob1, 400, 110, 0.3, 25, 2.0, 30);
@@ -558,7 +558,7 @@ public class ResearchTests
         Assert.EndsWith("; health doesn't regenerate on its own", summary);
     }
 
-    [Fact]
+    [Test]
     public void Enemy_profile_summary_in_words()
     {
         var profile = new Dictionary<string, object?>
@@ -575,14 +575,14 @@ public class ResearchTests
             Research.ProfileSummary(With(profile, ("player_dead", true))));
     }
 
-    [Fact]
+    [Test]
     public async Task Call_any_takes_the_first_name_the_game_accepts()
     {
         var (called, result) = await Research.CallAny(_game, Hero, ["GiveItem", "AddItem"],
             new Dictionary<string, object?> { ["Item"] = "Sword", ["Amount"] = 2 });
         Assert.Equal("AddItem", called);
         Assert.Equal("""{"ReturnValue":true,"Added":2}""", result.Element.GetRawText());
-        var error = await Assert.ThrowsAsync<GameException>(async () => await Research.CallAny(_game, Hero, ["Nope", "Nor"]));
+        var error = await Assert.ThrowsExactlyAsync<GameException>(async () => await Research.CallAny(_game, Hero, ["Nope", "Nor"]));
         Assert.Matches("none accepted: Nope: .*Function Nope.*; Nor: ", error.Message);
     }
 }

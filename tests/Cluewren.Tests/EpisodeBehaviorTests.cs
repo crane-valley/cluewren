@@ -7,7 +7,7 @@ using Cluewren.Tests.Sim;
 
 namespace Cluewren.Tests;
 
-[Collection("wall clock")]
+[NotInParallel]
 public class EpisodeBehaviorTests : TempTests
 {
     sealed class FakeGame(TimeSpan delay = default) : SimLink
@@ -158,7 +158,7 @@ public class EpisodeBehaviorTests : TempTests
 
     static Dictionary<string, double> Picks(double a, double b) => new() { ["a"] = a, ["b"] = b };
 
-    [Fact]
+    [Test]
     public async Task The_only_legal_option_runs_without_a_policy()
     {
         var game = new FakeGame();
@@ -168,7 +168,7 @@ public class EpisodeBehaviorTests : TempTests
         Assert.True(game.Keys >= 1);
     }
 
-    [Fact]
+    [Test]
     public async Task Two_legal_options_stop_the_run_rather_than_guess()
     {
         var harness = new ScriptedHarness(_ => new Status(), () => [Runs("a"), Runs("b")]);
@@ -178,7 +178,7 @@ public class EpisodeBehaviorTests : TempTests
         Assert.Contains("no policy", result.Status.Note);
     }
 
-    [Fact]
+    [Test]
     public async Task A_time_limit_keeps_the_last_evidence()
     {
         var harness = new ScriptedHarness(_ => new Status(Status.Running, "", new { air_jumps = 2 }), () => []);
@@ -187,7 +187,7 @@ public class EpisodeBehaviorTests : TempTests
         Assert.Contains("air_jumps", Encoding.UTF8.GetString(Jsonable.Encode(result.Status.Evidence)));
     }
 
-    [Fact]
+    [Test]
     public async Task Every_end_releases_held_input()
     {
         var game = new FakeGame();
@@ -199,7 +199,7 @@ public class EpisodeBehaviorTests : TempTests
         Assert.Equal(1, game.Releases);
     }
 
-    [Fact]
+    [Test]
     public async Task Slow_observation_does_not_stall_controller_steps()
     {
         var steps = 0;
@@ -210,7 +210,7 @@ public class EpisodeBehaviorTests : TempTests
         Assert.True(steps > 2 * harness.Observations, $"{steps} steps over {harness.Observations} observations");
     }
 
-    [Fact]
+    [Test]
     public async Task Stats_report_ticks_and_latency()
     {
         var harness = new ScriptedHarness(n => n >= 5 ? new Status("done") : new Status(), OnePress);
@@ -220,7 +220,7 @@ public class EpisodeBehaviorTests : TempTests
         Assert.True(result.Stats.Step.Count > 0);
     }
 
-    [Fact]
+    [Test]
     public async Task Jev_picks_the_most_likely_option()
     {
         var started = new List<string>();
@@ -231,7 +231,7 @@ public class EpisodeBehaviorTests : TempTests
         Assert.Equal(100 * result.Stats!.Decisions.Answered, result.Stats.Decisions.InputTokens);
     }
 
-    [Fact]
+    [Test]
     public async Task A_small_preference_does_not_stop_the_running_option()
     {
         var starts = 0;
@@ -243,7 +243,7 @@ public class EpisodeBehaviorTests : TempTests
         Assert.True(result.Stats!.Decisions.Held > 0);
     }
 
-    [Fact]
+    [Test]
     public async Task A_clear_preference_switches_and_is_remembered_as_stopped()
     {
         var harness = new TempoHarness(() => [Runs("a"), Runs("b")]);
@@ -256,7 +256,7 @@ public class EpisodeBehaviorTests : TempTests
         Assert.Null(stopped.Worked);
     }
 
-    [Fact]
+    [Test]
     public async Task An_urgent_option_ignores_the_margin()
     {
         var harness = new TempoHarness(() => [Runs("a"), Runs("b", urgent: true)]);
@@ -266,7 +266,7 @@ public class EpisodeBehaviorTests : TempTests
         Assert.Equal(1, result.Stats!.Decisions.Switched);
     }
 
-    [Fact]
+    [Test]
     public async Task An_uninterruptible_option_is_never_switched_away()
     {
         var harness = new TempoHarness(() => [Runs("a", interruptible: false), Runs("b", urgent: true)]);
@@ -277,7 +277,7 @@ public class EpisodeBehaviorTests : TempTests
         Assert.True(result.Stats.Decisions.Held > 0);
     }
 
-    [Fact]
+    [Test]
     public async Task A_slow_decision_never_holds_a_controller_back()
     {
         var steps = 0;
@@ -291,7 +291,7 @@ public class EpisodeBehaviorTests : TempTests
         Assert.True(steps > 2 * asked, $"{steps} steps over {asked} decisions");
     }
 
-    [Fact]
+    [Test]
     public async Task An_option_failing_at_once_is_held_back()
     {
         var harness = new TempoHarness(() => [Fails("a")]);
@@ -306,7 +306,7 @@ public class EpisodeBehaviorTests : TempTests
         Assert.Equal(starts.Count, result.Options["a"].Get("held_back"));
     }
 
-    [Fact]
+    [Test]
     public async Task The_next_choice_sees_how_the_last_option_ended()
     {
         var harness = new ScriptedHarness(_ => new Status(), () => [Fails("a") with { Effect = (_, _) => true }, Runs("b")]);
@@ -316,7 +316,7 @@ public class EpisodeBehaviorTests : TempTests
         Assert.True(later.Recent[0].Worked);
     }
 
-    [Fact]
+    [Test]
     public async Task Repeated_jev_failures_end_the_run()
     {
         var harness = new ScriptedHarness(_ => new Status(), () => [Runs("a"), Runs("b")]);
@@ -356,7 +356,7 @@ public class EpisodeBehaviorTests : TempTests
         Assert.True(watch.Elapsed.TotalSeconds < 15, $"{watch.Elapsed.TotalSeconds}");
     }
 
-    [Fact]
+    [Test]
     public async Task An_option_stopped_in_a_read_ends_though_it_passed_no_token()
     {
         var game = new Game(new SilentLink());
@@ -369,15 +369,15 @@ public class EpisodeBehaviorTests : TempTests
         Assert.True(await stepper.Stop(patience: 2));
     }
 
-    [Fact]
+    [Test]
     public Task The_deadline_cuts_off_a_setup_waiting_on_the_game() =>
         AssertCutOff(new Hung(setup: async game => await game.Pose()), new SilentLink());
 
-    [Fact]
+    [Test]
     public Task The_deadline_cuts_off_a_setup_that_never_ends() =>
         AssertCutOff(new Hung(setup: _ => new TaskCompletionSource().Task), new FakeGame());
 
-    [Fact]
+    [Test]
     public Task The_deadline_cuts_off_an_observe_waiting_on_the_game() =>
         AssertCutOff(new Hung(observe: async game =>
         {
@@ -385,7 +385,7 @@ public class EpisodeBehaviorTests : TempTests
             return new Obs();
         }), new SilentLink());
 
-    [Fact]
+    [Test]
     public Task The_deadline_cuts_off_an_observe_that_never_ends() =>
         AssertCutOff(new Hung(observe: async _ =>
         {
@@ -441,9 +441,9 @@ public class EpisodeBehaviorTests : TempTests
         }
     }
 
-    [Theory]
-    [InlineData(0.5, null)]
-    [InlineData(120.0, 0.5)]
+    [Test]
+    [Arguments(0.5, null)]
+    [Arguments(120.0, 0.5)]
     public async Task The_end_releases_held_input_and_cancels_jev_in_flight(double maxSeconds, double? deadline)
     {
         var link = new FakeLink();
@@ -459,7 +459,7 @@ public class EpisodeBehaviorTests : TempTests
         Assert.True(decider.Cancelled.Task.IsCompleted, "the question in flight wasn't cancelled");
     }
 
-    [Fact]
+    [Test]
     public async Task The_decision_limit_ends_the_episode_inconclusive()
     {
         var game = new Game(new FakeLink());

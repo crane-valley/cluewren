@@ -3,12 +3,12 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Cluewren.Sandbox;
-using Xunit.Abstractions;
+using NextUnit.Core;
 
 namespace Cluewren.Tests;
 
-[Collection("sandbox")]
-public sealed class SandboxLimitTests(ITestOutputHelper output) : IDisposable
+[NotInParallel]
+public sealed class SandboxLimitTests(ITestOutput output) : IDisposable
 {
     readonly string _root = Path.Combine(Path.GetTempPath(), "playtest-limits-" + Guid.NewGuid().ToString("N"));
     readonly StillGame _game = new();
@@ -31,12 +31,12 @@ public sealed class SandboxLimitTests(ITestOutputHelper output) : IDisposable
         double.Parse(Regex.Match(text, @"SHARE (\d+\.\d+)").Groups[1].Value, CultureInfo.InvariantCulture);
 
     // Catches a job without the CPU ceiling, or a ceiling on the wrong basis (a share of one processor, not of the machine).
-    [InconclusiveFact]
+    [Test]
     public async Task A_harness_child_gets_about_two_processors_worth_of_cpu_however_many_threads_it_spins()
     {
         var threads = Environment.ProcessorCount;
         if (threads <= 2)
-            throw new InconclusiveException($"{threads} processors: no ceiling is set at two or fewer");
+            Assert.Skip($"inconclusive: {threads} processors: no ceiling is set at two or fewer");
         await using var host = Host(SandboxMode.Contained);
         var result = await host.ProbeAsync($$"""
             var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -64,18 +64,18 @@ public sealed class SandboxLimitTests(ITestOutputHelper output) : IDisposable
         await control.WaitForExitAsync();
         output.WriteLine($"processors {threads}: capped child {capped:F3}, uncapped control {uncapped:F3} processors' worth");
         if (uncapped < 3)
-            throw new InconclusiveException(
-                $"the uncapped control got {uncapped:F2} processors' worth, not clearly above the ceiling of 2 (capped child {capped:F2})");
+            Assert.Skip(
+                $"inconclusive: the uncapped control got {uncapped:F2} processors' worth, not clearly above the ceiling of 2 (capped child {capped:F2})");
         Assert.InRange(capped, 1.2, 2.6);
     }
 
     // Catches a plain child started before its job exists: when the job cannot be made, that child was left running.
-    [Fact]
+    [Test]
     public async Task A_plain_child_whose_job_cannot_be_made_leaves_no_process()
     {
         var before = Children.Of(Environment.ProcessId);
         await using (var host = Host(SandboxMode.Process, memory: 0))
-            await Assert.ThrowsAsync<Win32Exception>(() => host.ProbeAsync("1"));
+            await Assert.ThrowsExactlyAsync<Win32Exception>(() => host.ProbeAsync("1"));
         var deadline = DateTime.UtcNow.AddSeconds(5);
         var left = Children.Of(Environment.ProcessId).Except(before).ToList();
         while (left.Count > 0 && DateTime.UtcNow < deadline)
@@ -88,23 +88,23 @@ public sealed class SandboxLimitTests(ITestOutputHelper output) : IDisposable
 
     // Catches a start that fails once the job and the pipes exist (here because the child's tmp folder is a file) and
     // leaves them open in the brain.
-    [Fact]
+    [Test]
     public async Task A_start_that_fails_part_way_leaves_no_handle_open()
     {
         var work = Directory.CreateDirectory(Path.Combine(_root, "run", "work")).FullName;
         File.WriteAllText(Path.Combine(work, "tmp"), "");
         await using var host = Host(SandboxMode.Contained);
-        await Assert.ThrowsAsync<IOException>(() => host.ProbeAsync("1"));
+        await Assert.ThrowsExactlyAsync<IOException>(() => host.ProbeAsync("1"));
         using var self = Process.GetCurrentProcess();
         var before = self.HandleCount;
         for (var i = 0; i < 20; i++)
-            await Assert.ThrowsAsync<IOException>(() => host.ProbeAsync("1"));
+            await Assert.ThrowsExactlyAsync<IOException>(() => host.ProbeAsync("1"));
         self.Refresh();
         Assert.True(self.HandleCount - before < 40, $"{self.HandleCount - before} more handles after 20 failed starts");
     }
 
     // Catches the plain child losing the job's limits now that it is created natively: it must stay one process.
-    [Fact]
+    [Test]
     public async Task A_plain_child_is_in_its_job()
     {
         await using var host = Host(SandboxMode.Process);

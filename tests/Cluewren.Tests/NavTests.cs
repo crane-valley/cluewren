@@ -14,7 +14,7 @@ public class NavTests
             w.TryGetValue("normal", out var normal) && normal is Dictionary<string, object?> n
                 ? new Vec(Convert.ToDouble(n["X"]), Convert.ToDouble(n["Y"])) : null)).ToList();
 
-    [Fact]
+    [Test]
     public void Map_marks_a_wall_and_plans_round_it()
     {
         var world = new World(new WorldSetup { Walls = [new Box(500, -1500, 560, 1500)] });
@@ -29,7 +29,7 @@ public class NavTests
         Assert.All(way.SkipLast(1), p => Assert.True(Math.Abs(p.Y) > 150));
     }
 
-    [Fact]
+    [Test]
     public void A_sweep_through_a_cell_opens_it_again()
     {
         var nav = new NavMap();
@@ -40,7 +40,7 @@ public class NavTests
         Assert.False(nav.Blocked(new Vec(325, 0, Z), Z));
     }
 
-    [Fact]
+    [Test]
     public void Marks_belong_to_their_floor()
     {
         var nav = new NavMap();
@@ -69,17 +69,17 @@ public class NavTests
         return new[] { start }.Concat(way).Zip(way, (a, b) => a.Dist2d(b)).Sum();
     }
 
-    [Theory]
-    [InlineData("open field")]
-    [InlineData("wide wall")]
-    [InlineData("very wide wall")]
-    [InlineData("dead end")]
-    [InlineData("room door far side")]
-    [InlineData("zigzag")]
-    [InlineData("wall with a gap")]
-    [InlineData("pit")]
-    [InlineData("pillars")]
-    [InlineData("narrow door")]
+    [Test]
+    [Arguments("open field")]
+    [Arguments("wide wall")]
+    [Arguments("very wide wall")]
+    [Arguments("dead end")]
+    [Arguments("room door far side")]
+    [Arguments("zigzag")]
+    [Arguments("wall with a gap")]
+    [Arguments("pit")]
+    [Arguments("pillars")]
+    [Arguments("narrow door")]
     public void Walk_to_finds_its_way(string name)
     {
         var (_, setup, target, within) = Levels.All.First(level => level.Name == name);
@@ -93,7 +93,7 @@ public class NavTests
         Assert.True(world.Travelled < bound * best + 300, $"{name}: {world.Travelled:0} vs {best:0}");
     }
 
-    [Fact]
+    [Test]
     public void Walk_to_straight_across_open_floor_is_as_quick_as_before()
     {
         var world = new World(new WorldSetup());
@@ -104,7 +104,7 @@ public class NavTests
         Assert.True(seconds < 2000 / world.Setup.Speed + 0.8);
     }
 
-    [Fact]
+    [Test]
     public async Task A_way_planned_over_ticks_is_checked_against_what_was_seen_meanwhile()
     {
         var world = new World(new WorldSetup());
@@ -136,7 +136,7 @@ public class NavTests
         Assert.False(crossed, "walked through a cell known to be blocked");
     }
 
-    [Fact]
+    [Test]
     public void Searching_to_the_edges_of_a_blocked_box_stays_below_three_megabytes()
     {
         var map = new NavMap();
@@ -151,11 +151,11 @@ public class NavTests
         Assert.True(allocated < 3_000_000, $"{allocated} bytes");
     }
 
-    [Theory]
-    [InlineData(0, 0)]
-    [InlineData(-16, -32)]
-    [InlineData(32, -1)]
-    [InlineData(-1, 15)]
+    [Test]
+    [Arguments(0, 0)]
+    [Arguments(-16, -32)]
+    [Arguments(32, -1)]
+    [Arguments(-1, 15)]
     public void The_shorter_detour_and_the_reopened_gap_work_across_grid_boundaries(int x, int y)
     {
         var map = new NavMap();
@@ -173,7 +173,7 @@ public class NavTests
         Assert.Equal(goal, Assert.Single(through));
     }
 
-    [Fact]
+    [Test]
     public void A_wide_arrival_circle_is_not_gone_through_cell_by_cell()
     {
         var before = GC.GetAllocatedBytesForCurrentThread();
@@ -183,7 +183,7 @@ public class NavTests
         Assert.True(allocated < 20_000_000, $"{allocated} bytes");
     }
 
-    [Fact]
+    [Test]
     public void Walk_to_gives_up_on_a_target_it_cant_get_to()
     {
         var (_, setup, target, within) = Levels.All.First(level => level.Name == "closed room");
@@ -195,7 +195,7 @@ public class NavTests
         Assert.Contains(res.Why, new[] { "stuck", "walk timed out" });
     }
 
-    [Fact]
+    [Test]
     public void Walk_to_remembers_the_level_for_the_next_walk()
     {
         var (_, setup, target, within) = Levels.All.First(level => level.Name == "dead end");
@@ -208,7 +208,7 @@ public class NavTests
         Assert.True(t2 < t1, $"{t2} vs {t1}");
     }
 
-    [Fact]
+    [Test]
     public void Walk_to_through_random_clutter()
     {
         var arrived = 0;
@@ -223,9 +223,9 @@ public class NavTests
         Assert.Equal(12, arrived);
     }
 
-    [Theory]
-    [InlineData(800, 3000)]
-    [InlineData(1000, 1000)]
+    [Test]
+    [Arguments(800, 3000)]
+    [Arguments(1000, 1000)]
     public void Walk_to_rounds_the_far_edge_of_a_drop(double left, double right)
     {
         var world = new World(new WorldSetup { Pits = [new Box(400, -left, 900, right)] });
@@ -236,7 +236,7 @@ public class NavTests
         Assert.True(world.Pos.Dist2d(new Vec(1300, 0, Z)) <= 125);
     }
 
-    [Fact]
+    [Test]
     public void Walk_to_accounts_for_a_pending_turn_when_the_detour_crosses_half_a_turn()
     {
         var world = new World(new WorldSetup { Pits = [new Box(476, -821, 974, 1999)], Yaw = -105, Lag = 2 });
@@ -246,12 +246,12 @@ public class NavTests
         Assert.True(res is { Ok: true }, res?.Why);
     }
 
-    [Theory]
-    [InlineData(140, 140, -40, 0, 40, 0)]
-    [InlineData(140, 140, -40, -40, 40, -40)]
-    [InlineData(220, 220, -80, -80, 80, 80)]
-    [InlineData(400, 400, -170, -170, 170, 170)]
-    [InlineData(2000, 120, -900, 0, 950, 0)]
+    [Test]
+    [Arguments(140, 140, -40, 0, 40, 0)]
+    [Arguments(140, 140, -40, -40, 40, -40)]
+    [Arguments(220, 220, -80, -80, 80, 80)]
+    [Arguments(400, 400, -170, -170, 170, 170)]
+    [Arguments(2000, 120, -900, 0, 950, 0)]
     public void Walk_to_reaches_a_goal_before_a_drop(double length, double width, double x0, double y0, double x1, double y1)
     {
         var (x, y) = (length / 2, width / 2);
@@ -275,7 +275,7 @@ public class NavTests
             }
     }
 
-    [Fact]
+    [Test]
     public void Walk_to_reports_a_drop_when_no_heading_has_room_to_walk()
     {
         var world = new World(new WorldSetup
@@ -292,7 +292,7 @@ public class NavTests
         Assert.True(seconds < 2);
     }
 
-    [Fact]
+    [Test]
     public void Walk_to_never_walks_off_a_deep_drop()
     {
         var world = new World(new WorldSetup { Pits = [new Box(400, -5000, 900, 5000)] });
@@ -303,7 +303,7 @@ public class NavTests
         Assert.False(world.Fell);
     }
 
-    [Fact]
+    [Test]
     public void Walk_to_gives_up_soon_when_the_view_wont_turn()
     {
         var world = new World(new WorldSetup { Yaw = 180, ViewLocked = true });
@@ -315,7 +315,7 @@ public class NavTests
         Assert.True(seconds < 4.0);
     }
 
-    [Fact]
+    [Test]
     public void Python_random_gives_upstreams_numbers()
     {
         var rnd = new PyRandom(0);

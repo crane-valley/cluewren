@@ -101,7 +101,7 @@ public class JevClientTests
         return new JevClient(change?.Invoke(options) ?? options);
     }
 
-    [Fact]
+    [Test]
     public async Task Sends_upstreams_request_shape_with_bearer()
     {
         await using var fake = await FakeJev.StartAsync();
@@ -124,7 +124,7 @@ public class JevClientTests
         Assert.Equal("pull the lever", pick.GetProperty("criteria").GetProperty("a").GetString());
     }
 
-    [Fact]
+    [Test]
     public async Task Parses_probabilities_and_usage()
     {
         await using var fake = await FakeJev.StartAsync();
@@ -135,7 +135,7 @@ public class JevClientTests
         Assert.True(decision.LatencyTicks > 0);
     }
 
-    [Fact]
+    [Test]
     public async Task A_choice_without_probabilities_counts_as_certain()
     {
         await using var fake = await FakeJev.StartAsync();
@@ -145,7 +145,7 @@ public class JevClientTests
         Assert.Equal(1, decision.Probabilities["b"]);
     }
 
-    [Fact]
+    [Test]
     public async Task Reaches_a_host_when_one_of_its_addresses_does_not_answer()
     {
         await using var fake = await FakeJev.StartAsync();
@@ -155,7 +155,7 @@ public class JevClientTests
         Assert.Equal(0.9, decision.Probabilities["a"]);
     }
 
-    [Fact]
+    [Test]
     public async Task Retries_a_server_error_once()
     {
         await using var fake = await FakeJev.StartAsync();
@@ -165,28 +165,28 @@ public class JevClientTests
         Assert.Equal(2, fake.Bodies.Count);
     }
 
-    [Fact]
+    [Test]
     public async Task Does_not_retry_a_bad_request()
     {
         await using var fake = await FakeJev.StartAsync();
         fake.Answer = _ => (401, "{}", TimeSpan.Zero);
         await using var client = Client(fake);
-        await Assert.ThrowsAsync<DecisionException>(() => client.DecideAsync(Request, default));
+        await Assert.ThrowsExactlyAsync<DecisionException>(() => client.DecideAsync(Request, default));
         Assert.Single(fake.Bodies);
     }
 
     // The key goes with every request: a redirect followed would hand it to wherever the answer points.
-    [Theory]
-    [InlineData(301)]
-    [InlineData(302)]
-    [InlineData(307)]
-    [InlineData(308)]
+    [Test]
+    [Arguments(301)]
+    [Arguments(302)]
+    [Arguments(307)]
+    [Arguments(308)]
     public async Task A_redirect_is_not_followed(int status)
     {
         await using var fake = await FakeJev.StartAsync();
         fake.Answer = _ => (status, "{}", TimeSpan.Zero);
         await using var client = Client(fake);
-        var refused = await Assert.ThrowsAsync<DecisionException>(() => client.DecideAsync(Request, default));
+        var refused = await Assert.ThrowsExactlyAsync<DecisionException>(() => client.DecideAsync(Request, default));
         Assert.Equal($"HTTP {status}", refused.Message);
         Assert.Single(fake.Bodies);
         Assert.Equal(0, fake.Elsewhere);
@@ -195,7 +195,7 @@ public class JevClientTests
     static Func<string, string?> Settings(params (string Name, string Value)[] set) =>
         name => set.FirstOrDefault(setting => setting.Name == name).Value;
 
-    [Fact]
+    [Test]
     public void Settings_that_are_not_set_leave_the_default_model_and_address()
     {
         var options = JevOptions.FromSettings("key", Settings());
@@ -203,7 +203,7 @@ public class JevClientTests
         Assert.Equal(("key", JevOptions.DefaultModel, new Uri("https://api.typesafe.ai")), (options.ApiKey, options.Model, options.BaseUrl));
     }
 
-    [Fact]
+    [Test]
     public async Task The_model_setting_is_the_model_asked()
     {
         var options = JevOptions.FromSettings("key", Settings((ApiKeys.TypeSafeModel, "jev-latest")));
@@ -222,46 +222,46 @@ public class JevClientTests
         Assert.Equal(2, fake.Bodies.Count);
     }
 
-    [Theory]
-    [InlineData("https://decisions.example.test")]
-    [InlineData("https://decisions.example.test/")]
-    [InlineData("HTTPS://127.0.0.1:8443")]
+    [Test]
+    [Arguments("https://decisions.example.test")]
+    [Arguments("https://decisions.example.test/")]
+    [Arguments("HTTPS://127.0.0.1:8443")]
     public void An_https_base_url_setting_is_taken(string address)
     {
         var options = JevOptions.FromSettings("key", Settings((ApiKeys.TypeSafeBaseUrl, address)));
         Assert.Equal(new JevOptions("key") { BaseUrl = new Uri(address) }, options);
     }
 
-    [Theory]
-    [InlineData("http://decisions.example.test")]
-    [InlineData("http://127.0.0.1:8080")]
-    [InlineData("https://user:pass@decisions.example.test")]
-    [InlineData("https://user@decisions.example.test")]
-    [InlineData("decisions.example.test")]
-    [InlineData("//decisions.example.test")]
-    [InlineData("wss://decisions.example.test")]
-    [InlineData("file:///C:/keys")]
-    [InlineData("")]
+    [Test]
+    [Arguments("http://decisions.example.test")]
+    [Arguments("http://127.0.0.1:8080")]
+    [Arguments("https://user:pass@decisions.example.test")]
+    [Arguments("https://user@decisions.example.test")]
+    [Arguments("decisions.example.test")]
+    [Arguments("//decisions.example.test")]
+    [Arguments("wss://decisions.example.test")]
+    [Arguments("file:///C:/keys")]
+    [Arguments("")]
     public void A_base_url_setting_that_is_not_https_or_carries_a_user_is_refused(string address)
     {
-        var refused = Assert.Throws<DecisionException>(() => JevOptions.FromSettings("key",
+        var refused = Assert.ThrowsExactly<DecisionException>(() => JevOptions.FromSettings("key",
             Settings((ApiKeys.TypeSafeModel, "jev-latest"), (ApiKeys.TypeSafeBaseUrl, address))));
         Assert.Equal("TYPESAFE_BASE_URL must be an https address of a host alone: no user, password, path or query", refused.Message);
     }
 
     // Before, an address with a path was taken, and the requests, sent to paths from the host's root, carried the key to
     // another place than the one the address named.
-    [Theory]
-    [InlineData("https://decisions.example.test/base/")]
-    [InlineData("https://decisions.example.test:8443/base/")]
-    [InlineData("https://decisions.example.test/?a=1")]
-    [InlineData("https://decisions.example.test/#top")]
+    [Test]
+    [Arguments("https://decisions.example.test/base/")]
+    [Arguments("https://decisions.example.test:8443/base/")]
+    [Arguments("https://decisions.example.test/?a=1")]
+    [Arguments("https://decisions.example.test/#top")]
     public void A_base_url_setting_with_a_path_a_query_or_a_fragment_is_refused(string address)
     {
-        Assert.Throws<DecisionException>(() => JevOptions.FromSettings("key", Settings((ApiKeys.TypeSafeBaseUrl, address))));
+        Assert.ThrowsExactly<DecisionException>(() => JevOptions.FromSettings("key", Settings((ApiKeys.TypeSafeBaseUrl, address))));
     }
 
-    [Fact]
+    [Test]
     public async Task Gives_up_within_the_total_timeout()
     {
         await using var fake = await FakeJev.StartAsync();
@@ -271,10 +271,10 @@ public class JevClientTests
             AttemptTimeout = TimeSpan.FromMilliseconds(100),
             TotalTimeout = TimeSpan.FromMilliseconds(250),
         });
-        await Assert.ThrowsAsync<DecisionException>(() => client.DecideAsync(Request, default));
+        await Assert.ThrowsExactlyAsync<DecisionException>(() => client.DecideAsync(Request, default));
     }
 
-    [Fact]
+    [Test]
     public async Task Keeps_warm_while_idle()
     {
         await using var fake = await FakeJev.StartAsync();
@@ -284,7 +284,7 @@ public class JevClientTests
         Assert.True(fake.ModelCalls > 0);
     }
 
-    [Fact]
+    [Test]
     public void Key_comes_from_the_keys_file_when_the_environment_has_none()
     {
         var file = Path.GetTempFileName();

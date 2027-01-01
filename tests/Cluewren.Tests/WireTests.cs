@@ -4,10 +4,10 @@ using Cluewren.Kit;
 
 namespace Cluewren.Tests;
 
-[Collection("wall clock")]
+[NotInParallel]
 public class LineReaderTests
 {
-    [Fact]
+    [Test]
     public void A_line_of_many_megabytes_is_read_whole_in_about_the_time_of_a_copy()
     {
         const int size = 64 << 20;

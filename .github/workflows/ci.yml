@@ -29,7 +29,7 @@ jobs:
       - name: Check direct and transitive packages for vulnerabilities
         shell: pwsh
         run: ./eng/check-packages.ps1
-      - run: dotnet test tests/Cluewren.Tests -c Release --no-build
+      - run: dotnet test --project tests/Cluewren.Tests -c Release --no-build
       - name: Check the user-facing documents
         shell: pwsh
         run: ./eng/check-docs.ps1

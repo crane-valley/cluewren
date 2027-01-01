@@ -6,11 +6,9 @@ using Cluewren.Regression;
 
 namespace Cluewren.Tests;
 
-sealed class WindowsFactAttribute : FactAttribute
+sealed class RequiresWindowsAttribute(bool windows11X64 = false) : SkipConditionAttribute
 {
-    public WindowsFactAttribute(bool windows11X64 = false) => Skip = SkipReason(windows11X64);
-
-    internal static string? SkipReason(bool windows11X64)
+    public override string? GetSkipReason()
     {
         if (!OperatingSystem.IsWindows()) return "Requires Windows.";
         if (windows11X64 && (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) ||
@@ -18,11 +16,6 @@ sealed class WindowsFactAttribute : FactAttribute
             return "The test command requires Windows 11 x64.";
         return null;
     }
-}
-
-sealed class WindowsTheoryAttribute : TheoryAttribute
-{
-    public WindowsTheoryAttribute(bool windows11X64 = false) => Skip = WindowsFactAttribute.SkipReason(windows11X64);
 }
 
 public sealed class RegressionSuiteTests : IDisposable
@@ -39,64 +32,64 @@ public sealed class RegressionSuiteTests : IDisposable
 
     static TestSuite Parse(string json) => TestSuite.Parse(Encoding.UTF8.GetBytes(json));
 
-    [Theory]
-    [InlineData("\"initial\":", "\"budget\":900,\"initial\":")]
-    [InlineData("\"initial\":", "\"items\":null,\"initial\":")]
-    [InlineData("\"cases\":", "\"other\":null,\"cases\":")]
-    [InlineData("\"cases\":", "\"cases\":[],\"case\\u0073\":")]
-    [InlineData("\"cases\":", "\"Cases\":")]
-    [InlineData("\"stateless\"", "\"normal\"")]
-    [InlineData("\"open\"", "\"exit\"")]
-    [InlineData("\"open\"", "null")]
-    [InlineData("\"open\"", "\"com1\"")]
-    [InlineData("\"open\"", "\"two--words\"")]
-    [InlineData("\"open\"", "\"escape\\n\"")]
-    [InlineData("\"ready\"", "null")]
-    [InlineData("45", "45.0")]
-    [InlineData("45", "45e0")]
-    [InlineData("45", "0")]
-    [InlineData("45", "301")]
-    [InlineData("45", "\"45\"")]
-    [InlineData("45", "/* a comment */ 45")]
-    [InlineData("\"exit\"}", "\"exit\",}")]
-    [InlineData("\"initial\":\"ready\",", "")]
+    [Test]
+    [Arguments("\"initial\":", "\"budget\":900,\"initial\":")]
+    [Arguments("\"initial\":", "\"items\":null,\"initial\":")]
+    [Arguments("\"cases\":", "\"other\":null,\"cases\":")]
+    [Arguments("\"cases\":", "\"cases\":[],\"case\\u0073\":")]
+    [Arguments("\"cases\":", "\"Cases\":")]
+    [Arguments("\"stateless\"", "\"normal\"")]
+    [Arguments("\"open\"", "\"exit\"")]
+    [Arguments("\"open\"", "null")]
+    [Arguments("\"open\"", "\"com1\"")]
+    [Arguments("\"open\"", "\"two--words\"")]
+    [Arguments("\"open\"", "\"escape\\n\"")]
+    [Arguments("\"ready\"", "null")]
+    [Arguments("45", "45.0")]
+    [Arguments("45", "45e0")]
+    [Arguments("45", "0")]
+    [Arguments("45", "301")]
+    [Arguments("45", "\"45\"")]
+    [Arguments("45", "/* a comment */ 45")]
+    [Arguments("\"exit\"}", "\"exit\",}")]
+    [Arguments("\"initial\":\"ready\",", "")]
     public void Invalid_input_is_rejected_before_connecting(string from, string to)
     {
-        var error = Assert.Throws<TestError>(() => Parse(Manifest.Replace(from, to)));
+        var error = Assert.ThrowsExactly<TestError>(() => Parse(Manifest.Replace(from, to)));
         Assert.Equal(Reason.InvalidSuite, error.Reason);
     }
 
-    [Fact]
+    [Test]
     public void Every_case_is_checked_before_selection()
     {
         var suite = Parse(Manifest);
-        Assert.Throws<TestError>(() => Parse(Manifest.Replace(PlaytestRun.KitVersion, "old")));
-        Assert.Throws<TestError>(() => Parse(Manifest + " {}"));
-        Assert.Throws<TestError>(() => Parse("\uFEFF" + Manifest));
+        Assert.ThrowsExactly<TestError>(() => Parse(Manifest.Replace(PlaytestRun.KitVersion, "old")));
+        Assert.ThrowsExactly<TestError>(() => Parse(Manifest + " {}"));
+        Assert.ThrowsExactly<TestError>(() => Parse("\uFEFF" + Manifest));
         var invalid = suite with { Cases = [suite.Cases[0], suite.Cases[0]] };
-        Assert.Throws<TestError>(() => Parse(JsonSerializer.Serialize(invalid, TestJson.Format)));
-        Assert.Throws<TestError>(() => Parse(JsonSerializer.Serialize(suite with { Cases = [] }, TestJson.Format)));
-        Assert.Throws<TestError>(() => Parse(JsonSerializer.Serialize(suite with { Cases = [null!] }, TestJson.Format)));
+        Assert.ThrowsExactly<TestError>(() => Parse(JsonSerializer.Serialize(invalid, TestJson.Format)));
+        Assert.ThrowsExactly<TestError>(() => Parse(JsonSerializer.Serialize(suite with { Cases = [] }, TestJson.Format)));
+        Assert.ThrowsExactly<TestError>(() => Parse(JsonSerializer.Serialize(suite with { Cases = [null!] }, TestJson.Format)));
         Assert.False(TestSuite.Id(new string('a', 49)));
         Assert.True(TestSuite.Id(new string('a', 48)));
     }
 
-    [Fact]
+    [Test]
     public void Budget_includes_recovery_for_every_attempt_and_a_final_reserve()
     {
         var suite = Parse(Manifest);
         Assert.Equal(4210, suite.Select(null, 10, null).Seconds);
-        Assert.Throws<TestError>(() => suite.Select("chest", 10, 4209));
-        Assert.Throws<TestError>(() => suite.Select("Chest", 1, null));
+        Assert.ThrowsExactly<TestError>(() => suite.Select("chest", 10, 4209));
+        Assert.ThrowsExactly<TestError>(() => suite.Select("Chest", 1, null));
         var both = suite with { Cases = [suite.Cases[0], suite.Cases[0] with { Id = "door" }] };
         var attempts = both.Select(null, 2, null).Attempts;
         Assert.Equal(["chest1", "door1", "chest2", "door2"], attempts.Select(a => a.Test.Id + a.Number));
         Assert.Equal(4, attempts.DistinctBy(a => a.Id).Count());
-        Assert.Throws<TestError>(() => both.Select(null, 51, null));
+        Assert.ThrowsExactly<TestError>(() => both.Select(null, 51, null));
         var selected = both.SelectCases(["door", "chest"], 2, null).Attempts;
         Assert.Equal(["door1", "chest1", "door2", "chest2"], selected.Select(a => a.Test.Id + a.Number));
         Assert.Equal(4, selected.DistinctBy(a => a.Id).Count());
-        Assert.Throws<TestError>(() => both.SelectCases(["chest", "chest"], 1, null));
+        Assert.ThrowsExactly<TestError>(() => both.SelectCases(["chest", "chest"], 1, null));
         Assert.Equal(100, both.SelectCases(["chest", "door"], 50, null).Attempts.Length);
     }
 
@@ -109,7 +102,7 @@ public sealed class RegressionSuiteTests : IDisposable
         return harness;
     }
 
-    [WindowsFact]
+    [Test, RequiresWindows]
     public void An_open_empty_directory_cannot_be_replaced_until_the_snapshot_releases_it()
     {
         var original = Directory.CreateDirectory(Path.Combine(_root, "empty")).FullName;
@@ -118,12 +111,12 @@ public sealed class RegressionSuiteTests : IDisposable
         {
             Assert.Equal(original, folder.Child("empty"));
             Assert.Equal(original, folder.Child("empty"));
-            Assert.ThrowsAny<IOException>(() => Directory.Move(original, moved));
+            Assert.Throws<IOException>(() => Directory.Move(original, moved));
         }
         Directory.Move(original, moved);
     }
 
-    [WindowsFact]
+    [Test, RequiresWindows]
     public void Snapshot_preserves_bytes_and_the_absence_of_a_library()
     {
         var harness = Fixture();
@@ -139,10 +132,10 @@ public sealed class RegressionSuiteTests : IDisposable
         Assert.Equal(64, snapshot.Hashes["chest/harness.cs.txt"]!.Length);
         Assert.Same(snapshot.Hashes, snapshot.Hashes);
         var hashes = Assert.IsAssignableFrom<IDictionary<string, string?>>(snapshot.Hashes);
-        Assert.Throws<NotSupportedException>(() => hashes["suite.json"] = null);
+        Assert.ThrowsExactly<NotSupportedException>(() => hashes["suite.json"] = null);
     }
 
-    [WindowsFact]
+    [Test, RequiresWindows]
     public void An_optional_library_cannot_conceal_invalid_input()
     {
         var harness = Fixture();
@@ -151,24 +144,24 @@ public sealed class RegressionSuiteTests : IDisposable
         foreach (byte[] bytes in new byte[][] { [0xff], [0xef, 0xbb, 0xbf, 97], new byte[1048577] })
         {
             File.WriteAllBytes(lib, bytes);
-            Assert.Equal(Reason.InvalidSuite, Assert.Throws<TestError>(() => new SuiteFiles(root)).Reason);
+            Assert.Equal(Reason.InvalidSuite, Assert.ThrowsExactly<TestError>(() => new SuiteFiles(root)).Reason);
         }
         File.Delete(lib);
         File.Move(harness, Path.Combine(Path.GetDirectoryName(harness)!, "HARNESS.cs.txt"));
-        Assert.Equal(Reason.InvalidPath, Assert.Throws<TestError>(() => new SuiteFiles(root)).Reason);
+        Assert.Equal(Reason.InvalidPath, Assert.ThrowsExactly<TestError>(() => new SuiteFiles(root)).Reason);
     }
 
-    [WindowsTheory]
-    [InlineData(@"C:\dir\..\test")]
-    [InlineData(@"C:\data.\test")]
-    [InlineData(@"C:\local\con.xml")]
-    [InlineData(@"C:\local\foo:stream")]
-    [InlineData(@"\\server\share")]
-    [InlineData(@"\\?\C:\foo")]
+    [Test, RequiresWindows]
+    [Arguments(@"C:\dir\..\test")]
+    [Arguments(@"C:\data.\test")]
+    [Arguments(@"C:\local\con.xml")]
+    [Arguments(@"C:\local\foo:stream")]
+    [Arguments(@"\\server\share")]
+    [Arguments(@"\\?\C:\foo")]
     public void Noncanonical_paths_are_not_followed(string path) =>
-        Assert.Equal(Reason.InvalidPath, Assert.Throws<TestError>(() => LocalFolder.Full(path)).Reason);
+        Assert.Equal(Reason.InvalidPath, Assert.ThrowsExactly<TestError>(() => LocalFolder.Full(path)).Reason);
 
-    [Fact]
+    [Test]
     public void Empty_or_partial_execution_and_prior_errors_cannot_turn_green()
     {
         Assert.Equal(2, Results.Exit([], false, false));
@@ -201,9 +194,9 @@ public sealed class RegressionSuiteTests : IDisposable
         Assert.Contains(Reason.Mismatch, result.Reasons);
     }
 
-    [Theory]
-    [InlineData(Reason.GateError)]
-    [InlineData(Reason.ConnectionError)]
+    [Test]
+    [Arguments(Reason.GateError)]
+    [Arguments(Reason.ConnectionError)]
     public void Expiration_at_the_observation_boundary_is_inconclusive(Reason reason)
     {
         Assert.Null(Results.Timeout(99, 100, 100, reason));

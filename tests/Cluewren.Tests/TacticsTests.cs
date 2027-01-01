@@ -94,7 +94,7 @@ public sealed class WolfLink(int wolfHealth = 30, int playerHealth = 100) : Fake
     }
 }
 
-[Collection("wall clock")]
+[NotInParallel]
 public class TacticsTests
 {
     const string Wolf = WolfLink.Wolf;
@@ -124,7 +124,7 @@ public class TacticsTests
 
     static Func<ValueTask<double?>> PlayerHealth(Game game) => async () => (await game.Get(Hero, "Health")).Number;
 
-    [Fact]
+    [Test]
     public async Task Hit_and_run_wins_untouched()
     {
         var r = await Control.Run(_game, ct => Control.StrikeAndRetreat(_game, Wolf, Key, reach: 150, strikes: 1, cooldown: 0.5,
@@ -149,7 +149,7 @@ public class TacticsTests
         Assert.False((bool)_tactics[0]["hit"]!);
     }
 
-    [Fact]
+    [Test]
     public async Task Too_short_a_retreat_takes_hits()
     {
         var r = await Control.Run(_game, ct => Control.StrikeAndRetreat(_game, Wolf, Key, reach: 150, retreat: 100, recover: 1.5,
@@ -161,7 +161,7 @@ public class TacticsTests
         Assert.Contains(_tactics, e => e["hit"] is true);
     }
 
-    [Fact]
+    [Test]
     public async Task Backs_off_when_hit_mid_volley()
     {
         var r = await Control.Run(_game, ct => Control.StrikeAndRetreat(_game, Wolf, Key, reach: 150, strikes: 4, cooldown: 0.6,
@@ -173,7 +173,7 @@ public class TacticsTests
         Assert.True((int)r.Data["approaches"]! >= 2 && (double)r.Data["damage"]! >= 20);
     }
 
-    [Fact]
+    [Test]
     public async Task Alive_false_ends_it()
     {
         var r = await Control.Run(_game, ct => Control.StrikeAndRetreat(_game, Wolf, Key, recover: 0.5, timeout: 30,
@@ -187,7 +187,7 @@ public class TacticsTests
         Assert.Equal(10, _link.WolfHealth);
     }
 
-    [Fact]
+    [Test]
     public async Task Timeout_is_falsy_with_why()
     {
         var (_, game) = Make(new WolfLink(wolfHealth: 1000));
@@ -197,7 +197,7 @@ public class TacticsTests
         Assert.True((int)r.Data["approaches"]! >= 1 && (int)r.Data["strikes"]! >= 1 && (double)r.Data["seconds"]! >= 2);
     }
 
-    [Fact]
+    [Test]
     public async Task Player_dead_is_falsy()
     {
         var (link, game) = Make(new WolfLink(playerHealth: 20));
@@ -209,7 +209,7 @@ public class TacticsTests
         Assert.Equal(0, link.PlayerHealth);
     }
 
-    [Fact]
+    [Test]
     public async Task Walk_failure_is_falsy()
     {
         _link.WolfAt = new Vec(60000, 0, 100);
@@ -220,7 +220,7 @@ public class TacticsTests
         Assert.Equal(1, r.Data["approaches"]);
     }
 
-    [Fact]
+    [Test]
     public async Task Shoot_fires_at_its_rate_until_the_target_is_down()
     {
         (_link.InSight, _link.OnCrosshair, _link.WolfAt) = (true, true, new Vec(140, 0, 100));
@@ -233,7 +233,7 @@ public class TacticsTests
         Assert.True(_game.Clock.Monotonic() - t0 >= 0.4, $"{_game.Clock.Monotonic() - t0}");
     }
 
-    [Fact]
+    [Test]
     public async Task Shoot_holds_fire_until_the_crosshair_is_on()
     {
         (_link.InSight, _link.OnCrosshair, _link.WolfAt) = (true, false, new Vec(140, 0, 100));
@@ -244,7 +244,7 @@ public class TacticsTests
         Assert.Equal(0, _link.Strikes);
     }
 
-    [Fact]
+    [Test]
     public async Task Shoot_closes_in_on_a_target_it_cannot_see()
     {
         _link.WolfAt = new Vec(1200, 0, 100);
@@ -254,7 +254,7 @@ public class TacticsTests
         Assert.Equal(0, _link.Strikes);
     }
 
-    [Fact]
+    [Test]
     public async Task Shoot_closes_in_on_an_unseen_target_already_within_range()
     {
         _link.WolfAt = new Vec(400, 0, 100);
@@ -263,7 +263,7 @@ public class TacticsTests
         Assert.True(r.Ok, r.ToString());
     }
 
-    [Fact]
+    [Test]
     public async Task Shoot_gives_up_on_a_target_it_cannot_see_from_beside_it()
     {
         _link.WolfAt = new Vec(100, 0, 100);
@@ -274,7 +274,7 @@ public class TacticsTests
         Assert.True(_game.Clock.Monotonic() - t0 < 3, $"{_game.Clock.Monotonic() - t0}");
     }
 
-    [Fact]
+    [Test]
     public async Task Shoot_closes_in_on_a_far_target_the_crosshair_misses()
     {
         (_link.InSight, _link.OnCrosshair, _link.WolfAt) = (true, false, new Vec(1200, 0, 100));
@@ -284,7 +284,7 @@ public class TacticsTests
         Assert.Equal(0, _link.Strikes);
     }
 
-    [Fact]
+    [Test]
     public async Task Aim_and_strike_is_one_volley()
     {
         _link.Pos = new Vec(500, 0, 100);

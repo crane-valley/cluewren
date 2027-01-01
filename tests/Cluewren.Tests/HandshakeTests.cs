@@ -4,7 +4,7 @@ namespace Cluewren.Tests;
 
 public class HandshakeTests
 {
-    [Fact]
+    [Test]
     public void Proofs_of_the_two_roles_differ()
     {
         var (secret, plugin, brain) = (Handshake.NewSecret(), Handshake.NewNonce(), Handshake.NewNonce());
@@ -13,7 +13,7 @@ public class HandshakeTests
         Assert.True(Handshake.Verify(secret, Handshake.BrainRole, plugin, brain, brainProof));
     }
 
-    [Fact]
+    [Test]
     public void Proof_is_bound_to_both_nonces()
     {
         var (secret, plugin, brain) = (Handshake.NewSecret(), Handshake.NewNonce(), Handshake.NewNonce());

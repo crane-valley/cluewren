@@ -15,7 +15,7 @@ namespace Cluewren.Tests;
 
 public class McpServerTests
 {
-    [Fact]
+    [Test]
     public async Task A_run_waits_for_an_export_being_written_but_not_for_ever()
     {
         var folder = Directory.CreateTempSubdirectory("export").FullName;
@@ -44,7 +44,7 @@ public class McpServerTests
         return await output.ReadAnswers(replies);
     }
 
-    [Fact]
+    [Test]
     public async Task Lists_the_adrs_tools_and_answers_on_stdout_alone()
     {
         var answers = await Talk(2,
@@ -61,7 +61,7 @@ public class McpServerTests
         Assert.DoesNotContain("host", schema["required"]!.AsArray().Select(v => v!.GetValue<string>()));
     }
 
-    [Fact]
+    [Test]
     public async Task A_game_tool_before_start_run_says_so()
     {
         var output = new StringWriter();
@@ -71,7 +71,7 @@ public class McpServerTests
         Assert.Contains("start_run", result.Text);
     }
 
-    [Fact]
+    [Test]
     public async Task A_call_that_reaches_a_stopped_server_is_told_so()
     {
         var server = new McpServer(new StringWriter());
@@ -81,7 +81,7 @@ public class McpServerTests
         Assert.Contains("the server is stopping", result.Text);
     }
 
-    [Fact]
+    [Test]
     public async Task Wait_with_nothing_going_is_no_error()
     {
         await using var server = new McpServer(new StringWriter());
@@ -89,7 +89,7 @@ public class McpServerTests
         Assert.False(result.Error);
     }
 
-    [Fact]
+    [Test]
     public async Task Stop_with_nothing_going_is_no_error()
     {
         await using var server = new McpServer(new StringWriter());
@@ -98,7 +98,7 @@ public class McpServerTests
         Assert.Equal("Nothing is going: no call is there to stop.", result.Text);
     }
 
-    [Fact]
+    [Test]
     public async Task A_cancellation_with_no_call_in_progress_is_ignored()
     {
         var answers = await Talk(1,
@@ -108,7 +108,7 @@ public class McpServerTests
         Assert.Equal(2, Assert.Single(answers)["id"]!.GetValue<int>());
     }
 
-    [Fact]
+    [Test]
     public void The_text_for_no_editor_gives_the_reason_and_the_project_the_run_takes()
     {
         var folder = Directory.CreateTempSubdirectory("cluewren-project").FullName;
@@ -132,7 +132,7 @@ public class McpServerTests
         }
     }
 
-    [Fact]
+    [Test]
     public async Task A_bad_request_gets_one_error_and_the_next_line_still_works()
     {
         var answers = await Talk(11,
@@ -164,7 +164,7 @@ public class McpServerTests
         Assert.Empty(answers.Single(a => a["id"]?.ToString() == "next")["result"]!.AsObject());
     }
 
-    [Fact]
+    [Test]
     public async Task A_malformed_call_is_not_an_empty_call_and_a_tool_failure_is_still_a_result()
     {
         var answers = await Talk(10,
@@ -190,7 +190,7 @@ public class McpServerTests
         Assert.True((bool)byId[10]["result"]!["isError"]!);
     }
 
-    [Fact]
+    [Test]
     public async Task An_unknown_method_is_refused_by_number()
     {
         var answers = await Talk(2,
@@ -204,11 +204,11 @@ public class McpServerTests
         Assert.Equal(["18446744073709551616", "bad"], answers.Select(a => a["id"]!.ToString()).Order());
     }
 
-    [Theory]
-    [InlineData("requird", false)]
-    [InlineData("off", false)]
-    [InlineData("required", true)]
-    [InlineData("Auto", true)]
+    [Test]
+    [Arguments("requird", false)]
+    [Arguments("off", false)]
+    [Arguments("required", true)]
+    [Arguments("Auto", true)]
     public async Task The_brain_starts_only_with_a_sandbox_setting_it_knows(string setting, bool starts)
     {
         var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "Cluewren.exe"))
@@ -241,31 +241,31 @@ public class McpServerTests
         }
     }
 
-    [Theory]
-    [InlineData("--version", 0, null)]
-    [InlineData("--help", 0, null)]
-    [InlineData("run|--help", 0, null)]
-    [InlineData("run|-h", 0, null)]
-    [InlineData("test|--help", 0, null)]
-    [InlineData("test|-h", 0, null)]
-    [InlineData("mcp|--help", 0, null)]
-    [InlineData("mcp|-h", 0, null)]
-    [InlineData("connect|--help", 0, null)]
-    [InlineData("connect|-h", 0, null)]
-    [InlineData("connect|claude|--help", 0, null)]
-    [InlineData("connect|claude|-h", 0, null)]
-    [InlineData("connect|claude|--remvoe", 2, null)]
-    [InlineData("connect|claude|--remove|--remove", 2, null)]
-    [InlineData("connect|claude|--remove|--help", 2, null)]
-    [InlineData("connect|claude|--approve-tools", 2, null)]
-    [InlineData("connect|other|--help", 2, null)]
-    [InlineData("mcp|extra", 2, null)]
-    [InlineData("-h", 0, null)]
-    [InlineData("", 2, null)]
-    [InlineData("serve", 2, null)]
-    [InlineData("connect", 2, null)]
-    [InlineData("run", 2, null)]
-    [InlineData("run|folder", 2, "nope")]
+    [Test]
+    [Arguments("--version", 0, null)]
+    [Arguments("--help", 0, null)]
+    [Arguments("run|--help", 0, null)]
+    [Arguments("run|-h", 0, null)]
+    [Arguments("test|--help", 0, null)]
+    [Arguments("test|-h", 0, null)]
+    [Arguments("mcp|--help", 0, null)]
+    [Arguments("mcp|-h", 0, null)]
+    [Arguments("connect|--help", 0, null)]
+    [Arguments("connect|-h", 0, null)]
+    [Arguments("connect|claude|--help", 0, null)]
+    [Arguments("connect|claude|-h", 0, null)]
+    [Arguments("connect|claude|--remvoe", 2, null)]
+    [Arguments("connect|claude|--remove|--remove", 2, null)]
+    [Arguments("connect|claude|--remove|--help", 2, null)]
+    [Arguments("connect|claude|--approve-tools", 2, null)]
+    [Arguments("connect|other|--help", 2, null)]
+    [Arguments("mcp|extra", 2, null)]
+    [Arguments("-h", 0, null)]
+    [Arguments("", 2, null)]
+    [Arguments("serve", 2, null)]
+    [Arguments("connect", 2, null)]
+    [Arguments("run", 2, null)]
+    [Arguments("run|folder", 2, "nope")]
     public async Task The_command_line_answers_what_it_knows_and_refuses_the_rest(string line, int code, string? sandbox)
     {
         var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "Cluewren.exe"))
@@ -305,20 +305,20 @@ public class McpServerTests
         }
     }
 
-    [Fact]
+    [Test]
     public async Task Start_run_with_no_key_asks_for_it_without_opening_a_port()
     {
         await using var server = new McpServer(new StringWriter()) { DecisionKey = "" };
         var result = await server.CallAsync("start_run", new JsonObject { ["request"] = "x", ["kind"] = "goal" });
         Assert.True(result.Error);
         Assert.Contains("TYPESAFE_API_KEY", result.Text);
-        Assert.DoesNotContain("test-key", result.Text);
+        Assert.DoesNotContainSubstring("test-key", result.Text);
     }
 }
 
 public class CompileMessageTests
 {
-    [Fact]
+    [Test]
     public void Problems_reach_the_agent_in_english_whatever_this_machine_speaks()
     {
         var folder = Directory.CreateTempSubdirectory().FullName;
@@ -340,7 +340,7 @@ public class CompileMessageTests
 
 public class WordHitsTests
 {
-    [Fact]
+    [Test]
     public void Ranks_files_by_the_requests_words_and_names_what_is_missing()
     {
         var project = Directory.CreateTempSubdirectory().FullName;
@@ -405,10 +405,10 @@ public class WordHitsTests
             .Order(StringComparer.Ordinal)];
 
     // Regression: listing the folder threw out of the search, and the run didn't start.
-    [Theory]
-    [InlineData("unity", "Assets", ".cs")]
-    [InlineData("unreal", "Source", ".cpp")]
-    [InlineData("godot", "scripts", ".gd")]
+    [Test]
+    [Arguments("unity", "Assets", ".cs")]
+    [Arguments("unreal", "Source", ".cpp")]
+    [Arguments("godot", "scripts", ".gd")]
     public void A_folder_that_cannot_be_listed_is_left_out_and_the_rest_is_searched(string engine, string searched, string extension)
     {
         if (!OperatingSystem.IsWindows())
@@ -424,7 +424,7 @@ public class WordHitsTests
             var security = locked.GetAccessControl();
             security.AddAccessRule(deny);
             locked.SetAccessControl(security);
-            Assert.Throws<UnauthorizedAccessException>(() => Directory.GetFiles(locked.FullName));
+            Assert.ThrowsExactly<UnauthorizedAccessException>(() => Directory.GetFiles(locked.FullName));
             var hits = PlaytestRun.WordHits(project, engine, "Verify that the jetpack ascends over the zeppelin")!;
             Assert.StartsWith($"- {searched}/Open/Jetpack{extension}", hits[0]);
             Assert.DoesNotContain(hits, line => line.Contains("not in the project"));
@@ -439,7 +439,7 @@ public class WordHitsTests
         }
     }
 
-    [Fact]
+    [Test]
     public async Task A_link_inside_the_project_is_not_followed_and_a_project_behind_one_is_searched()
     {
         if (!OperatingSystem.IsWindows())
@@ -509,7 +509,7 @@ public class WordHitsTests
         }
     }
 
-    [SymbolicLinkFact]
+    [Test, RequiresSymbolicLinks]
     public void A_file_that_is_a_link_is_not_read()
     {
         var root = Directory.CreateTempSubdirectory().FullName;
@@ -543,7 +543,7 @@ public class WordHitsTests
 
     // Links are told by their target, not by the reparse point every OneDrive file has: a file kept only online is left
     // out by its own attributes, as reading it would download it.
-    [Fact]
+    [Test]
     public void A_file_kept_only_online_is_left_out_and_not_read()
     {
         if (!OperatingSystem.IsWindows())
@@ -568,7 +568,7 @@ public class WordHitsTests
 
     // Regression: a searched folder that couldn't be looked at passed for one that isn't there, and its words for words
     // the project doesn't have.
-    [Fact]
+    [Test]
     public void A_searched_folder_that_cannot_be_looked_at_is_one_left_out()
     {
         if (!OperatingSystem.IsWindows())
@@ -592,7 +592,7 @@ public class WordHitsTests
                 security.AddAccessRule(rule);
                 folder.SetAccessControl(security);
             }
-            Assert.Throws<UnauthorizedAccessException>(() => File.GetAttributes(assets.FullName));
+            Assert.ThrowsExactly<UnauthorizedAccessException>(() => File.GetAttributes(assets.FullName));
             var hits = PlaytestRun.WordHits(project.FullName, "unity", "Verify that the jetpack ascends over the zeppelin")!;
             Assert.StartsWith("- .cluewren/export/scenes/Jetpack.txt", hits[0]);
             Assert.Contains(hits, line => line.Contains("not in the files searched") && line.Contains("zeppelin"));
@@ -609,7 +609,7 @@ public class WordHitsTests
         }
     }
 
-    [Fact]
+    [Test]
     public void A_word_in_a_file_that_was_not_read_is_not_said_to_be_missing_from_the_project()
     {
         if (!OperatingSystem.IsWindows())
@@ -637,7 +637,7 @@ public class WordHitsTests
         }
     }
 
-    [Fact]
+    [Test]
     public void Each_engine_searches_its_own_text_and_never_the_runs_and_memory_in_the_dot_folder()
     {
         var project = Directory.CreateTempSubdirectory().FullName;
@@ -666,13 +666,13 @@ public class WordHitsTests
         }
     }
 
-    [Theory]
-    [InlineData("..")]
-    [InlineData("../..")]
-    [InlineData("now")]
-    [InlineData("empty")]
-    [InlineData("gone")]
-    [InlineData(null)]
+    [Test]
+    [Arguments("..")]
+    [Arguments("../..")]
+    [Arguments("now")]
+    [Arguments("empty")]
+    [Arguments("gone")]
+    [Arguments(null)]
     public void Only_another_runs_own_harness_can_be_copied(string? run)
     {
         var home = Directory.CreateTempSubdirectory().FullName;
@@ -698,7 +698,7 @@ public class ConnectTests
 {
     static readonly string[] Command = ["C:/tools/cluewren.exe", "mcp"];
 
-    [Fact]
+    [Test]
     public void Codex_config_keeps_everything_else_and_removal_restores_it()
     {
         const string mine = "model = \"gpt\"\n\n[mcp_servers.other]\ncommand = \"x\"\n";
@@ -708,29 +708,29 @@ public class ConnectTests
         Assert.Equal(mine, Connect.CodexConfig(added, null));
     }
 
-    [Fact]
+    [Test]
     public void Codex_config_stays_the_same_when_connected_twice()
     {
         var once = Connect.CodexConfig("", Command);
         Assert.Equal(once, Connect.CodexConfig(once, Command));
     }
 
-    [Fact]
+    [Test]
     public void A_table_after_ours_survives_removal()
     {
         var added = Connect.CodexConfig("", Command) + "\n[profiles.a]\nmodel = \"b\"\n";
         var removed = Connect.CodexConfig(added, null);
         Assert.Contains("[profiles.a]", removed);
-        Assert.DoesNotContain("cluewren", removed);
+        Assert.DoesNotContainSubstring("cluewren", removed);
     }
 
-    [Fact]
+    [Test]
     public void A_server_set_up_by_a_dotted_key_is_left_to_the_user()
     {
-        Assert.Throws<FormatException>(() => Connect.CodexConfig("mcp_servers.cluewren.command = \"x\"\n", Command));
+        Assert.ThrowsExactly<FormatException>(() => Connect.CodexConfig("mcp_servers.cluewren.command = \"x\"\n", Command));
     }
 
-    [Fact]
+    [Test]
     public void The_describer_is_never_told_the_request_and_has_only_the_frames_tool()
     {
         var text = Connect.ClaudeDescriberText();
@@ -738,7 +738,7 @@ public class ConnectTests
         Assert.Contains("Never judge", text);
     }
 
-    [Fact]
+    [Test]
     public void Connect_claude_sets_up_its_own_server_and_files_and_leaves_the_users_alone()
     {
         var home = Directory.CreateTempSubdirectory("claude-home").FullName;
@@ -788,7 +788,7 @@ public class ConnectTests
         }
     }
 
-    [Fact]
+    [Test]
     public void Files_carry_the_mark_that_lets_connect_replace_them()
     {
         Assert.Contains("cluewren connect", Connect.SkillText());
@@ -810,17 +810,17 @@ public class FrameRecorderTests
         recorder.Keep(frame.RootElement);
     }
 
-    [Theory]
-    [InlineData("null")]
-    [InlineData("12")]
-    [InlineData("[]")]
-    [InlineData("""{"jpeg":null}""")]
-    [InlineData("""{"jpeg":12}""")]
-    [InlineData("""{"jpeg":{}}""")]
-    [InlineData("""{"jpeg":""}""")]
-    [InlineData("""{"jpeg":"%%%"}""")]
-    [InlineData("""{"jpeg":"\uDEAD"}""")]
-    [InlineData("""{"jpeg":"YQ==","wall":1e999}""")]
+    [Test]
+    [Arguments("null")]
+    [Arguments("12")]
+    [Arguments("[]")]
+    [Arguments("""{"jpeg":null}""")]
+    [Arguments("""{"jpeg":12}""")]
+    [Arguments("""{"jpeg":{}}""")]
+    [Arguments("""{"jpeg":""}""")]
+    [Arguments("""{"jpeg":"%%%"}""")]
+    [Arguments("""{"jpeg":"\uDEAD"}""")]
+    [Arguments("""{"jpeg":"YQ==","wall":1e999}""")]
     public async Task An_unusable_picture_does_not_displace_the_last_good_one_or_interrupt_recording(string bad)
     {
         await using var recorder = Recorder(keptBytes: 16);
@@ -834,7 +834,7 @@ public class FrameRecorderTests
         Assert.Contains("at game times 1.00, 2.00 s", pick.Text);
     }
 
-    [Fact]
+    [Test]
     public async Task An_overflowing_game_time_is_unknown()
     {
         await using var recorder = Recorder();
@@ -845,7 +845,7 @@ public class FrameRecorderTests
         Assert.Empty(recorder.Pick(1, 0, null, null).Jpegs);
     }
 
-    [Fact]
+    [Test]
     public async Task Even_tiny_pictures_are_kept_in_a_bounded_window()
     {
         await using var recorder = Recorder();
@@ -858,7 +858,7 @@ public class FrameRecorderTests
         Assert.Contains("frames of 72000", recorder.Pick(1, null, null, null).Text);
     }
 
-    [Fact]
+    [Test]
     public async Task One_oversized_picture_cannot_fill_the_window_or_exceed_the_answer_budget()
     {
         await using var recorder = Recorder(keptBytes: 2_250_000);
@@ -870,7 +870,7 @@ public class FrameRecorderTests
         Assert.Empty(recorder.Pick(1, 2, 2, null).Jpegs);
     }
 
-    [Fact]
+    [Test]
     public async Task A_bad_recording_explains_why_the_run_has_no_pictures()
     {
         await using var recorder = Recorder();
@@ -891,7 +891,7 @@ public class FrameRecorderTests
         Assert.Contains("no picture came", recorder.Pick(3, null, null, null).Text);
     }
 
-    [Fact]
+    [Test]
     public async Task A_json_escape_does_not_make_a_full_size_picture_too_large()
     {
         await using var recorder = Recorder();
@@ -903,7 +903,7 @@ public class FrameRecorderTests
         Assert.Equal(248, only[0]);
     }
 
-    [Fact]
+    [Test]
     public async Task The_image_budget_includes_the_padding_of_each_picture()
     {
         await using var recorder = Recorder();
@@ -917,7 +917,7 @@ public class FrameRecorderTests
         Assert.Equal(3_000_000, exact.Jpegs.Sum(jpeg => Convert.ToBase64String(jpeg).Length));
     }
 
-    [Fact]
+    [Test]
     public async Task Spreads_the_count_over_the_episode()
     {
         await using var recorder = Recorder();
@@ -930,7 +930,7 @@ public class FrameRecorderTests
         Assert.Contains("at game times 0.00, 33.00, 66.00, 99.00 s", picked.Text);
     }
 
-    [Fact]
+    [Test]
     public async Task Narrows_to_game_times_and_says_when_none_show_them()
     {
         await using var recorder = Recorder();
@@ -944,7 +944,7 @@ public class FrameRecorderTests
         Assert.Contains("0.00 to 9.00", none.Text);
     }
 
-    [Fact]
+    [Test]
     public async Task Never_gives_more_than_the_most_a_describer_takes()
     {
         await using var recorder = Recorder();
@@ -955,7 +955,7 @@ public class FrameRecorderTests
         Assert.Equal(FrameRecorder.MaxFrames, recorder.Pick(1, null, null, 500).Jpegs.Count);
     }
 
-    [Fact]
+    [Test]
     public async Task Forgets_the_oldest_past_its_memory_and_says_so()
     {
         await using var recorder = Recorder(keptBytes: 64);
@@ -974,7 +974,7 @@ public class FrameRecorderTests
 
     // Before, each begin moved the episode's start, so a harness that marked its beginning again put what was filmed
     // before out of reach.
-    [Fact]
+    [Test]
     public async Task A_second_begin_of_an_episode_keeps_its_start()
     {
         await using var recorder = Recorder();
@@ -989,7 +989,7 @@ public class FrameRecorderTests
 
     // Before, an episode that was numbered and then not played left its beginning behind: the next one got its number,
     // and with it what was filmed since the first try.
-    [Fact]
+    [Test]
     public async Task An_episode_that_was_not_played_leaves_nothing_to_the_one_that_gets_its_number()
     {
         await using var recorder = Recorder();
@@ -1004,7 +1004,7 @@ public class FrameRecorderTests
         Assert.Contains("at game times 5.00 s", recorder.Pick(1, null, null, 4).Text);
     }
 
-    [Fact]
+    [Test]
     public async Task An_episode_that_was_never_played_is_named()
     {
         await using var recorder = Recorder();
@@ -1012,7 +1012,7 @@ public class FrameRecorderTests
         Assert.Contains("run_harness first", recorder.Pick(0, null, null, null).Text);
     }
 
-    [Fact]
+    [Test]
     public async Task Game_times_read_the_same_whatever_this_machine_speaks()
     {
         var culture = System.Globalization.CultureInfo.CurrentCulture;
@@ -1085,6 +1085,7 @@ sealed class LineOutput : TextWriter
     }
 }
 
+[NotInParallel("TYPESAFE_BASE_URL")]
 public sealed class McpRunTests : IDisposable
 {
     static readonly int Me = Environment.ProcessId;
@@ -1133,7 +1134,7 @@ public sealed class McpRunTests : IDisposable
 
     string InvitePath => Rendezvous.InvitePath(_rendezvous, Me);
 
-    [Fact]
+    [Test]
     public async Task Start_run_invites_the_editor_that_adverts_the_project_and_the_run_lasts_until_that_editor_closes()
     {
         var server = Server();
@@ -1186,7 +1187,7 @@ public sealed class McpRunTests : IDisposable
         }
     }
 
-    [Fact]
+    [Test]
     public async Task Closing_the_server_withdraws_the_invite_of_a_run_still_going()
     {
         var server = Server();
@@ -1208,7 +1209,7 @@ public sealed class McpRunTests : IDisposable
         Assert.Empty(Directory.GetFiles(Rendezvous.InvitesFolder(_rendezvous)));
     }
 
-    [Fact]
+    [Test]
     public async Task Start_run_rejects_invalid_hosts_before_discovery()
     {
         await using var server = Server(connectSeconds: 1);
@@ -1225,9 +1226,9 @@ public sealed class McpRunTests : IDisposable
         Assert.False(Directory.Exists(_rendezvous));
     }
 
-    [Theory]
-    [InlineData("game", "editor")]
-    [InlineData("editor", "game")]
+    [Test]
+    [Arguments("game", "editor")]
+    [Arguments("editor", "game")]
     public async Task Start_run_with_a_host_never_invites_the_other_kind(string host, string other)
     {
         Advert.Write(_rendezvous, Me, _project, host: other);
@@ -1237,13 +1238,13 @@ public sealed class McpRunTests : IDisposable
         var result = await server.CallAsync("start_run", request);
         Assert.True(result.Error);
         Assert.Contains(host == "game" ? "built game" : "editor", result.Text);
-        Assert.DoesNotContain(host == "game" ? "open the game's project" : "start a built game", result.Text);
+        Assert.DoesNotContainSubstring(host == "game" ? "open the game's project" : "start a built game", result.Text);
         Assert.False(Directory.Exists(Rendezvous.InvitesFolder(_rendezvous)));
     }
 
-    [Theory]
-    [InlineData("game")]
-    [InlineData("editor")]
+    [Test]
+    [Arguments("game")]
+    [Arguments("editor")]
     public async Task Start_run_with_a_host_connects_to_the_requested_kind(string host)
     {
         await using var server = Server();
@@ -1257,7 +1258,7 @@ public sealed class McpRunTests : IDisposable
         Assert.Contains(host == "game" ? "outside the editor" : "open in the user's editor", result.Text);
     }
 
-    [Fact]
+    [Test]
     public async Task Start_run_with_no_editor_of_the_project_says_what_is_open_and_invites_no_one()
     {
         await using var server = Server(connectSeconds: 1);
@@ -1288,7 +1289,7 @@ public sealed class McpRunTests : IDisposable
         Assert.Empty(Directory.GetFileSystemEntries(_project));
     }
 
-    [Fact]
+    [Test]
     public async Task Start_run_does_not_wait_for_an_editor_whose_plugin_speaks_another_protocol()
     {
         Advert.Write(_rendezvous, Me, _project, min: 1, max: 1, pluginVersion: "0.1.0");
@@ -1299,7 +1300,7 @@ public sealed class McpRunTests : IDisposable
         Assert.False(Directory.Exists(Rendezvous.InvitesFolder(_rendezvous)));
     }
 
-    [Fact]
+    [Test]
     public async Task An_invited_editor_that_does_not_connect_is_named_and_its_invite_withdrawn()
     {
         Advert.Write(_rendezvous, Me, _project, "unreal");
@@ -1311,7 +1312,7 @@ public sealed class McpRunTests : IDisposable
         Assert.Empty(Directory.GetFiles(Rendezvous.InvitesFolder(_rendezvous)));
     }
 
-    [Fact]
+    [Test]
     public async Task Stop_ends_the_call_in_progress_and_its_result_is_what_it_gave_until_then()
     {
         await using var server = Server();
@@ -1329,7 +1330,7 @@ public sealed class McpRunTests : IDisposable
         // Inside the 120 s a probe may take: a stop that did nothing would leave it going until then.
         var probed = await probing.WaitAsync(Patience);
         Assert.Contains("before the stop", probed.Text);
-        Assert.DoesNotContain("sandbox failed", probed.Text);
+        Assert.DoesNotContainSubstring("sandbox failed", probed.Text);
         Assert.Equal("Nothing is going: no call is there to stop.", (await server.CallAsync("stop", [])).Text);
     }
 
@@ -1338,7 +1339,7 @@ public sealed class McpRunTests : IDisposable
 
     static string BeforeTheClock(ToolResult result) => result.Text.Split("\n[time:")[0];
 
-    [Fact]
+    [Test]
     public async Task A_server_without_a_run_answers_frames_from_the_run_another_server_has_in_the_same_folder()
     {
         var first = Server();
@@ -1404,7 +1405,7 @@ public sealed class McpRunTests : IDisposable
 
     static string Text(JsonObject answer) => answer["result"]!["content"]![0]!["text"]!.GetValue<string>();
 
-    [Fact]
+    [Test]
     public async Task A_client_that_cancels_the_request_of_the_call_in_progress_stops_it()
     {
         var (input, output) = (new LineInput(), new LineOutput());
@@ -1430,14 +1431,14 @@ public sealed class McpRunTests : IDisposable
         input.Send(Cancelled(2));
         var probed = await output.Answer(2);
         Assert.Contains("before the stop", Text(probed));
-        Assert.DoesNotContain("sandbox failed", Text(probed));
+        Assert.DoesNotContainSubstring("sandbox failed", Text(probed));
         input.End();
         await serving.WaitAsync(Patience);
     }
 
     // Before, the request a cancellation had to name stayed the call that began the play, which was already answered:
     // the wait a client gave up on left the play going until the probe's own limit.
-    [Fact]
+    [Test]
     public async Task A_client_that_cancels_its_wait_for_the_call_in_progress_stops_it()
     {
         var (input, output) = (new LineInput(), new LineOutput());
@@ -1469,7 +1470,7 @@ public sealed class McpRunTests : IDisposable
 
     // Before, a stop or a cancellation taken while a call that does not play was going was kept for the next call that
     // does, which then ended before it began.
-    [Fact]
+    [Test]
     public async Task A_stop_while_a_call_that_does_not_play_is_going_is_refused_and_the_next_probe_plays()
     {
         await using var server = Server();
@@ -1487,10 +1488,10 @@ public sealed class McpRunTests : IDisposable
 
         var probed = await server.CallAsync("probe", new JsonObject { ["code"] = "\"played\"" }).WaitAsync(Patience);
         Assert.Contains("played", probed.Text);
-        Assert.DoesNotContain("Stopped before it began.", probed.Text);
+        Assert.DoesNotContainSubstring("Stopped before it began.", probed.Text);
     }
 
-    [Fact]
+    [Test]
     public async Task A_cancellation_of_a_call_that_does_not_play_leaves_the_next_probe_to_play()
     {
         var (input, output) = (new LineInput(), new LineOutput());
@@ -1512,7 +1513,7 @@ public sealed class McpRunTests : IDisposable
         input.Send(Call(4, "probe", new JsonObject { ["code"] = "\"played\"" }));
         var probed = Text(await output.Answer(4));
         Assert.Contains("played", probed);
-        Assert.DoesNotContain("Stopped before it began.", probed);
+        Assert.DoesNotContainSubstring("Stopped before it began.", probed);
         input.End();
         await serving.WaitAsync(Patience);
     }
@@ -1534,7 +1535,7 @@ public class FramesRelayTests
         return FramesRelay.AskAsync(folder, args, default).WaitAsync(Patience);
     }
 
-    [Fact]
+    [Test]
     public async Task Two_runs_in_one_working_folder_return_only_the_images_named_by_the_caller()
     {
         var folder = Folder();
@@ -1547,10 +1548,10 @@ public class FramesRelayTests
         Assert.Null(await FramesRelay.AskAsync(folder, new JsonObject(), default));
     }
 
-    [Theory]
-    [InlineData(65536, true)]
-    [InlineData(65537, false)]
-    [InlineData(131072, false)]
+    [Test]
+    [Arguments(65536, true)]
+    [Arguments(65537, false)]
+    [Arguments(131072, false)]
     public async Task The_relay_counts_the_last_chunk_of_a_request_before_its_newline(int bytes, bool fits)
     {
         var folder = Folder();
@@ -1581,7 +1582,7 @@ public class FramesRelayTests
         Assert.Equal("served", (await Ask(folder, []))!.Text);
     }
 
-    [Fact]
+    [Test]
     public async Task The_relay_keeps_argument_names_case_sensitive()
     {
         var folder = Folder();
@@ -1592,7 +1593,7 @@ public class FramesRelayTests
         Assert.Equal("default", (await Ask(folder, []))?.Text);
     }
 
-    [Fact]
+    [Test]
     public async Task A_duplicate_key_cannot_end_the_relay()
     {
         var folder = Folder();
@@ -1608,7 +1609,7 @@ public class FramesRelayTests
         Assert.Equal("served", (await Ask(folder, []))!.Text);
     }
 
-    [Fact]
+    [Test]
     public async Task The_caller_explains_an_oversized_request_without_sending_it()
     {
         var folder = Folder();
@@ -1626,9 +1627,9 @@ public class FramesRelayTests
         Assert.Equal("served", (await Ask(folder, []))!.Text);
     }
 
-    [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
+    [Test]
+    [Arguments(0)]
+    [Arguments(1)]
     public async Task The_answer_limit_allows_exactly_eight_mib_and_the_next_call_still_works(int extra)
     {
         var folder = Folder();
@@ -1645,7 +1646,7 @@ public class FramesRelayTests
         Assert.Equal("served", (await Ask(folder, []))!.Text);
     }
 
-    [Fact]
+    [Test]
     public async Task Incomplete_or_excessive_image_results_are_refused()
     {
         var folder = Folder();
@@ -1659,7 +1660,7 @@ public class FramesRelayTests
         Assert.Equal("served", (await Ask(folder, []))!.Text);
     }
 
-    [Fact]
+    [Test]
     public async Task A_relayed_frame_reaches_the_agent_as_one_base64_image()
     {
         var folder = Folder();
@@ -1683,7 +1684,7 @@ public class FramesRelayTests
         Assert.Equal(Convert.ToBase64String(jpeg), content[1]!["data"]!.GetValue<string>());
     }
 
-    [Fact]
+    [Test]
     public async Task What_serves_a_folder_answers_its_frames_calls_with_the_text_and_every_image()
     {
         var folder = Folder();
@@ -1701,7 +1702,7 @@ public class FramesRelayTests
 
         var frames = await Ask(folder, new JsonObject { ["episode"] = 2, ["start"] = 1.5 });
         Assert.Equal(("3 frames of episode 2", false), (frames!.Text, frames.Error));
-        Assert.Equal(jpegs, frames.Images);
+        Assert.Equal(jpegs.Select(Convert.ToHexString), frames.Images.Select(Convert.ToHexString));
 
         var none = await Ask(folder.ToUpperInvariant() + Path.DirectorySeparatorChar, new JsonObject { ["episode"] = 7 });
         Assert.Equal(("No episode 7: the latest is 2.", true), (none!.Text, none.Error));
@@ -1712,7 +1713,7 @@ public class FramesRelayTests
         Assert.Equal(7, asked[1]["episode"]!.GetValue<int>());
     }
 
-    [Fact]
+    [Test]
     public async Task A_call_that_fails_where_it_is_served_gets_no_answer_and_the_next_one_is_served()
     {
         var folder = Folder();
@@ -1724,7 +1725,7 @@ public class FramesRelayTests
         Assert.Equal("served", (await Ask(folder, []))!.Text);
     }
 
-    [Fact]
+    [Test]
     public async Task Nothing_is_answered_for_a_folder_that_nobody_serves_or_no_longer_serves()
     {
         var (served, other) = (Folder(), Folder());
@@ -1746,7 +1747,7 @@ public class FramesRelayTests
 
     // Before, the name came from the folder's path in lower case: a junction to the folder named another relay, and two
     // folders that differ in case alone named one.
-    [Fact]
+    [Test]
     public async Task A_folder_is_named_by_what_it_is_and_not_by_how_it_is_spelled()
     {
         var root = Directory.CreateTempSubdirectory("cluewren-relay").FullName;
@@ -1778,7 +1779,7 @@ public class FramesRelayTests
         }
     }
 
-    [Fact]
+    [Test]
     public async Task Closing_does_not_wait_for_a_call_still_being_answered()
     {
         var folder = Folder();

@@ -107,12 +107,12 @@ public class StuckHarness : LeverHarness
     public override List<Option> Options(Obs obs) => base.Options(obs)[..1];
 }
 
-[Collection("wall clock")]
+[NotInParallel]
 public class PlanTests : TempTests
 {
     readonly Game _game = Looking(new FakeLink());
 
-    [Fact]
+    [Test]
     public async Task Only_the_current_steps_options_are_offered()
     {
         var jev = new RecordingJev("pull_lever");
@@ -137,7 +137,7 @@ public class PlanTests : TempTests
 
     static List<string?> Strings(JsonElement list) => list.EnumerateArray().Select(item => item.GetString()).ToList();
 
-    [Fact]
+    [Test]
     public async Task Jev_is_told_where_the_plan_stands()
     {
         var jev = new RecordingJev("pull_lever");
@@ -156,7 +156,7 @@ public class PlanTests : TempTests
         Assert.Contains("plan.now", jev.Calls[0].Instructions);
     }
 
-    [Fact]
+    [Test]
     public async Task A_plan_that_doesnt_advance_ends_the_episode_as_stalled()
     {
         var path = Tmp("t.jsonl");
@@ -198,7 +198,7 @@ public class PlanTests : TempTests
         public override Status Status(Obs obs) => obs.Num("pulls") >= 4 ? new Status("done", "enough") : new Status();
     }
 
-    [Fact]
+    [Test]
     public async Task An_option_that_works_is_progress_without_a_plan()
     {
         var res = await new Runtime(_game, new NoPlan(true), Tmp("t.jsonl"), maxSeconds: 10).Run();
@@ -210,7 +210,7 @@ public class PlanTests : TempTests
         Assert.Null(res.Progress.Stalled!.Step);
     }
 
-    [Fact]
+    [Test]
     public async Task The_next_episode_continues_from_the_progress()
     {
         var first = await new Runtime(_game, new StuckHarness(), Tmp("t1.jsonl"), maxSeconds: 10).Run();
@@ -238,7 +238,7 @@ public class PlanTests : TempTests
         Assert.Contains("2. gate: done at t=", text);
     }
 
-    [Fact]
+    [Test]
     public async Task The_summary_shows_the_plan_and_the_stall()
     {
         var path = Tmp("t.jsonl");
@@ -257,7 +257,7 @@ public class PlanTests : TempTests
         text = Runtime.Summarize(done);
         Assert.Contains("1. lever: done at t=", text);
         Assert.Contains("2. gate: done at t=", text);
-        Assert.DoesNotContain("STALLED", text);
+        Assert.DoesNotContainSubstring("STALLED", text);
     }
 
     sealed class Mismatch : LeverHarness
@@ -271,7 +271,7 @@ public class PlanTests : TempTests
         public override Status Status(Obs obs) => obs.Num("pulls") >= 1 ? new Status("done", "pulled") : new Status();
     }
 
-    [Fact]
+    [Test]
     public async Task A_step_naming_options_that_arent_legal_offers_all()
     {
         var jev = new RecordingJev("pull_lever");
@@ -289,7 +289,7 @@ public class PlanTests : TempTests
         Assert.Contains("PLAN MISMATCH at step lever", Runtime.Summarize(path));
     }
 
-    [Fact]
+    [Test]
     public async Task Check_tries_the_current_steps_options()
     {
         var text = await Runtime.Check(_game, new LeverHarness(), seconds: 3, restart: false);
@@ -313,16 +313,16 @@ public class PlanTests : TempTests
         public NoPlanLever() => Plan = [];
     }
 
-    [Fact]
+    [Test]
     public async Task Check_without_a_plan_tries_every_option()
     {
         var text = await Runtime.Check(_game, new NoPlanLever(), seconds: 3, restart: false);
-        Assert.DoesNotContain("plan:", text);
+        Assert.DoesNotContainSubstring("plan:", text);
         Assert.Contains("\npull_lever: ok", text);
         Assert.Contains("\nopen_gate: ok", text);
         text = await Runtime.Check(_game, new LeverHarness(), seconds: 3, restart: false, only: ["open_gate"]);
         Assert.Contains("\nopen_gate: ok", text);
-        Assert.DoesNotContain("pull_lever: ok", text);
+        Assert.DoesNotContainSubstring("pull_lever: ok", text);
     }
 
     sealed class Loop : LeverHarness
@@ -341,7 +341,7 @@ public class PlanTests : TempTests
         public override List<Option> Options(Obs obs) => base.Options(obs)[..1];
     }
 
-    [Fact]
+    [Test]
     public async Task A_step_that_takes_too_long_though_options_work_is_a_stall()
     {
         var path = Tmp("t.jsonl");

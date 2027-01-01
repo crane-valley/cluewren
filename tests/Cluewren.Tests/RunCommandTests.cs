@@ -11,13 +11,13 @@ public sealed class RunCommandTests : IDisposable
 
     public void Dispose() => Directory.Delete(_root, true);
 
-    [Fact]
+    [Test]
     public void The_default_play_time_does_not_limit_connection_time()
     {
         Assert.Equal(new RunOptions("run folder", 30, null, null), RunOptions.Parse(["run folder"]));
     }
 
-    [Fact]
+    [Test]
     public void Play_time_is_independent_of_the_order_of_options()
     {
         var expected = new RunOptions("run folder", 6.25, _root, TimeSpan.FromSeconds(2));
@@ -25,52 +25,52 @@ public sealed class RunCommandTests : IDisposable
         Assert.Equal(expected, RunOptions.Parse(["run folder", "--connect-timeout-seconds", "2", "--project", _root, "6.25"]));
     }
 
-    [Theory]
-    [InlineData("")]
-    [InlineData("0")]
-    [InlineData("-1")]
-    [InlineData("NaN")]
-    [InlineData("Infinity")]
-    [InlineData("1e999")]
-    [InlineData("ten")]
-    [InlineData("5,2")]
-    [InlineData("--seconds")]
+    [Test]
+    [Arguments("")]
+    [Arguments("0")]
+    [Arguments("-1")]
+    [Arguments("NaN")]
+    [Arguments("Infinity")]
+    [Arguments("1e999")]
+    [Arguments("ten")]
+    [Arguments("5,2")]
+    [Arguments("--seconds")]
     public void Bad_durations_are_not_silently_replaced_with_the_default(string seconds) =>
-        Assert.Throws<ArgumentException>(() => RunOptions.Parse(["run", seconds]));
+        Assert.ThrowsExactly<ArgumentException>(() => RunOptions.Parse(["run", seconds]));
 
-    [Theory]
-    [InlineData("0")]
-    [InlineData("-1")]
-    [InlineData("0.5")]
-    [InlineData("4294968")]
-    [InlineData("9999999999999")]
+    [Test]
+    [Arguments("0")]
+    [Arguments("-1")]
+    [Arguments("0.5")]
+    [Arguments("4294968")]
+    [Arguments("9999999999999")]
     public void The_connection_limit_must_fit_the_timer(string limit) =>
-        Assert.Throws<ArgumentException>(() => RunOptions.Parse(["run", "--connect-timeout-seconds", limit]));
+        Assert.ThrowsExactly<ArgumentException>(() => RunOptions.Parse(["run", "--connect-timeout-seconds", limit]));
 
-    [Fact]
+    [Test]
     public void Missing_extra_and_repeated_arguments_fail()
     {
-        Assert.Throws<ArgumentException>(() => RunOptions.Parse([]));
-        Assert.Throws<ArgumentException>(() => RunOptions.Parse([" "]));
-        Assert.Throws<ArgumentException>(() => RunOptions.Parse(["run", "10", "15"]));
-        Assert.Throws<ArgumentException>(() => RunOptions.Parse(["run", "--project", _root, "--project", _root]));
-        Assert.Throws<ArgumentException>(() => RunOptions.Parse(["run", "--connect-timeout-seconds"]));
-        Assert.Throws<ArgumentException>(() =>
+        Assert.ThrowsExactly<ArgumentException>(() => RunOptions.Parse([]));
+        Assert.ThrowsExactly<ArgumentException>(() => RunOptions.Parse([" "]));
+        Assert.ThrowsExactly<ArgumentException>(() => RunOptions.Parse(["run", "10", "15"]));
+        Assert.ThrowsExactly<ArgumentException>(() => RunOptions.Parse(["run", "--project", _root, "--project", _root]));
+        Assert.ThrowsExactly<ArgumentException>(() => RunOptions.Parse(["run", "--connect-timeout-seconds"]));
+        Assert.ThrowsExactly<ArgumentException>(() =>
             RunOptions.Parse(["run", "--connect-timeout-seconds", "1", "--connect-timeout-seconds", "2"]));
     }
 
-    [Fact]
+    [Test]
     public void A_host_must_be_one_of_the_two_explicit_choices()
     {
-        Assert.Throws<ArgumentException>(() => RunOptions.Parse(["run", "--host"]));
-        Assert.Throws<ArgumentException>(() => RunOptions.Parse(["run", "--host", "player"]));
-        Assert.Throws<ArgumentException>(() => RunOptions.Parse(["run", "--host", "Editor"]));
-        Assert.Throws<ArgumentException>(() => RunOptions.Parse(["run", "--host", "editor", "--host", "game"]));
+        Assert.ThrowsExactly<ArgumentException>(() => RunOptions.Parse(["run", "--host"]));
+        Assert.ThrowsExactly<ArgumentException>(() => RunOptions.Parse(["run", "--host", "player"]));
+        Assert.ThrowsExactly<ArgumentException>(() => RunOptions.Parse(["run", "--host", "Editor"]));
+        Assert.ThrowsExactly<ArgumentException>(() => RunOptions.Parse(["run", "--host", "editor", "--host", "game"]));
     }
 
-    [Theory]
-    [InlineData("game", "editor")]
-    [InlineData("editor", "game")]
+    [Test]
+    [Arguments("game", "editor")]
+    [Arguments("editor", "game")]
     public async Task An_explicit_host_selects_the_older_matching_process_and_checks_its_hello(string host, string other)
     {
         File.WriteAllText(Path.Combine(_root, "harness.cs"), "class A : Harness { }");
@@ -105,7 +105,7 @@ public sealed class RunCommandTests : IDisposable
         }
     }
 
-    [Fact]
+    [Test]
     public async Task A_missing_harness_stops_the_command_before_discovery()
     {
         Assert.Equal(2, await RunCommand.RunAsync([_root], SandboxMode.Auto, Discovery, new CancellationToken(true)));
@@ -113,7 +113,7 @@ public sealed class RunCommandTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(_root, "work")));
     }
 
-    [Fact]
+    [Test]
     public async Task A_missing_editor_times_out_even_without_an_invitation()
     {
         File.WriteAllText(Path.Combine(_root, "harness.cs"), "");
@@ -136,7 +136,7 @@ public sealed class RunCommandTests : IDisposable
         return invitation;
     }
 
-    [Fact]
+    [Test]
     public async Task The_connection_timer_stops_at_handshake_but_the_user_can_still_cancel()
     {
         File.WriteAllText(Path.Combine(_root, "harness.cs"), "class A : Harness { }");
@@ -163,9 +163,9 @@ public sealed class RunCommandTests : IDisposable
         }
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
     public async Task A_silent_editor_loses_its_invitation_on_timeout_or_cancellation(bool cancel)
     {
         File.WriteAllText(Path.Combine(_root, "harness.cs"), "");
