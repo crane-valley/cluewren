@@ -360,7 +360,6 @@ public sealed class NavMap
                         Reach((i, j));
         }
 
-        // Both searches visit neighbours repeatedly. Allocate only the tiles they reach, even for distant goals.
         ref SearchCell CellAt(int i, int j)
         {
             var key = (i >> TileBits, j >> TileBits);

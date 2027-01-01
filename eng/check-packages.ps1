@@ -28,7 +28,10 @@ $count = $remaining.Count
 if (-not $count) { throw 'No projects in solution.' }
 
 $json = dotnet list $solution package --vulnerable --include-transitive --format json --output-version 1 --no-restore
-if ($LASTEXITCODE -ne 0) { throw "NuGet audit failed with exit code $LASTEXITCODE." }
+if ($LASTEXITCODE -ne 0) {
+    Write-Host ($json -join "`n")
+    throw "NuGet audit failed with exit code $LASTEXITCODE."
+}
 try {
     $document = [Text.Json.JsonDocument]::Parse([string]($json -join "`n"))
 } catch {

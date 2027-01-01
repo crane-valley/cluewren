@@ -248,6 +248,25 @@ public sealed class RendezvousTests : IDisposable
     }
 
     [Fact]
+    public void A_host_without_the_project_names_the_other_projects_open_with_that_host()
+    {
+        var (foo, bar, baz) = (Project("Foo"), Project("Bar"), Project("Baz"));
+        using var scope = ProjectScope.Related(foo);
+        EditorAdvert[] editors =
+        [
+            Editor(4, foo) with { Host = "editor" },
+            Editor(8, bar) with { Host = "editor" },
+            Editor(12, baz, "godot") with { Host = "game" },
+        ];
+        Assert.Equal(new Rendezvous.Choice(null, $"No matching game has announced this project. Open: godot {baz}", false),
+            Rendezvous.Choose(scope, editors, _folder, Protocol, "game"));
+        Assert.Equal(new Rendezvous.Choice(null, "No matching game has announced this project", false),
+            Rendezvous.Choose(scope, editors[..2], _folder, Protocol, "game"));
+        Assert.Equal(new Rendezvous.Choice(null, $"No matching editor has announced this project. Open: unity {bar}", false),
+            Rendezvous.Choose(scope, editors[1..], _folder, Protocol, "editor"));
+    }
+
+    [Fact]
     public void Only_a_matching_host_can_cause_a_protocol_error()
     {
         var foo = Project("Foo");

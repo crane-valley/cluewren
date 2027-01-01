@@ -125,7 +125,8 @@ The brain reads adverts (Rendezvous.Editors, Rendezvous.Choose; polled every 500
   run's project by file identity (volume serial number plus file id of opened folder, not by path text). The folder is
   opened and the handle kept, binding the run to that identity.
 - With no host preference and no matching project the brain waits, reporting "No editor with the Cluewren plugin is open" or "No open editor has that
-  project. Open: <engine> <project_dir>; ...".
+  project. Open: <engine> <project_dir>; ...". With a host preference and no matching advert it reports "No matching <host> has announced this
+  project", followed by "Open: <engine> <project_dir>; ..." when adverts of that host name other projects.
 - Matching adverts need protocol_min <= 2 <= protocol_max. If compatible adverts belong to more than one project folder,
   the run asks for `project` even when only one of them advertises the requested host.
 - Within a project, `start_run` accepts `host` and `cluewren run` accepts `--host`. When set, the advert must say
