@@ -8,18 +8,15 @@ using Cluewren.Regression;
 
 namespace Cluewren.Tests;
 
-sealed class OtherOwnerFactAttribute : FactAttribute
+sealed class RequiresOtherOwnerAttribute : SkipConditionAttribute
 {
-    public OtherOwnerFactAttribute()
+    public override string? GetSkipReason()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            Skip = "Requires Windows.";
-            return;
-        }
+        if (!OperatingSystem.IsWindows()) return "Requires Windows.";
         using var identity = WindowsIdentity.GetCurrent();
-        if (identity.Owner is not { } owner || identity.User!.Equals(owner))
-            Skip = "Requires a Windows runner that creates folders owned by a group.";
+        return identity.Owner is not { } owner || identity.User!.Equals(owner)
+            ? "Requires a Windows runner that creates folders owned by a group."
+            : null;
     }
 }
 
@@ -43,9 +40,9 @@ public sealed class RegressionLeaseTests : IDisposable
         return editor;
     }
 
-    [WindowsTheory]
-    [InlineData("ready")]
-    [InlineData("refreshRequired")]
+    [Test, RequiresWindows]
+    [Arguments("ready")]
+    [Arguments("refreshRequired")]
     public async Task A_regression_invite_is_exclusive_and_invisible_to_normal_runs(string availability)
     {
         MakeAdvert(availability);
@@ -64,7 +61,7 @@ public sealed class RegressionLeaseTests : IDisposable
             Assert.Empty(Rendezvous.Editors(_root));
             Assert.True(File.Exists(Invite));
             Assert.False(File.Exists(Rendezvous.InvitePath(_root, Environment.ProcessId)));
-            Assert.Equal(Reason.EditorBusy, (await Assert.ThrowsAsync<TestError>(Get)).Reason);
+            Assert.Equal(Reason.EditorBusy, (await Assert.ThrowsExactlyAsync<TestError>(Get)).Reason);
             first.Verify();
         }
         Assert.False(File.Exists(Invite));
@@ -73,7 +70,7 @@ public sealed class RegressionLeaseTests : IDisposable
         second.Verify();
     }
 
-    [WindowsFact]
+    [Test, RequiresWindows]
     public async Task A_user_owned_invitation_folder_is_protected_before_use()
     {
         MakeAdvert();
@@ -112,7 +109,7 @@ public sealed class RegressionLeaseTests : IDisposable
         }
     }
 
-    [OtherOwnerFact]
+    [Test, RequiresOtherOwner]
     public async Task A_folder_owned_by_another_principal_is_rejected_without_changing_its_permissions()
     {
         MakeAdvert();
@@ -122,7 +119,7 @@ public sealed class RegressionLeaseTests : IDisposable
         Assert.NotEqual(identity.User, original.GetOwner(typeof(SecurityIdentifier)));
         using var scope = ProjectScope.ExactlyAt(_root);
         using var timeout = new CancellationTokenSource(5000);
-        var error = await Assert.ThrowsAsync<TestError>(async () =>
+        var error = await Assert.ThrowsExactlyAsync<TestError>(async () =>
         {
             using var lease = await TestLease.Acquire(_root, scope, Guid.NewGuid(), "ws://127.0.0.1:51234",
                 Handshake.NewSecret(), timeout.Token);
@@ -133,11 +130,11 @@ public sealed class RegressionLeaseTests : IDisposable
         Assert.Empty(invites.GetFileSystemInfos());
     }
 
-    [WindowsTheory]
-    [InlineData("busy", "ready")]
-    [InlineData("recovering", "refreshRequired")]
-    [InlineData("recovering", "otherEditor")]
-    [InlineData("busy", "restartRequired")]
+    [Test, RequiresWindows]
+    [Arguments("busy", "ready")]
+    [Arguments("recovering", "refreshRequired")]
+    [Arguments("recovering", "otherEditor")]
+    [Arguments("busy", "restartRequired")]
     public async Task The_next_invocation_only_waits_for_the_same_unclaimed_editor(string initial, string next)
     {
         var original = MakeAdvert(initial);
@@ -154,7 +151,7 @@ public sealed class RegressionLeaseTests : IDisposable
         File.Move(Advert + ".new", Advert, true);
         if (next is "otherEditor" or "restartRequired")
         {
-            Assert.Equal(Reason.EditorBusy, (await Assert.ThrowsAsync<TestError>(() => pending)).Reason);
+            Assert.Equal(Reason.EditorBusy, (await Assert.ThrowsExactlyAsync<TestError>(() => pending)).Reason);
             Assert.False(File.Exists(Invite));
             return;
         }
@@ -162,18 +159,18 @@ public sealed class RegressionLeaseTests : IDisposable
         Assert.Equal(updated, lease.Editor);
         lease.Verify();
         File.WriteAllBytes(Advert, JsonSerializer.SerializeToUtf8Bytes(original, TestJson.Format));
-        Assert.Equal(Reason.EditorBusy, (await Assert.ThrowsAsync<TestError>(Get)).Reason);
+        Assert.Equal(Reason.EditorBusy, (await Assert.ThrowsExactlyAsync<TestError>(Get)).Reason);
         lease.Verify();
     }
 
-    [WindowsTheory]
-    [InlineData("unclaimed")]
-    [InlineData("claimed")]
-    [InlineData("reloading")]
-    [InlineData("cancelled-failure")]
-    [InlineData("refresh-failure")]
-    [InlineData("malformed")]
-    [InlineData("missing-result")]
+    [Test, RequiresWindows]
+    [Arguments("unclaimed")]
+    [Arguments("claimed")]
+    [Arguments("reloading")]
+    [Arguments("cancelled-failure")]
+    [Arguments("refresh-failure")]
+    [Arguments("malformed")]
+    [Arguments("missing-result")]
     public async Task Interrupted_or_invalid_initialization_reconciles_ownership_and_a_lost_finish_reply(string phase)
     {
         var advert = MakeAdvert();
@@ -204,7 +201,7 @@ public sealed class RegressionLeaseTests : IDisposable
             }
             if (phase == "refresh-failure")
             {
-                Assert.Equal(Reason.RefreshFailed, (await Assert.ThrowsAsync<TestError>(() => initialize)).Reason);
+                Assert.Equal(Reason.RefreshFailed, (await Assert.ThrowsExactlyAsync<TestError>(() => initialize)).Reason);
             }
             else if (phase is "malformed" or "missing-result")
             {
@@ -213,12 +210,12 @@ public sealed class RegressionLeaseTests : IDisposable
                     await first.SendAsync(new { type = "response", id = request, ok = true });
                 else
                     await first.SendAsync(new { type = "response", id = request, ok = true, result = 42 });
-                Assert.Equal(Reason.ProtocolError, (await Assert.ThrowsAsync<TestError>(() => initialize)).Reason);
+                Assert.Equal(Reason.ProtocolError, (await Assert.ThrowsExactlyAsync<TestError>(() => initialize)).Reason);
             }
             else
             {
                 cancel.Cancel();
-                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => initialize);
+                await Assert.ThrowsAsync<OperationCanceledException>(() => initialize);
             }
             shutdown = editor.DisposeAsync().AsTask();
             var finish = await Read(first, "finish");
@@ -235,7 +232,6 @@ public sealed class RegressionLeaseTests : IDisposable
             }
             else if (phase is "reloading" or "cancelled-failure")
             {
-                // The old domain handled finish, but reloaded before its reply reached the socket.
                 await first.Socket.CloseOutputAsync((WebSocketCloseStatus)1012, "reload", timeout.Token);
                 resumed = await Join(first.Session, finish.GetProperty("id").GetInt64());
                 var retry = await Read(resumed, "finish");
@@ -247,7 +243,7 @@ public sealed class RegressionLeaseTests : IDisposable
                         type = "response", id = retry.GetProperty("id").GetInt64(), ok = true,
                         result = new { id, state = "finished", failure = "refresh_failed" },
                     });
-                    var failure = await Assert.ThrowsAsync<TestError>(() => shutdown.WaitAsync(timeout.Token));
+                    var failure = await Assert.ThrowsExactlyAsync<TestError>(() => shutdown.WaitAsync(timeout.Token));
                     Assert.Equal(Reason.RefreshFailed, failure.Reason);
                 }
                 else
@@ -259,7 +255,7 @@ public sealed class RegressionLeaseTests : IDisposable
             else if (phase is "malformed" or "missing-result")
             {
                 await Answer(first, finish, "notAcquired");
-                var failed = await Assert.ThrowsAsync<TestError>(() => shutdown.WaitAsync(timeout.Token));
+                var failed = await Assert.ThrowsExactlyAsync<TestError>(() => shutdown.WaitAsync(timeout.Token));
                 Assert.Equal(Reason.CleanupError, failed.Reason);
             }
             else
@@ -340,7 +336,7 @@ public sealed class RegressionLeaseTests : IDisposable
         });
     }
 
-    [WindowsFact]
+    [Test, RequiresWindows]
     public async Task A_recovering_advert_or_damaged_invitation_is_never_replaced()
     {
         using var scope = ProjectScope.ExactlyAt(_root);
@@ -348,20 +344,20 @@ public sealed class RegressionLeaseTests : IDisposable
         Task<TestLease> Get() => TestLease.Acquire(_root, scope, Guid.NewGuid(), "ws://127.0.0.1:51234",
             Handshake.NewSecret(), cts.Token);
         MakeAdvert("restartRequired");
-        var restart = await Assert.ThrowsAsync<TestError>(Get);
+        var restart = await Assert.ThrowsExactlyAsync<TestError>(Get);
         Assert.Equal(Reason.EditorBusy, restart.Reason);
         Assert.Contains("restart", restart.Message);
         MakeAdvert("recovering");
-        Assert.Equal(Reason.EditorBusy, (await Assert.ThrowsAsync<TestError>(Get)).Reason);
+        Assert.Equal(Reason.EditorBusy, (await Assert.ThrowsExactlyAsync<TestError>(Get)).Reason);
         MakeAdvert("unknown");
-        Assert.Equal(Reason.EditorBusy, (await Assert.ThrowsAsync<TestError>(Get)).Reason);
+        Assert.Equal(Reason.EditorBusy, (await Assert.ThrowsExactlyAsync<TestError>(Get)).Reason);
         MakeAdvert();
         File.WriteAllText(Invite, "{");
-        Assert.Equal(Reason.EditorBusy, (await Assert.ThrowsAsync<TestError>(Get)).Reason);
+        Assert.Equal(Reason.EditorBusy, (await Assert.ThrowsExactlyAsync<TestError>(Get)).Reason);
         Assert.Equal("{", File.ReadAllText(Invite));
     }
 
-    [WindowsFact]
+    [Test, RequiresWindows]
     public async Task A_reused_editor_pid_retires_the_old_invite_even_when_its_cli_is_alive()
     {
         var editor = MakeAdvert();
@@ -378,11 +374,11 @@ public sealed class RegressionLeaseTests : IDisposable
             Handshake.NewSecret(), cts.Token);
         lease.Verify();
         File.WriteAllBytes(Invite, previous);
-        Assert.Throws<TestError>(() => lease.Dispose());
+        Assert.ThrowsExactly<TestError>(() => lease.Dispose());
         Assert.Equal(previous, File.ReadAllBytes(Invite));
     }
 
-    [WindowsFact]
+    [Test, RequiresWindows]
     public async Task Verification_retries_a_temporary_exclusive_reader()
     {
         MakeAdvert();
@@ -401,7 +397,7 @@ public sealed class RegressionLeaseTests : IDisposable
         await verifying;
     }
 
-    [WindowsFact]
+    [Test, RequiresWindows]
     public async Task Old_adverts_for_dead_editors_do_not_use_the_live_editor_limit()
     {
         var current = MakeAdvert();
@@ -421,7 +417,7 @@ public sealed class RegressionLeaseTests : IDisposable
         Assert.Equal(261, Directory.GetFiles(folder, "*.json").Length);
     }
 
-    [WindowsFact]
+    [Test, RequiresWindows]
     public async Task A_damaged_advert_can_be_ignored_only_when_its_process_is_gone()
     {
         MakeAdvert();
@@ -436,11 +432,11 @@ public sealed class RegressionLeaseTests : IDisposable
             lease.Verify();
         Assert.Equal("{", File.ReadAllText(stale));
         File.WriteAllText(Advert, "{");
-        Assert.Equal(Reason.EditorBusy, (await Assert.ThrowsAsync<TestError>(Get)).Reason);
+        Assert.Equal(Reason.EditorBusy, (await Assert.ThrowsExactlyAsync<TestError>(Get)).Reason);
         Assert.False(File.Exists(Invite));
     }
 
-    [WindowsFact]
+    [Test, RequiresWindows]
     public async Task A_damaged_invite_during_release_is_a_cleanup_error()
     {
         MakeAdvert();
@@ -449,11 +445,11 @@ public sealed class RegressionLeaseTests : IDisposable
         var lease = await TestLease.Acquire(_root, scope, Guid.NewGuid(), "ws://127.0.0.1:51234",
             Handshake.NewSecret(), timeout.Token);
         File.WriteAllText(Invite, "{");
-        Assert.Equal(Reason.CleanupError, Assert.Throws<TestError>(lease.Dispose).Reason);
+        Assert.Equal(Reason.CleanupError, Assert.ThrowsExactly<TestError>(lease.Dispose).Reason);
         Assert.Equal("{", File.ReadAllText(Invite));
     }
 
-    [WindowsFact]
+    [Test, RequiresWindows]
     public async Task An_unrelated_advert_cannot_block_the_selected_project()
     {
         var editor = MakeAdvert();

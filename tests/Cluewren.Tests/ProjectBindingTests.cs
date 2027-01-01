@@ -11,11 +11,11 @@ using System.Text.Json.Nodes;
 using Cluewren.Bridge;
 using Cluewren.Mcp;
 using Cluewren.Sandbox;
-using Xunit.Abstractions;
+using NextUnit.Core;
 
 namespace Cluewren.Tests;
 
-public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
+public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
 {
     static readonly byte[] Secret = Handshake.NewSecret();
 
@@ -25,7 +25,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
 
     public void Dispose() => Directory.Delete(_root, true);
 
-    [Fact]
+    [Test]
     public async Task An_editor_of_the_folder_inside_it_or_containing_it_is_welcomed()
     {
         var games = Folder("Games");
@@ -41,8 +41,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         Assert.Empty(server.Refused);
     }
 
-    // Regression: the brain played the first authenticated editor, whatever its project.
-    [Fact]
+    [Test]
     public async Task An_editor_of_another_project_is_refused_before_welcome_and_named_when_none_connects()
     {
         var foo = Folder(@"Games\Foo");
@@ -50,7 +49,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         await using var server = await BridgeServer.StartAsync(Secret, ProjectScope.Related(foo));
         var message = await RefusedAsync(server.Url, FakePlugin.Hello(Secret, Handshake.NewNonce(), sibling));
         Assert.Contains(foo, message);
-        Assert.DoesNotContain(sibling, message);
+        Assert.DoesNotContainSubstring(sibling, message);
         await AssertNoLinkAsync(server);
         var text = McpServer.NotConnectedText(server, new EditorAdvert(1, "a", "unity", foo, 2, 2), 60);
         Assert.Contains($"The editor of {foo} (unity) was invited and didn't connect within 60 s", text);
@@ -61,7 +60,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         Assert.Contains("Its log shows why", game);
     }
 
-    [Fact]
+    [Test]
     public async Task Exact_mode_takes_that_folder_alone()
     {
         var games = Folder("Games");
@@ -74,8 +73,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         Assert.True((await server.NextLinkAsync()).Project!.Holds(foo));
     }
 
-    // Regression: a 0.1.0 plugin, whose hello carries no project, was welcomed.
-    [Fact]
+    [Test]
     public async Task A_hello_without_a_project_and_its_mac_gets_a_fixed_text()
     {
         var foo = Folder("Foo");
@@ -88,9 +86,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         await AssertNoLinkAsync(server);
     }
 
-    // Regression: a peer that can't read the invite (another user's process) made the brain open a folder it named, or
-    // learnt the run's folder from the refusal.
-    [Fact]
+    [Test]
     public async Task A_hello_with_a_wrong_mac_touches_no_file_and_names_no_folder()
     {
         var foo = Folder("Foo");
@@ -119,8 +115,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         await AssertNoLinkAsync(server);
     }
 
-    // Regression: a UNC or device project_dir made the brain reach a server or a device while comparing folders.
-    [Fact]
+    [Test]
     public async Task A_project_that_is_not_a_local_drive_path_is_refused_before_any_file_call()
     {
         var foo = Folder("Foo");
@@ -144,8 +139,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         await AssertNoLinkAsync(server);
     }
 
-    // Regression: the hello was read with the 16 MiB frame limit before anything was checked.
-    [Fact]
+    [Test]
     public async Task An_oversized_hello_is_refused()
     {
         var foo = Folder("Foo");
@@ -156,8 +150,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         await AssertNoLinkAsync(server);
     }
 
-    // Regression: any number of handshakes could be held open at once.
-    [Fact]
+    [Test]
     public async Task A_ninth_handshake_in_progress_is_turned_away()
     {
         var foo = Folder("Foo");
@@ -172,7 +165,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
                 await socket.ConnectAsync(new Uri(server.Url), default);
             }
             using var ninth = new ClientWebSocket();
-            var turned = await Assert.ThrowsAsync<WebSocketException>(() => ninth.ConnectAsync(new Uri(server.Url), default));
+            var turned = await Assert.ThrowsExactlyAsync<WebSocketException>(() => ninth.ConnectAsync(new Uri(server.Url), default));
             Assert.Contains("503", turned.Message);
             await waiting[0].CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", default);
             for (var attempt = 0; ; attempt++)
@@ -196,7 +189,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         }
     }
 
-    [Fact]
+    [Test]
     public async Task A_refused_editor_leaves_the_run_to_a_matching_one()
     {
         var foo = Folder("Foo");
@@ -208,8 +201,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         Assert.Equal([$"{bar}: another project"], server.Refused);
     }
 
-    // Regression: a resume took over a suspended session whatever project or engine it came from.
-    [Fact]
+    [Test]
     public async Task A_resume_carries_the_project_and_engine_of_its_session()
     {
         var foo = Folder(@"Games\Foo");
@@ -229,8 +221,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(first.Session, second.Session);
     }
 
-    // Regression: the memory folder came from the game's own context answer, not from the project the brain checked.
-    [Fact]
+    [Test]
     public async Task A_run_stops_when_the_game_names_another_project_than_the_editor_connected_for()
     {
         var foo = Folder("Foo");
@@ -241,13 +232,13 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var opening = PlaytestRun.OpenAsync(link, new RunRequest("x", "goal"), null!, "test", SandboxMode.Auto, limit.Token);
         await plugin.AnswerNextAsync(new { project_dir = bar });
-        var stopped = await Assert.ThrowsAsync<InvalidOperationException>(() => opening);
+        var stopped = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => opening);
         Assert.Contains(bar, stopped.Message);
         Assert.Empty(Directory.EnumerateFileSystemEntries(foo));
         Assert.Empty(Directory.EnumerateFileSystemEntries(bar));
     }
 
-    [Fact]
+    [Test]
     public async Task A_junction_to_the_project_matches_by_identity()
     {
         if (!OperatingSystem.IsWindows())
@@ -271,8 +262,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         }
     }
 
-    // Regression: a textual, case-insensitive comparison takes a sibling that differs in case alone for the project.
-    [Fact]
+    [Test]
     public async Task A_sibling_that_differs_in_case_in_a_case_sensitive_folder_is_another_project()
     {
         if (!OperatingSystem.IsWindows())
@@ -290,7 +280,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         await AssertNoLinkAsync(server);
     }
 
-    [Fact]
+    [Test]
     public void The_folder_a_scope_names_is_a_full_path_without_a_trailing_separator()
     {
         var foo = Folder(@"Games\Foo");
@@ -310,7 +300,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         return scope.Folder;
     }
 
-    [Fact]
+    [Test]
     public void An_editor_that_shows_the_short_name_of_the_project_is_admitted_by_identity()
     {
         if (!OperatingSystem.IsWindows() || ShortName(Folder("A long folder name")) is not { } shortName
@@ -324,7 +314,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         Assert.NotNull(admitted);
     }
 
-    [Fact]
+    [Test]
     public async Task Start_run_takes_only_a_full_local_folder_as_project_before_opening_a_port()
     {
         await using var server = new McpServer(new StringWriter()) { DecisionKey = "test-key" };
@@ -337,9 +327,9 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         }
     }
 
-    [Theory]
-    [InlineData("Games\\Foo")]
-    [InlineData(null)]
+    [Test]
+    [Arguments("Games\\Foo")]
+    [Arguments(null)]
     public async Task Cluewren_run_refuses_a_project_that_is_not_a_full_local_folder(string? project)
     {
         var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "Cluewren.exe"))
@@ -361,7 +351,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
             await cluewren.WaitForExitAsync(limit.Token);
             Assert.Equal(2, cluewren.ExitCode);
             Assert.Contains("--project", await error);
-            Assert.DoesNotContain("Looking", await said);
+            Assert.DoesNotContainSubstring("Looking", await said);
         }
         finally
         {
@@ -370,8 +360,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         }
     }
 
-    // Regression: a resume compared a re-opened path, so a junction re-pointed while the link was down passed.
-    [Fact]
+    [Test]
     public async Task A_resume_through_a_re_pointed_junction_is_another_project()
     {
         if (!OperatingSystem.IsWindows())
@@ -400,8 +389,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         }
     }
 
-    // Regression: the game's project was compared with a re-opened path, not with the folder verified at the handshake.
-    [Fact]
+    [Test]
     public async Task A_context_through_a_re_pointed_junction_stops_the_run()
     {
         if (!OperatingSystem.IsWindows())
@@ -419,7 +407,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
             var opening = PlaytestRun.OpenAsync(connected, new RunRequest("x", "goal"), null!, "test", SandboxMode.Auto,
                 limit.Token);
             await plugin.AnswerNextAsync(new { project_dir = link });
-            await Assert.ThrowsAsync<InvalidOperationException>(() => opening);
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => opening);
             Assert.Empty(Directory.EnumerateFileSystemEntries(foo));
             Assert.Empty(Directory.EnumerateFileSystemEntries(bar));
         }
@@ -429,9 +417,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         }
     }
 
-    // Regression: the run's own folder was opened again at each hello, so its junction re-pointed after start_run moved
-    // the run to another project.
-    [Fact]
+    [Test]
     public async Task The_run_keeps_the_folder_its_junction_named_at_the_start()
     {
         if (!OperatingSystem.IsWindows())
@@ -454,8 +440,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         }
     }
 
-    // Regression: the project was checked only before the game started, when Godot's editor answers for it.
-    [Fact]
+    [Test]
     public async Task A_game_that_names_another_project_once_started_stops_the_run_before_anything_is_written()
     {
         var foo = Folder("Foo");
@@ -468,15 +453,13 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         await plugin.AnswerNextAsync(new { project_dir = foo });
         await plugin.AnswerNextAsync(new { running = true });
         await plugin.AnswerNextAsync(new { project_dir = bar });
-        var stopped = await Assert.ThrowsAsync<InvalidOperationException>(() => opening);
+        var stopped = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => opening);
         Assert.Contains(bar, stopped.Message);
         Assert.Empty(Directory.EnumerateFileSystemEntries(foo));
         await AssertNothingMoreAsync(plugin);
     }
 
-    // Regression: `cluewren run` started the harness straight from the link, with no project check at all; then it started
-    // the default scene, where the harness's StartMap had been played before.
-    [Fact]
+    [Test]
     public async Task Cluewren_run_starts_the_harness_start_map_and_stops_when_that_game_names_another_project()
     {
         var foo = Folder("Foo");
@@ -502,8 +485,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         await AssertNothingMoreAsync(plugin);
     }
 
-    // Regression: a compiled harness that could not be written escaped `cluewren run` as an exception.
-    [Fact]
+    [Test, NotInParallel("Console.Error")]
     public async Task Cluewren_run_reports_a_file_it_cannot_write_as_a_run_that_did_not_start()
     {
         var foo = Folder("Foo");
@@ -528,8 +510,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         Assert.Contains("The run couldn't use its files", said.ToString());
     }
 
-    // Regression: a plugin's start error or a disconnect in the new start step escaped `cluewren run` as an exception.
-    [Fact]
+    [Test, NotInParallel("Console.Error")]
     public async Task Cluewren_run_reports_a_start_error_or_a_disconnect_as_a_run_that_did_not_start()
     {
         var foo = Folder("Foo");
@@ -570,8 +551,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(2, said.ToString().Split("The run didn't start").Length - 1);
     }
 
-    // Regression: a hello of exactly 64 KiB was refused when its last fragment was empty.
-    [Fact]
+    [Test]
     public async Task A_hello_of_exactly_the_limit_is_taken_however_it_is_fragmented()
     {
         var foo = Folder("Foo");
@@ -599,9 +579,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         Assert.Equal("hello too large", refusal.RootElement.GetProperty("message").GetString());
     }
 
-    // Regression: an oversized hello, a hello of another protocol and a failed proof were refused without a word for the
-    // agent.
-    [Fact]
+    [Test]
     public async Task Every_refusal_at_the_handshake_is_recorded_for_the_agent()
     {
         var foo = Folder("Foo");
@@ -631,9 +609,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         Assert.Contains("failed the proof", McpServer.NotConnectedText(server, new EditorAdvert(1, "a", "unity", foo, 2, 2), 60));
     }
 
-    // Regression: the start-map preflight child was relayed to the editor's link, so a harness could start the game
-    // before its project was checked.
-    [Fact]
+    [Test]
     public async Task A_harness_that_reaches_for_the_game_in_the_preflight_reaches_nothing_and_does_not_run()
     {
         var foo = Folder("Foo");
@@ -658,7 +634,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         await AssertNothingMoreAsync(plugin);
     }
 
-    [Fact]
+    [Test, NotInParallel("Console.Error")]
     public async Task A_harness_that_sends_a_raw_frame_in_the_preflight_reaches_nothing_and_says_why()
     {
         var foo = Folder("Foo");
@@ -694,9 +670,8 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         await AssertNothingMoreAsync(plugin);
     }
 
-    // Regression: the stored file id was kept without its folder held open, and Windows may give a deleted folder's id to
-    // another one. An open handle shows as a parent that can't be renamed; the id reuse itself can't be provoked here.
-    [Fact]
+    // An open handle shows as a parent that can't be renamed; the id reuse itself can't be provoked here.
+    [Test]
     public async Task The_run_folder_is_held_open_for_the_server_and_let_go_after()
     {
         if (!OperatingSystem.IsWindows())
@@ -706,7 +681,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         var server = await BridgeServer.StartAsync(Secret, ProjectScope.Related(foo));
         try
         {
-            Assert.Throws<IOException>(() => Directory.Move(games, games + "2"));
+            Assert.ThrowsExactly<IOException>(() => Directory.Move(games, games + "2"));
         }
         finally
         {
@@ -715,7 +690,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         Directory.Move(games, games + "2");
     }
 
-    [Fact]
+    [Test]
     public async Task A_link_holds_its_folder_until_it_ends_and_a_refused_hello_holds_nothing()
     {
         if (!OperatingSystem.IsWindows())
@@ -741,11 +716,11 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
 
         var plugin = await FakePlugin.ConnectAsync(server.Url, Secret, sub);
         await server.NextLinkAsync();
-        Assert.Throws<IOException>(() => Directory.Move(foo, foo + "2"));
+        Assert.ThrowsExactly<IOException>(() => Directory.Move(foo, foo + "2"));
         await plugin.Socket.CloseOutputAsync((WebSocketCloseStatus)1012, "reload", default);
         await DrainAsync(plugin.Socket);
         await plugin.DisposeAsync();
-        Assert.Throws<IOException>(() => Directory.Move(foo, foo + "2"));
+        Assert.ThrowsExactly<IOException>(() => Directory.Move(foo, foo + "2"));
         await MovesAsync(foo);
 
         await using var again = await FakePlugin.ConnectAsync(server.Url, Secret, sub);
@@ -755,7 +730,6 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
         await MovesAsync(foo);
     }
 
-    // Each move is undone, so the folder is where the next step expects it.
     static async Task MovesAsync(string folder)
     {
         for (var attempt = 0; ; attempt++)
@@ -802,7 +776,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
     static async Task AssertNothingMoreAsync(FakePlugin plugin)
     {
         using var quiet = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => plugin.Socket.ReceiveAsync(new byte[1024], quiet.Token));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => plugin.Socket.ReceiveAsync(new byte[1024], quiet.Token));
     }
 
     async Task<string> JunctionAsync(string name, string target)
@@ -838,7 +812,7 @@ public sealed class ProjectBindingTests(ITestOutputHelper output) : IDisposable
     static async Task AssertNoLinkAsync(BridgeServer server)
     {
         using var wait = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await server.NextLinkAsync(wait.Token));
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await server.NextLinkAsync(wait.Token));
     }
 
     static (NamedPipeServerStream Pipe, Task Opened, string Path) Pipe()

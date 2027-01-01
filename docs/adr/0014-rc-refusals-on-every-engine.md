@@ -139,7 +139,7 @@ Alternatives rejected:
 
 ## Consequences
 
-- Tests: `dotnet test tests/Cluewren.Tests` for the brain; `godot --headless --path plugin/godot -s res://tests/rc_test.gd`;
+- Tests: `dotnet test --project tests/Cluewren.Tests` for the brain; `godot --headless --path plugin/godot -s res://tests/rc_test.gd`;
   the package's EditMode tests in a project that references it (Unity batch mode, `-runTests -testPlatform EditMode
   -assemblyNames Cluewren.Tests`); `Automation RunTests Cluewren.Rc` in an editor with the plugin built by RunUAT
   BuildPlugin. The Unreal tests compile only with WITH_DEV_AUTOMATION_TESTS, and the Cluewren module is never built for

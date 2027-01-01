@@ -3,8 +3,6 @@ using System.Security.Cryptography;
 
 namespace Cluewren.Tests;
 
-// Each brain here is a Cluewren.Tools process whose USERPROFILE is a folder of the test's own, so the real
-// %LOCALAPPDATA%\Cluewren-child is never touched.
 public sealed class ChildFolderTests : IDisposable
 {
     static readonly string[] Files =
@@ -74,7 +72,7 @@ public sealed class ChildFolderTests : IDisposable
         var error = brain.StandardError.ReadToEndAsync();
         await brain.WaitForExitAsync();
         if (brain.ExitCode == 4)
-            throw new InconclusiveException("LocalApplicationData does not follow USERPROFILE here: " + await error);
+            Assert.Skip("inconclusive: LocalApplicationData does not follow USERPROFILE here: " + await error);
         return (brain.ExitCode, (await output).Trim(), (await error).Trim());
     }
 
@@ -101,7 +99,7 @@ public sealed class ChildFolderTests : IDisposable
         Assert.Equal(folder, output);
     }
 
-    [InconclusiveFact]
+    [Test]
     public async Task Regression_child_keeps_the_same_folder_without_allocating_the_compiler_on_every_attempt()
     {
         string[] files = ["Cluewren.TestChild.dll", "Cluewren.TestChild.runtimeconfig.json", "Cluewren.TestChild.deps.json",
@@ -124,8 +122,7 @@ public sealed class ChildFolderTests : IDisposable
         Assert.True(allocated < 1_000_000, $"{allocated} bytes");
     }
 
-    // Catches brains copying into the same folder at once: the lock that guarded it held within one process only.
-    [InconclusiveFact]
+    [Test]
     public async Task Brains_building_the_same_missing_version_at_once_all_get_one_complete_folder()
     {
         var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Brain()).ToList().Select(Finish));
@@ -134,8 +131,7 @@ public sealed class ChildFolderTests : IDisposable
         Assert.Equal([Version], Entries());
     }
 
-    // Catches an incomplete folder replaced at once, under a 0.1.0 brain that is still copying into it.
-    [InconclusiveFact]
+    [Test]
     public async Task An_incomplete_folder_that_completes_within_the_wait_is_kept()
     {
         Copy(Current, Files.Take(3));
@@ -149,8 +145,7 @@ public sealed class ChildFolderTests : IDisposable
         AssertComplete(Current);
     }
 
-    // Catches a folder with its marker but without all four files being used as it is: no child starts from it.
-    [InconclusiveFact]
+    [Test]
     public async Task A_folder_that_stays_incomplete_is_replaced_after_the_wait()
     {
         Copy(Current, Files.Take(1));
@@ -166,8 +161,7 @@ public sealed class ChildFolderTests : IDisposable
         Assert.Equal([Version], Entries());
     }
 
-    // Catches a start that copies over, or deletes around, an incomplete folder that something still has open.
-    [InconclusiveFact]
+    [Test]
     public async Task An_incomplete_folder_that_something_holds_fails_the_start_and_names_the_folder()
     {
         Copy(Current, Files.Take(1));
@@ -181,10 +175,7 @@ public sealed class ChildFolderTests : IDisposable
         Assert.True(File.Exists(held));
     }
 
-    // Catches old versions piling up: before 0.1.1 nothing ever removed them.
-    // Also catches pruning that takes a staging folder or a tombstone too young to be known abandoned: another brain may be
-    // building in it right now.
-    [InconclusiveFact]
+    [Test]
     public async Task Other_versions_and_abandoned_leftovers_are_removed_and_young_leftovers_and_other_folders_kept()
     {
         Copy(Path.Combine(Root, "0123456789abcdef"), Files);
@@ -206,8 +197,7 @@ public sealed class ChildFolderTests : IDisposable
         Assert.Equal(new[] { Version, building, deleting, "notes" }.Order(StringComparer.Ordinal), Entries());
     }
 
-    // Catches pruning that deletes file by file: a version another brain holds would keep its marker and lose the rest.
-    [InconclusiveFact]
+    [Test]
     public async Task Of_two_other_versions_the_one_a_brain_holds_is_left_whole_and_the_other_removed()
     {
         var held = Path.Combine(Root, "fedcba9876543210");
@@ -223,9 +213,7 @@ public sealed class ChildFolderTests : IDisposable
         Assert.Equal(new[] { Version, "fedcba9876543210" }.Order(StringComparer.Ordinal), Entries());
     }
 
-    // Catches the new scheme reaching into the 0.1.0 layout, where a 0.1.0 brain copies in place and holds nothing: its
-    // folder pruned between its check and its child, or rewritten under it for the same hash.
-    [InconclusiveFact]
+    [Test]
     public async Task Folders_of_the_0_1_0_layout_are_neither_used_nor_pruned()
     {
         var other = Path.Combine(Legacy, "0123456789abcdef");
@@ -241,9 +229,7 @@ public sealed class ChildFolderTests : IDisposable
             new DirectoryInfo(Legacy).GetDirectories().Select(entry => entry.Name).Order(StringComparer.Ordinal));
     }
 
-    // Catches a brain that holds nothing on its folder between choosing it and starting a child: another version's
-    // pruning took the folder away.
-    [InconclusiveFact]
+    [Test]
     public async Task A_brain_waiting_between_its_lease_and_its_child_keeps_its_folder()
     {
         var build = Path.Combine(_profile, "other-build");

@@ -66,7 +66,7 @@ jobs:
       - run: dotnet build Cluewren.slnx -c Release
       - name: Check direct and transitive packages for vulnerabilities
         run: ./eng/check-packages.ps1
-      - run: dotnet test tests/Cluewren.Tests -c Release --no-build
+      - run: dotnet test --project tests/Cluewren.Tests -c Release --no-build
       - run: ./eng/package.ps1 -OutputDirectory "$env:RUNNER_TEMP/release/assets"
       - name: Check the files for the release job
         run: |

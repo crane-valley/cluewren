@@ -22,7 +22,7 @@ public class PoseSmokeTests
         static Task<Result> Wait(Game game, double seconds) => Control.Wait(game, seconds);
     }
 
-    [Fact]
+    [Test]
     public async Task The_tick_loop_reads_a_pose_without_jev()
     {
         var path = Path.Combine(Path.GetTempPath(), $"pose-{Guid.NewGuid():N}.jsonl");

@@ -5,9 +5,6 @@ using Cluewren.Tests.Sim;
 
 namespace Cluewren.Tests;
 
-[CollectionDefinition("wall clock", DisableParallelization = true)]
-public sealed class WallClockCollection;
-
 public abstract class TempTests : IDisposable
 {
     readonly string _dir = Path.Combine(Path.GetTempPath(), "playtest-tests", Guid.NewGuid().ToString("N"));
@@ -42,7 +39,7 @@ public abstract class TempTests : IDisposable
             await game.Clock.Delay(1.0 / 30);
         }
         await stepper.Stop();
-        throw new Xunit.Sdk.XunitException("the controller didn't finish");
+        throw new AssertionFailedException("the controller didn't finish");
     }
 
     public void Dispose()
@@ -466,7 +463,7 @@ public sealed class BoomLink : FakeLink
     protected override Vec ExtentOf(string obj) => obj.Contains("Crate") ? new Vec(12, 12, 8) : base.ExtentOf(obj);
 }
 
-[Collection("wall clock")]
+[NotInParallel]
 public class KitRuntimeTests : TempTests
 {
     readonly FakeLink _link;
@@ -478,7 +475,7 @@ public class KitRuntimeTests : TempTests
         _game = Looking(_link);
     }
 
-    [Fact]
+    [Test]
     public async Task Walk_to_reaches_target()
     {
         var watch = Stopwatch.StartNew();
@@ -489,7 +486,7 @@ public class KitRuntimeTests : TempTests
         Assert.True(watch.Elapsed.TotalSeconds < 6);
     }
 
-    [Fact]
+    [Test]
     public async Task Runtime_plays_harness_to_done()
     {
         var jev = new PickingJev("open_crate");
@@ -508,7 +505,7 @@ public class KitRuntimeTests : TempTests
         public override Task<Obs> Observe(Game game) => throw new KeyNotFoundException("nope");
     }
 
-    [Fact]
+    [Test]
     public async Task Runtime_reports_harness_errors()
     {
         var path = Tmp("t.jsonl");
@@ -517,7 +514,7 @@ public class KitRuntimeTests : TempTests
         Assert.Contains("KeyNotFoundException", Runtime.Summarize(path));
     }
 
-    [Fact]
+    [Test]
     public async Task Switch_needs_margin()
     {
         var h = new CrateHarness();
@@ -533,13 +530,12 @@ public class KitRuntimeTests : TempTests
         Assert.Equal("wait", rt.RunningOption);
     }
 
-    // Regression: a call the game refused was reported as state written directly.
-    [Fact]
+    [Test]
     public async Task Direct_changes_are_kept_with_the_objects_name_and_a_refused_call_is_none()
     {
         const string crate = "Main:/Map/Crate_C_0";
         await _game.Set(crate, "bOpened", true, "start open");
-        await Assert.ThrowsAsync<GameException>(async () => await _game.Call(crate, "K2_DestroyActor"));
+        await Assert.ThrowsExactlyAsync<GameException>(async () => await _game.Call(crate, "K2_DestroyActor"));
         Assert.Equal(
             [("Crate_C_0", "bOpened")],
             _game.Writes.Select(w => ((string)w["name"]!, (string)(w.GetValueOrDefault("property") ?? w["call"])!)));
@@ -562,7 +558,7 @@ public class KitRuntimeTests : TempTests
         }
     }
 
-    [Fact]
+    [Test]
     public async Task Findings_reach_the_trace()
     {
         var path = Tmp("t.jsonl");
@@ -571,16 +567,16 @@ public class KitRuntimeTests : TempTests
         Assert.Contains("HUD shows 6/5", text);
         Assert.Contains("Accessed None", text);
         Assert.Equal(0, _link.Listeners);
-        Assert.DoesNotContain("no errors logged", Runtime.Summarize(path, errorLog: true));
+        Assert.DoesNotContainSubstring("no errors logged", Runtime.Summarize(path, errorLog: true));
     }
 
-    [Fact]
+    [Test]
     public async Task Summary_says_when_no_errors_were_logged()
     {
         var path = Tmp("t.jsonl");
         await new Runtime(_game, new CrateHarness(), path, new PickingJev("open_crate"), 20).Run();
         Assert.Contains("no errors logged during this episode", Runtime.Summarize(path, errorLog: true));
-        Assert.DoesNotContain("error log", Runtime.Summarize(path));
+        Assert.DoesNotContainSubstring("error log", Runtime.Summarize(path));
     }
 
     sealed class SeeingLink : FakeLink
@@ -590,14 +586,14 @@ public class KitRuntimeTests : TempTests
             : base.Read(op, args);
     }
 
-    [Fact]
+    [Test]
     public async Task Sees_always_says_whether_the_crosshair_is_on()
     {
         var game = new Game(new SeeingLink());
         Assert.Equal(new Seen(500, 0.1, 0.0, null, false), (await game.Sees([FakeLink.CratePath]))[FakeLink.CratePath]);
     }
 
-    [Fact]
+    [Test]
     public async Task A_running_option_the_harness_stops_listing_runs_to_its_end()
     {
         var res = await new Runtime(_game, new LidHarness(), Tmp("t.jsonl"), new PickingJev("open_lid"), 10).Run();
@@ -606,7 +602,7 @@ public class KitRuntimeTests : TempTests
         Assert.Equal(0, res.Options["open_lid"].Get("interrupted"));
     }
 
-    [Fact]
+    [Test]
     public async Task Jev_can_still_switch_from_an_option_no_longer_listed()
     {
         var h = new LidHarness();
@@ -631,7 +627,7 @@ public class KitRuntimeTests : TempTests
             op == "key" && Str(args, "key") is "MouseX" or "MouseY" ? D() : base.Read(op, args);
     }
 
-    [Fact]
+    [Test]
     public async Task The_summary_says_when_the_player_stops_answering_its_inputs()
     {
         foreach (var (make, flagged) in new (Func<FakeLink>, bool)[] { (() => new FakeLink(), false), (() => new DeadLink(), true) })
@@ -645,7 +641,7 @@ public class KitRuntimeTests : TempTests
         }
     }
 
-    [Fact]
+    [Test]
     public async Task Probes_after_an_episode_log_as_before()
     {
         var before = _game.Log;
@@ -654,7 +650,7 @@ public class KitRuntimeTests : TempTests
         _game.Press("E");
     }
 
-    [Fact]
+    [Test]
     public async Task Reads_waited_on_count_a_batch_once()
     {
         var crate = (await _game.Actors("Crate"))[0];
@@ -702,7 +698,7 @@ public class KitRuntimeTests : TempTests
         public override Status Status(Obs obs) => new();
     }
 
-    [Fact]
+    [Test]
     public async Task Summary_flags_steps_that_read_one_after_another()
     {
         foreach (var likes in new[] { "read_one_by_one", "read_in_a_batch" })
@@ -718,7 +714,7 @@ public class KitRuntimeTests : TempTests
         }
     }
 
-    [Fact]
+    [Test]
     public async Task Harness_code_can_run_a_controller_to_its_end()
     {
         var game = new Game(new FakeLink());
@@ -767,7 +763,7 @@ public class KitRuntimeTests : TempTests
         public override Status Status(Obs obs) => obs.Num("t") > 3.0 ? new Status("done", "counted") : new Status();
     }
 
-    [Fact]
+    [Test]
     public async Task A_slow_observe_doesnt_slow_the_executor()
     {
         var h = new SlowObserve();
@@ -775,7 +771,7 @@ public class KitRuntimeTests : TempTests
         Assert.True(h.Steps >= 30, $"{h.Steps}");
     }
 
-    [Fact]
+    [Test]
     public async Task Hold_for_is_timed_by_the_game_when_the_plugin_can()
     {
         foreach (var (features, timed) in new[] { (new[] { "timed_hold" }, true), ([], false) })
@@ -797,7 +793,7 @@ public class KitRuntimeTests : TempTests
         return Looking(link, link.Clock);
     }
 
-    [Fact]
+    [Test]
     public async Task Look_at_and_walk_to_work_when_every_read_takes_a_frame()
     {
         var link = new SlowFrameLink();
@@ -849,7 +845,7 @@ public class KitRuntimeTests : TempTests
         public override Status Status(Obs obs) => obs.Num("t") > 3.0 ? new Status("done", "counted") : new Status();
     }
 
-    [Fact]
+    [Test]
     public async Task An_option_is_judged_on_an_observation_begun_after_it_ended()
     {
         var path = Tmp("t.jsonl");
@@ -902,7 +898,7 @@ public class KitRuntimeTests : TempTests
         public override Status Status(Obs obs) => obs.Num("left") == 0 ? new Status("done", "all taken") : new Status();
     }
 
-    [Fact]
+    [Test]
     public async Task No_decision_on_a_world_from_before_the_last_option_ended()
     {
         var h = new Take();
@@ -911,7 +907,7 @@ public class KitRuntimeTests : TempTests
         Assert.Equal(0, h.StartsOnTaken);
     }
 
-    [Fact]
+    [Test]
     public async Task Walk_to_a_higher_goal_goes_by_a_way_up_it_sees()
     {
         var link = new RampLink();
@@ -922,7 +918,7 @@ public class KitRuntimeTests : TempTests
         Assert.True(link.Path.Min(p => p.Dist2d(new Vec(600, 200))) < 120);
     }
 
-    [Fact]
+    [Test]
     public async Task Walk_to_without_ways_up_walks_straight()
     {
         var link = new RampLink(ways: false);
@@ -932,7 +928,7 @@ public class KitRuntimeTests : TempTests
         Assert.True(link.Path.Min(p => p.Dist2d(new Vec(600, -400))) > 300);
     }
 
-    [Fact]
+    [Test]
     public async Task Look_at_puts_a_third_person_crosshair_on_a_small_thing_below()
     {
         var link = new BoomLink { Crate = new Vec(220, 0, 10) };
@@ -944,7 +940,7 @@ public class KitRuntimeTests : TempTests
         Assert.True(link.Pitch < -25);
     }
 
-    [Fact]
+    [Test]
     public async Task Walk_to_lets_go_early_by_the_slide_it_measured()
     {
         var link = new BoomLink();
@@ -961,7 +957,7 @@ public class KitRuntimeTests : TempTests
         Assert.True(ends.Skip(1).All(d => d is >= 90 and <= 210), string.Join(", ", ends));
     }
 
-    [Fact]
+    [Test]
     public async Task Wait_counts_real_time_while_the_game_clock_stands_still()
     {
         var link = new FakeLink();
@@ -999,7 +995,6 @@ public class KitRuntimeTests : TempTests
         public override List<Option> Options(Obs obs) => [option];
     }
 
-    // The level changes once the option that failed at once is held back.
     sealed class PokeThenLevelChange(RewindLink link) : Harness
     {
         long _ended;
@@ -1023,9 +1018,7 @@ public class KitRuntimeTests : TempTests
         ];
     }
 
-    // Regression: after a level change set the game's time back, an option held back stayed held back and the
-    // episode's time limit never came.
-    [Fact]
+    [Test]
     public async Task Holds_and_the_time_limit_run_on_after_a_level_change_sets_the_game_time_back()
     {
         var link = new RewindLink();
@@ -1037,9 +1030,7 @@ public class KitRuntimeTests : TempTests
         Assert.True(watch.Elapsed.TotalSeconds < 8, $"{watch.Elapsed.TotalSeconds}");
     }
 
-    // Regression: after a level change set the game's time back, an option ran past its MaxSeconds and a stall went
-    // unseen.
-    [Fact]
+    [Test]
     public async Task Option_limits_and_stalls_are_timed_through_a_level_change_that_sets_the_game_time_back()
     {
         var link = new RewindLink();
@@ -1058,9 +1049,7 @@ public class KitRuntimeTests : TempTests
         Assert.True(res.Progress.Stalled!.Seconds >= 2.5, $"{res.Progress.Stalled.Seconds}");
     }
 
-    // Regression: a moment from before a level change was given the new level's time, near 0 or below it, where the
-    // frames it names were recorded at the old level's.
-    [Fact]
+    [Test]
     public async Task A_stall_that_began_before_a_level_change_reports_the_game_time_it_began_at()
     {
         var link = new RewindLink();
@@ -1078,7 +1067,6 @@ public class KitRuntimeTests : TempTests
         Assert.InRange(res.Progress.Stalled!.SinceT, 100, 101);
     }
 
-    // The game's time runs with the kit's clock; the read numbered by HoldRead waits there until Go is set.
     sealed class HeldReadLink(VirtualClock clock) : IGameLink
     {
         double _ahead;
@@ -1114,9 +1102,7 @@ public class KitRuntimeTests : TempTests
         }
     }
 
-    // Regression: a reader that took the game's time before another but stored it after the other's newer time made the
-    // next read count the seconds between them again, so waits, option limits and cooldowns ran out early.
-    [Fact]
+    [Test]
     public async Task A_wait_lasts_its_game_time_when_another_reader_takes_the_time_at_once()
     {
         var clock = new VirtualClock();
@@ -1136,8 +1122,6 @@ public class KitRuntimeTests : TempTests
         Assert.True(played >= 1.0 - 1e-9, $"the wait ended after {played} s of game time");
     }
 
-    // The game's time runs at twice the kit's clock. While Stale is set, every other read answers from 0.1 s before the
-    // last one, as an answer that arrives after a newer one does.
     sealed class StaleAnswerLink(VirtualClock clock) : IGameLink
     {
         double _start = 10, _last;
@@ -1159,9 +1143,7 @@ public class KitRuntimeTests : TempTests
         }
     }
 
-    // Regression: an answer older than the last one set the clock's mark back, and the next answer counted the
-    // difference again, so waits, option limits, cooldowns and stall timers ran out early.
-    [Fact]
+    [Test]
     public async Task An_answer_older_than_the_last_adds_no_game_time_and_a_new_level_still_counts_from_its_start()
     {
         var clock = new VirtualClock();
@@ -1177,8 +1159,7 @@ public class KitRuntimeTests : TempTests
         Assert.InRange(link.Time - t0, 1.0 - 1e-9, 1.2);
     }
 
-    // Regression: the second controller's tick threw where the thread pool rethrows it, which ended the process.
-    [Fact]
+    [Test]
     public async Task Two_controllers_ticked_at_once_fail_the_option_and_the_episode_goes_on()
     {
         var both = new Option("both", "Wait twice at once", async (game, _) =>
@@ -1207,14 +1188,13 @@ public class KitRuntimeTests : TempTests
         }
     }
 
-    // Regression: every name CallAny tried was reported as state written directly, the ones the game refused included.
-    [Fact]
+    [Test]
     public async Task Calls_that_ran_or_may_have_run_are_kept_as_direct_changes_and_refused_ones_are_not()
     {
         const string inventory = "Main:/Level/Inventory_C_0";
         var game = new Game(new InventoryLink());
         Assert.Equal("AddToInventory", (await Research.CallAny(game, inventory, ["GiveItem", "AddToInventory"])).Called);
-        var failed = await Assert.ThrowsAsync<GameException>(async () => await game.Call(inventory, "AddItem"));
+        var failed = await Assert.ThrowsExactlyAsync<GameException>(async () => await game.Call(inventory, "AddItem"));
         Assert.Equal(500, failed.Status);
         Assert.Equal(["AddToInventory", "AddItem"], game.Writes.Select(w => (string)w["call"]!));
     }
@@ -1240,9 +1220,7 @@ public class KitRuntimeTests : TempTests
         ];
     }
 
-    // Regression: while the current step's only option was held back, the step offered every option, so another step's
-    // option started without a decision, and a plan mismatch was logged for a plan that names its options right.
-    [Fact]
+    [Test]
     public async Task A_step_whose_option_is_held_back_waits_for_it()
     {
         var path = Tmp("t.jsonl");
@@ -1314,8 +1292,7 @@ public class KitRuntimeTests : TempTests
         }
     }
 
-    // Regression: a change of the legal options that came while a question was in flight was taken as asked about.
-    [Fact]
+    [Test]
     public async Task Options_that_change_while_a_question_is_in_flight_are_asked_about_after_its_answer()
     {
         var h = new Appearing();
@@ -1355,8 +1332,7 @@ public class KitRuntimeTests : TempTests
         public override List<Option> Options(Obs obs) => _guarded ? [new("attack", "Attack", Attack)] : [];
     }
 
-    // Regression: a key the idle held stayed held, renewed every tick, through the option that came next.
-    [Fact]
+    [Test]
     public async Task What_the_idle_held_is_let_go_before_an_option_runs()
     {
         var h = new Guarding();
@@ -1370,8 +1346,7 @@ public class KitRuntimeTests : TempTests
         public override object? Facts(Obs obs) => throw new IndexOutOfRangeException("no item 3");
     }
 
-    // Regression: an exception from the harness's facts ended the run with no summary and the option left running.
-    [Fact]
+    [Test]
     public async Task Facts_that_throw_are_an_error_and_the_episode_ends_as_usual()
     {
         var res = await new Runtime(_game, new BadFacts(), Tmp("t.jsonl"), new PickingJev("open_crate"), 20).Run();
@@ -1391,8 +1366,7 @@ public class KitRuntimeTests : TempTests
         public override async Task Teardown(Game game) => TornDown = await Control.Wait(game, 0.2);
     }
 
-    // Regression: Teardown's first tick went to the last option's cancelled stepper and threw.
-    [Fact]
+    [Test]
     public async Task Teardown_can_wait_after_an_option_ran()
     {
         var h = new TidyUp(new Option("tap", "Tap", Ticks(3))) { StallSeconds = 0 };
@@ -1422,8 +1396,7 @@ public class KitRuntimeTests : TempTests
         }
     }
 
-    // Regression: actors of the same name were one: the answer for one was bound to the other, and one never seen.
-    [Fact]
+    [Test]
     public async Task Sees_tells_actors_of_the_same_name_apart()
     {
         var link = new TwinsLink();
@@ -1453,8 +1426,7 @@ public class KitRuntimeTests : TempTests
         }
     }
 
-    // Regression: with a camera that doesn't pitch, every controller step measured the pitch again, twice a second.
-    [Fact]
+    [Test]
     public async Task A_view_axis_that_doesnt_turn_is_not_measured_over_and_over()
     {
         var link = new FixedPitchLink { Clock = new VirtualClock() };
@@ -1468,12 +1440,10 @@ public class KitRuntimeTests : TempTests
         Assert.True(flicks <= 6, $"{flicks} vertical flicks");
     }
 
-    // Regression: an axis found not to turn was never measured again, so a camera that pitches after a restart or on
-    // another level got no vertical turn.
-    [Theory]
-    [InlineData("restart")]
-    [InlineData("calibration")]
-    [InlineData("level change")]
+    [Test]
+    [Arguments("restart")]
+    [Arguments("calibration")]
+    [Arguments("level change")]
     public async Task A_view_axis_found_not_to_turn_is_measured_again_after_a_restart_a_calibration_or_a_level_change(
         string change)
     {
@@ -1515,8 +1485,7 @@ public class KitRuntimeTests : TempTests
         protected override object? Read(string op, JsonElement args) => op == "pose" ? D() : base.Read(op, args);
     }
 
-    // Regression: a player that could not be read (dead or despawned) passed for the target being gone, a success.
-    [Fact]
+    [Test]
     public async Task Melee_fails_when_it_cant_read_the_player()
     {
         var game = Looking(new GoneLink());

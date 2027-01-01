@@ -144,22 +144,22 @@ public sealed class MoveLink(string engine) : SimLink, IGameLink
     }
 }
 
-[Collection("wall clock")]
+[NotInParallel]
 public class EngineTests : TempTests
 {
     static readonly Unity Engine = new();
 
-    [Fact]
+    [Test]
     public void An_anonymous_objects_names_reach_the_game_as_written()
     {
         var json = Fmt.Json(new { NewLocation = new Dictionary<string, object?> { ["X"] = 1 }, bSweep = false, new_name = 2 });
         Assert.Equal("""{"NewLocation":{"X":1},"bSweep":false,"new_name":2}""", json);
     }
 
-    [Theory]
-    [InlineData("unity", "position")]
-    [InlineData("godot", "global_position")]
-    [InlineData("unreal", "K2_TeleportTo")]
+    [Test]
+    [Arguments("unity", "position")]
+    [Arguments("godot", "global_position")]
+    [Arguments("unreal", "K2_TeleportTo")]
     public async Task Teleport_uses_what_each_engine_moves_an_actor_with(string engine, string how)
     {
         var link = new MoveLink(engine);
@@ -188,7 +188,7 @@ public class EngineTests : TempTests
     static bool Close(Vec a, Vec b, double tol = 1e-6) =>
         Math.Abs(a.X - b.X) <= tol && Math.Abs(a.Y - b.Y) <= tol && Math.Abs(a.Z - b.Z) <= tol;
 
-    [Fact]
+    [Test]
     public void Frames_round_trip()
     {
         foreach (var v in new[] { new Vec(120, -35.5, 980), new Vec(), new Vec(-1, 2, -3) })
@@ -206,7 +206,7 @@ public class EngineTests : TempTests
         }
     }
 
-    [Fact]
+    [Test]
     public void Godots_forward_is_minus_z_and_its_angles_are_radians()
     {
         var godot = Cluewren.Kit.Engine.For("godot");
@@ -221,7 +221,7 @@ public class EngineTests : TempTests
         Assert.True(Close(godot.ToKit(new Vec((double)native["x"]!, (double)native["y"]!, (double)native["z"]!)), new Vec(120, -35.5, 980)));
     }
 
-    [Fact]
+    [Test]
     public void Unreals_frame_is_the_kits()
     {
         var unreal = Cluewren.Kit.Engine.For("unreal");
@@ -230,7 +230,7 @@ public class EngineTests : TempTests
         Assert.Equal("BP_Door_C_3", unreal.NameOf("/Game/M.M:PersistentLevel.BP_Door_C_3"));
     }
 
-    [Fact]
+    [Test]
     public void Frames_known_values()
     {
         Assert.Equal(new Vec(100, 0, 0), Engine.ToKit(Value(Euler(0, 0, 1))));
@@ -243,7 +243,7 @@ public class EngineTests : TempTests
         Assert.True(det > 0);
     }
 
-    [Fact]
+    [Test]
     public async Task Game_backend_over_the_engine_ops()
     {
         var link = new OpLink();
@@ -265,7 +265,7 @@ public class EngineTests : TempTests
         Assert.Equal(new Vec(50, 10, 100), ext);
         Assert.Equal(0, (await game.Rot("Level/Door_A"))["Yaw"].Number);
         Assert.Equal(new Vec(), await game.Velocity("Level/Door_A"));
-        await Assert.ThrowsAsync<GameException>(async () => await game.Loc("Level/Gone"));
+        await Assert.ThrowsExactlyAsync<GameException>(async () => await game.Loc("Level/Gone"));
         Assert.True(await game.Exists("Level/Lamp"));
         Assert.False(await game.Exists("Level/Gone"));
         var p = await game.Pose();
@@ -287,7 +287,7 @@ public class EngineTests : TempTests
         Assert.Equal("Player", game.NameOf("Main:/Player|PlayerMover"));
     }
 
-    [Fact]
+    [Test]
     public async Task Controllers_play_over_the_engine_ops()
     {
         var link = new OpLink();
@@ -297,7 +297,7 @@ public class EngineTests : TempTests
         Assert.True(link.Pos.Dist2d(new Vec(500, 0, 100)) <= 80);
     }
 
-    [Fact]
+    [Test]
     public void Name_of_follows_the_plugins_paths()
     {
         Assert.Equal("Coin@2", Engine.NameOf("Main:/Level/Coins/Coin@2"));
@@ -310,7 +310,7 @@ public class EngineTests : TempTests
         Assert.Equal(@"A\@B@1", Engine.NameOf(@"Main:/A\@B@1"));
     }
 
-    [Fact]
+    [Test]
     public void Rotations_from_rc()
     {
         Assert.Equal((-90, -10), Engine.RotationToKit(Value(Euler(10, 270, 0))));
@@ -334,7 +334,7 @@ public class EngineTests : TempTests
         }
     }
 
-    [Fact]
+    [Test]
     public async Task All_actors_asks_for_things()
     {
         var link = new AskingLink();

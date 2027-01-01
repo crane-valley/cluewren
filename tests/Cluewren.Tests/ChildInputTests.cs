@@ -312,9 +312,7 @@ public sealed class ChildInputTests : IDisposable
         return (await call.WaitAsync(Patience)).GetString()!;
     }
 
-    // Before, the log belonged to the thread draining the child's stderr and stayed open until the child closed it, so
-    // a session disposed while the child still held its stderr left the log open after Dispose had returned.
-    [Fact]
+    [Test]
     public async Task Once_dispose_returns_the_log_is_closed_even_while_the_child_holds_its_stderr()
     {
         var child = new ScriptedChild(holdError: true);
@@ -340,20 +338,19 @@ public sealed class ChildInputTests : IDisposable
         }
     }
 
-    // A reply with neither field used to reach the caller as a KeyNotFoundException and leave the child running.
-    [Fact]
+    [Test]
     public async Task A_reply_without_value_or_error_ends_the_session_and_kills_the_child()
     {
         var child = new ScriptedChild();
         using var session = Start(child, new RecordingLink());
         var call = session.Call("ping", null, 30, CancellationToken.None);
         child.Out.Write($$"""{"type":"reply","id":{{await CallId(child)}}}""" + "\n");
-        var failed = await Assert.ThrowsAsync<SandboxException>(() => call.WaitAsync(Patience));
+        var failed = await Assert.ThrowsExactlyAsync<SandboxException>(() => call.WaitAsync(Patience));
         Assert.Contains("broke the protocol", failed.Message);
         Assert.Contains("kill", child.Events);
     }
 
-    [Fact]
+    [Test]
     public async Task A_reply_to_an_unknown_or_an_answered_call_is_dropped_and_the_session_goes_on()
     {
         var child = new ScriptedChild();
@@ -366,21 +363,21 @@ public sealed class ChildInputTests : IDisposable
         Assert.DoesNotContain("kill", child.Events);
     }
 
-    [Fact]
+    [Test]
     public async Task A_reply_after_its_call_timed_out_is_dropped_and_the_session_goes_on()
     {
         var child = new ScriptedChild();
         using var session = Start(child, new RecordingLink());
         var call = session.Call("ping", null, 0.2, CancellationToken.None);
         var id = await CallId(child);
-        var late = await Assert.ThrowsAsync<SandboxException>(() => call.WaitAsync(Patience));
+        var late = await Assert.ThrowsExactlyAsync<SandboxException>(() => call.WaitAsync(Patience));
         Assert.Contains("in time", late.Message);
         child.Out.Write(Reply(id));
         Assert.Equal("pong", await Ping(session, child));
     }
 
     // The reader's next read starts once the reply was handed over: cancelling there races the caller's wake-up.
-    [Fact]
+    [Test]
     public async Task A_cancel_at_the_delivery_of_a_reply_gives_the_value_or_the_cancellation_only()
     {
         var child = new ScriptedChild();
@@ -417,8 +414,7 @@ public sealed class ChildInputTests : IDisposable
         Assert.Equal("pong", await Ping(session, child));
     }
 
-    // Before: a call made while the session was failing waited for the failure to finish, and a waiter could wake before Kill.
-    [Fact]
+    [Test]
     public async Task While_a_failing_session_kills_its_child_calls_are_refused_and_waiters_wait_for_the_kill()
     {
         var child = new ScriptedChild();
@@ -429,7 +425,7 @@ public sealed class ChildInputTests : IDisposable
         await CallId(child);
         child.Out.Write(Broken);
         await child.KillStarted.Task.WaitAsync(Patience);
-        var refused = await Assert.ThrowsAsync<SandboxException>(
+        var refused = await Assert.ThrowsExactlyAsync<SandboxException>(
             () => session.Call("ping", null, 30, CancellationToken.None).WaitAsync(Patience));
         Assert.Contains("broke the protocol", refused.Message);
         Assert.False(waiting.IsCompleted);
@@ -439,12 +435,11 @@ public sealed class ChildInputTests : IDisposable
             Thread.Yield();
         hold.Set();
         Assert.True(disposer.Join(Patience));
-        await Assert.ThrowsAsync<SandboxException>(() => waiting.WaitAsync(Patience));
+        await Assert.ThrowsExactlyAsync<SandboxException>(() => waiting.WaitAsync(Patience));
         Assert.Equal(["kill", "killed", "dispose"], child.Events);
     }
 
-    // Before: a failure left the requests the child had asked for running until the session was disposed.
-    [Fact]
+    [Test]
     public async Task A_failure_while_a_request_is_served_cancels_the_request()
     {
         var child = new ScriptedChild();
@@ -458,9 +453,7 @@ public sealed class ChildInputTests : IDisposable
         Assert.Contains("kill", child.Events);
     }
 
-    // The reader is held in the episode mark while a Jev answer fails the session on another thread: the post read in
-    // the same chunk must not reach the game. Before, it did.
-    [Fact]
+    [Test]
     public async Task A_post_buffered_when_the_session_fails_elsewhere_is_not_forwarded()
     {
         var child = new ScriptedChild();
@@ -482,12 +475,11 @@ public sealed class ChildInputTests : IDisposable
         child.Out.Write("""{"type":"episode","rid":2,"mark":"begin","n":1}""" + "\n"
                         + """{"type":"post","op":"key","args":{"key":"W","mode":"hold"}}""" + "\n");
         await child.KillStarted.Task.WaitAsync(Patience);
-        await Assert.ThrowsAsync<SandboxException>(() => session.Call("ping", null, 30, CancellationToken.None).WaitAsync(Patience));
+        await Assert.ThrowsExactlyAsync<SandboxException>(() => session.Call("ping", null, 30, CancellationToken.None).WaitAsync(Patience));
         Assert.Empty(link.Posts);
     }
 
-    // Before: every request was served at once whatever their number, each holding its line.
-    [Fact]
+    [Test]
     public async Task A_flood_of_jev_requests_ends_the_session_at_the_budget()
     {
         var child = new ScriptedChild();
@@ -498,15 +490,14 @@ public sealed class ChildInputTests : IDisposable
             flood.Append($$"""{"type":"decide","rid":{{i}},"body":{"state":{} } }""").Append('\n');
         child.Out.Write(flood.ToString());
         await child.KillStarted.Task.WaitAsync(Patience);
-        var failed = await Assert.ThrowsAsync<SandboxException>(
+        var failed = await Assert.ThrowsExactlyAsync<SandboxException>(
             () => session.Call("ping", null, 30, CancellationToken.None).WaitAsync(Patience));
         Assert.Contains("hold more than", failed.Message);
         Assert.True(jev.Asked < 2000, $"{jev.Asked} asked");
         await Until(() => jev.Cancelled == jev.Asked);
     }
 
-    // Before: requests were served at once whatever their number, each holding its line and its game request.
-    [Fact]
+    [Test]
     public async Task A_flood_of_requests_ends_the_session_at_the_budget_and_cancels_what_it_asked()
     {
         var child = new ScriptedChild();
@@ -517,15 +508,13 @@ public sealed class ChildInputTests : IDisposable
             flood.Append($$"""{"type":"req","rid":{{i}},"op":"pose","args":{} }""").Append('\n');
         child.Out.Write(flood.ToString());
         await child.KillStarted.Task.WaitAsync(Patience);
-        var failed = await Assert.ThrowsAsync<SandboxException>(
+        var failed = await Assert.ThrowsExactlyAsync<SandboxException>(
             () => session.Call("ping", null, 30, CancellationToken.None).WaitAsync(Patience));
         Assert.Contains("hold more than", failed.Message);
         await link.Abandoned.Task.WaitAsync(Patience);
     }
 
-    // Before: statuses were shown one by one on the reader, and a host that showed them slowly held up everything else;
-    // now they wait in the session's queue, which counts on the budget.
-    [Fact]
+    [Test]
     public async Task A_flood_of_statuses_behind_a_slow_host_ends_the_session_at_the_budget()
     {
         var child = new ScriptedChild();
@@ -538,7 +527,7 @@ public sealed class ChildInputTests : IDisposable
                 flood.Append($$"""{"type":"status","text":"step {{i}}"}""").Append('\n');
             child.Out.Write(flood.ToString());
             await child.KillStarted.Task.WaitAsync(Patience);
-            var failed = await Assert.ThrowsAsync<SandboxException>(
+            var failed = await Assert.ThrowsExactlyAsync<SandboxException>(
                 () => session.Call("ping", null, 30, CancellationToken.None).WaitAsync(Patience));
             Assert.Contains("hold more than", failed.Message);
         }
@@ -549,8 +538,7 @@ public sealed class ChildInputTests : IDisposable
         }
     }
 
-    // Before: an episode mark was taken with any number, so a child could add spans to the recorder without end.
-    [Fact]
+    [Test]
     public async Task A_mark_for_another_episode_than_the_one_played_ends_the_session()
     {
         var child = new ScriptedChild();
@@ -558,31 +546,27 @@ public sealed class ChildInputTests : IDisposable
         session.Episode = 3;
         child.Out.Write("""{"type":"episode","rid":1,"mark":"begin","n":7}""" + "\n");
         await child.KillStarted.Task.WaitAsync(Patience);
-        var failed = await Assert.ThrowsAsync<SandboxException>(
+        var failed = await Assert.ThrowsExactlyAsync<SandboxException>(
             () => session.Call("ping", null, 30, CancellationToken.None).WaitAsync(Patience));
         Assert.Contains("another episode", failed.Message);
     }
 
-    // Before: the child of a probe, which plays no episode, could mark episode 0 and have what it filmed looked at as
-    // an episode's pictures.
-    [Fact]
+    [Test]
     public async Task A_mark_from_a_child_that_plays_no_episode_ends_the_session()
     {
         var child = new ScriptedChild();
         using var session = Start(child, new RecordingLink());
         child.Out.Write("""{"type":"episode","rid":1,"mark":"begin","n":0}""" + "\n");
         await child.KillStarted.Task.WaitAsync(Patience);
-        var failed = await Assert.ThrowsAsync<SandboxException>(
+        var failed = await Assert.ThrowsExactlyAsync<SandboxException>(
             () => session.Call("ping", null, 30, CancellationToken.None).WaitAsync(Patience));
         Assert.Contains("another episode", failed.Message);
     }
 
-    // Before: a raw frame reached the plugin as the child wrote it; typed "REQUEST" it passed the case-sensitive check,
-    // and a plugin that reads the type without case took it as a request with an id the child chose.
-    [Theory]
-    [InlineData("""{"type":"request","id":1,"op":"key","args":{}}""")]
-    [InlineData("""{"type":"REQUEST","id":1,"op":"key","args":{}}""")]
-    [InlineData("""{"type":"note","n":1}""")]
+    [Test]
+    [Arguments("""{"type":"request","id":1,"op":"key","args":{}}""")]
+    [Arguments("""{"type":"REQUEST","id":1,"op":"key","args":{}}""")]
+    [Arguments("""{"type":"note","n":1}""")]
     public async Task A_raw_frame_from_the_child_ends_the_session_and_is_not_sent(string frame)
     {
         var child = new ScriptedChild();
@@ -590,15 +574,13 @@ public sealed class ChildInputTests : IDisposable
         using var session = Start(child, link);
         child.Out.Write("""{"type":"send","frame":""" + frame + "}\n");
         await child.KillStarted.Task.WaitAsync(Patience);
-        var failed = await Assert.ThrowsAsync<SandboxException>(
+        var failed = await Assert.ThrowsExactlyAsync<SandboxException>(
             () => session.Call("ping", null, 30, CancellationToken.None).WaitAsync(Patience));
         Assert.Contains("may not send raw frames", failed.Message);
         Assert.Empty(link.Posts);
     }
 
-    // Before, the status callback ran under the gate on the reader: a callback that blocked kept the failure from ever
-    // reaching Kill, and Dispose waited on the same gate.
-    [Fact]
+    [Test]
     public async Task A_status_callback_that_blocks_keeps_neither_a_failure_nor_dispose_from_ending_the_child()
     {
         var child = new ScriptedChild();
@@ -615,7 +597,7 @@ public sealed class ChildInputTests : IDisposable
             Assert.True(entered.Wait(Patience));
             child.Out.Write(Broken);
             await child.KillStarted.Task.WaitAsync(Patience);
-            var refused = await Assert.ThrowsAsync<SandboxException>(
+            var refused = await Assert.ThrowsExactlyAsync<SandboxException>(
                 () => session.Call("ping", null, 30, CancellationToken.None).WaitAsync(Patience));
             Assert.Contains("broke the protocol", refused.Message);
             await Task.Run(session.Dispose).WaitAsync(Patience);
@@ -628,17 +610,15 @@ public sealed class ChildInputTests : IDisposable
         }
     }
 
-    // Before, a timeout no TimeSpan or WaitAsync takes threw only after the call was registered and written: the child
-    // answered a call nobody waits for, and that reply was handed to the abandoned waiter instead of being freed.
-    [Theory]
-    [InlineData(double.NaN)]
-    [InlineData(-1.0)]
-    [InlineData(double.PositiveInfinity)]
+    [Test]
+    [Arguments(double.NaN)]
+    [Arguments(-1.0)]
+    [Arguments(double.PositiveInfinity)]
     public async Task A_call_with_a_timeout_that_cannot_be_waited_is_refused_before_it_reaches_the_child(double seconds)
     {
         var child = new ScriptedChild();
         using var session = Start(child, new RecordingLink());
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => session.Call("ping", null, seconds, CancellationToken.None));
+        await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(() => session.Call("ping", null, seconds, CancellationToken.None));
         Assert.Equal("pong", await Ping(session, child));
     }
 
@@ -673,28 +653,28 @@ public sealed class ChildInputTests : IDisposable
         return res;
     }
 
-    [Theory]
-    [InlineData("record", """{"action":"start","fps":20}""")]
-    [InlineData("record", """{"action":"stop"}""")]
-    [InlineData("capture", "{}")]
-    [InlineData("detectors", """{"enabled":false}""")]
-    [InlineData("timestep", """{"scale":20}""")]
-    [InlineData("session", """{"action":"stop"}""")]
-    [InlineData("session", """{"action":"start"}""")]
-    [InlineData("session", """{"action":"start","map":"Levels/Main"}""")]
-    [InlineData("session", """{"action":"RESTART"}""")]
-    [InlineData("session", """{"action":7}""")]
-    [InlineData("session", "{}")]
-    [InlineData("session", null)]
-    [InlineData("session", """["restart"]""")]
-    [InlineData("session", """{"action":"restart","map":"C:/Games/Foo/.cluewren/runs/20250101-000000/work/made.tscn"}""")]
-    [InlineData("session", """{"action":"restart","map":"res://.Cluewren/runs/1/work/made.tscn"}""")]
-    [InlineData("session", """{"action":"restart","map":["Levels/Main"]}""")]
-    [InlineData("session", """{"action":"restart","map":null}""")]
-    [InlineData("session", """{"action":"restart","action":"stop"}""")]
-    [InlineData("session", """{"action":"restart","map":"Levels/Main","map":"res://.cluewren/runs/1/work/made.tscn"}""")]
-    [InlineData("Pose", "{}")]
-    [InlineData("no_such_op", "{}")]
+    [Test]
+    [Arguments("record", """{"action":"start","fps":20}""")]
+    [Arguments("record", """{"action":"stop"}""")]
+    [Arguments("capture", "{}")]
+    [Arguments("detectors", """{"enabled":false}""")]
+    [Arguments("timestep", """{"scale":20}""")]
+    [Arguments("session", """{"action":"stop"}""")]
+    [Arguments("session", """{"action":"start"}""")]
+    [Arguments("session", """{"action":"start","map":"Levels/Main"}""")]
+    [Arguments("session", """{"action":"RESTART"}""")]
+    [Arguments("session", """{"action":7}""")]
+    [Arguments("session", "{}")]
+    [Arguments("session", null)]
+    [Arguments("session", """["restart"]""")]
+    [Arguments("session", """{"action":"restart","map":"C:/Games/Foo/.cluewren/runs/20250101-000000/work/made.tscn"}""")]
+    [Arguments("session", """{"action":"restart","map":"res://.Cluewren/runs/1/work/made.tscn"}""")]
+    [Arguments("session", """{"action":"restart","map":["Levels/Main"]}""")]
+    [Arguments("session", """{"action":"restart","map":null}""")]
+    [Arguments("session", """{"action":"restart","action":"stop"}""")]
+    [Arguments("session", """{"action":"restart","map":"Levels/Main","map":"res://.cluewren/runs/1/work/made.tscn"}""")]
+    [Arguments("Pose", "{}")]
+    [Arguments("no_such_op", "{}")]
     public async Task What_harness_code_may_not_ask_is_answered_403_or_dropped_and_the_session_goes_on(string op, string? args)
     {
         var child = new ScriptedChild();
@@ -712,33 +692,33 @@ public sealed class ChildInputTests : IDisposable
         Assert.DoesNotContain("kill", child.Events);
     }
 
-    [Theory]
-    [InlineData("pose", "{}", "{}")]
-    [InlineData("ping", null, "{}")]
-    [InlineData("key", """{"key":"W","mode":"hold"}""", """{"key":"W","mode":"hold"}""")]
-    [InlineData("pause", """{"paused":true}""", """{"paused":true}""")]
-    [InlineData("rc", """{"object":"Main:/Door","property":"open","value":true}""", """{"object":"Main:/Door","property":"open","value":true}""")]
-    [InlineData("session", """{"action":"restart"}""", """{"action":"restart"}""")]
-    [InlineData("session", """{"action":"restart","map":"Levels/Main"}""", """{"action":"restart","map":"Levels/Main"}""")]
-    [InlineData("session", """{"action":"restart","Action":"stop"}""", """{"action":"restart"}""")]
-    [InlineData("session", """{"action":"restart","Action":"start"}""", """{"action":"restart"}""")]
-    [InlineData("session", """{"action":"restart","Action":"status"}""", """{"action":"restart"}""")]
-    [InlineData("session", """{"action":"restart","ACTION":"stop"}""", """{"action":"restart"}""")]
-    [InlineData("session", """{"action":"restart","ACTION":"start"}""", """{"action":"restart"}""")]
-    [InlineData("session", """{"action":"restart","ACTION":"status"}""", """{"action":"restart"}""")]
-    [InlineData("session", """{"action":"restart","\u0041ction":"stop"}""", """{"action":"restart"}""")]
-    [InlineData("session", """{"action":"restart","action\u0000":"stop"}""", """{"action":"restart"}""")]
-    [InlineData("session", """{"action":"stop","action":"restart"}""", """{"action":"restart"}""")]
-    [InlineData("session", """{"action":"restart","map":"Levels/Main","Map":"res://.cluewren/runs/1/work/made.tscn"}""", """{"action":"restart","map":"Levels/Main"}""")]
-    [InlineData("session", """{"action":"restart","Map":"res://.cluewren/runs/1/work/made.tscn"}""", """{"action":"restart"}""")]
-    [InlineData("session", """{"action":"restart","map":"res://.cluewren/runs/1/work/made.tscn","map":"Levels/Main"}""", """{"action":"restart","map":"Levels/Main"}""")]
-    [InlineData("session", """{"action":"restart","unknown":{"action":"stop"}}""", """{"action":"restart"}""")]
-    [InlineData("session", """{"action":"restart","fresh":true}""", """{"action":"restart","fresh":true}""")]
-    [InlineData("session", """{"action":"restart","fresh":false}""", """{"action":"restart","fresh":false}""")]
-    [InlineData("session", """{"action":"restart","fresh":"true"}""", """{"action":"restart"}""")]
-    [InlineData("session", """{"action":"restart","fresh":1}""", """{"action":"restart"}""")]
-    [InlineData("session", """{"action":"restart","Fresh":true}""", """{"action":"restart"}""")]
-    [InlineData("session", """{"action":"restart","map":"Levels/Main","fresh":true}""", """{"action":"restart","map":"Levels/Main","fresh":true}""")]
+    [Test]
+    [Arguments("pose", "{}", "{}")]
+    [Arguments("ping", null, "{}")]
+    [Arguments("key", """{"key":"W","mode":"hold"}""", """{"key":"W","mode":"hold"}""")]
+    [Arguments("pause", """{"paused":true}""", """{"paused":true}""")]
+    [Arguments("rc", """{"object":"Main:/Door","property":"open","value":true}""", """{"object":"Main:/Door","property":"open","value":true}""")]
+    [Arguments("session", """{"action":"restart"}""", """{"action":"restart"}""")]
+    [Arguments("session", """{"action":"restart","map":"Levels/Main"}""", """{"action":"restart","map":"Levels/Main"}""")]
+    [Arguments("session", """{"action":"restart","Action":"stop"}""", """{"action":"restart"}""")]
+    [Arguments("session", """{"action":"restart","Action":"start"}""", """{"action":"restart"}""")]
+    [Arguments("session", """{"action":"restart","Action":"status"}""", """{"action":"restart"}""")]
+    [Arguments("session", """{"action":"restart","ACTION":"stop"}""", """{"action":"restart"}""")]
+    [Arguments("session", """{"action":"restart","ACTION":"start"}""", """{"action":"restart"}""")]
+    [Arguments("session", """{"action":"restart","ACTION":"status"}""", """{"action":"restart"}""")]
+    [Arguments("session", """{"action":"restart","\u0041ction":"stop"}""", """{"action":"restart"}""")]
+    [Arguments("session", """{"action":"restart","action\u0000":"stop"}""", """{"action":"restart"}""")]
+    [Arguments("session", """{"action":"stop","action":"restart"}""", """{"action":"restart"}""")]
+    [Arguments("session", """{"action":"restart","map":"Levels/Main","Map":"res://.cluewren/runs/1/work/made.tscn"}""", """{"action":"restart","map":"Levels/Main"}""")]
+    [Arguments("session", """{"action":"restart","Map":"res://.cluewren/runs/1/work/made.tscn"}""", """{"action":"restart"}""")]
+    [Arguments("session", """{"action":"restart","map":"res://.cluewren/runs/1/work/made.tscn","map":"Levels/Main"}""", """{"action":"restart","map":"Levels/Main"}""")]
+    [Arguments("session", """{"action":"restart","unknown":{"action":"stop"}}""", """{"action":"restart"}""")]
+    [Arguments("session", """{"action":"restart","fresh":true}""", """{"action":"restart","fresh":true}""")]
+    [Arguments("session", """{"action":"restart","fresh":false}""", """{"action":"restart","fresh":false}""")]
+    [Arguments("session", """{"action":"restart","fresh":"true"}""", """{"action":"restart"}""")]
+    [Arguments("session", """{"action":"restart","fresh":1}""", """{"action":"restart"}""")]
+    [Arguments("session", """{"action":"restart","Fresh":true}""", """{"action":"restart"}""")]
+    [Arguments("session", """{"action":"restart","map":"Levels/Main","fresh":true}""", """{"action":"restart","map":"Levels/Main","fresh":true}""")]
     public async Task What_harness_code_may_ask_reaches_the_game_as_a_request_and_as_a_post(string op, string? args, string reached)
     {
         var child = new ScriptedChild();
@@ -753,7 +733,7 @@ public sealed class ChildInputTests : IDisposable
         Assert.Equal([$"{op} {reached}", $"{op} {reached}"], link.Seen);
     }
 
-    [Fact]
+    [Test]
     public async Task Over_the_bridge_a_restart_reaches_the_plugin_with_only_the_fields_the_brain_checked()
     {
         var project = Directory.CreateTempSubdirectory("cluewren-project").FullName;
@@ -781,7 +761,7 @@ public sealed class ChildInputTests : IDisposable
         }
     }
 
-    [Fact]
+    [Test]
     public void Every_op_the_kit_sends_for_play_is_allowed_and_what_the_brain_runs_a_run_by_is_not()
     {
         using var none = JsonDocument.Parse("{}");
@@ -799,41 +779,41 @@ public sealed class ChildInputTests : IDisposable
     const string TwoOptions = """{"pick":{"type":"choice","instructions":"Choose.","criteria":{"a":"go left","b":"go right"}}}""";
     const string PicksA = """{"answers":{"pick":{"type":"choice","choice":"a","confidence":0.9,"probabilities":{"a":0.9,"b":0.1}}},"usage":{"input_tokens":100,"output_tokens":2}}""";
 
-    [Theory]
-    [InlineData(TwoOptions, PicksA, 1)]
-    [InlineData(TwoOptions, """{"answers":{"pick":{"type":"choice","choice":"b"}}}""", 1)]
-    [InlineData(TwoOptions, """{"answers":{"pick":{"probabilities":{"b":1.0,"elsewhere":0.0}}}}""", 1)]
-    [InlineData("""{"pick":{"type":"choice","criteria":{"a":"go left","b":"go right"}},"sure":{"type":"noul","criteria":"is it safe"}}""", PicksA, 1)]
-    [InlineData("""{"pick":{"type":"choice","criteria":{"a":"go left"}}}""", PicksA, 0)]
-    [InlineData("""{"pick":{"type":"choice","criteria":{}}}""", PicksA, 0)]
-    [InlineData("""{"pick":{"type":"choice","criteria":{"a":"go left","a":"go left again"}}}""", PicksA, 0)]
-    [InlineData("""{"pick":{"type":"score","criteria":{"a":"go left","b":"go right"}}}""", PicksA, 0)]
-    [InlineData("""{"pick":{"type":"noul","criteria":{"a":"go left","b":"go right"}}}""", PicksA, 0)]
-    [InlineData("""{"pick":{"criteria":{"a":"go left","b":"go right"}}}""", PicksA, 0)]
-    [InlineData("""{"pick":{"type":"choice","criteria":["a","b"]}}""", PicksA, 0)]
-    [InlineData("""{"pick":{"type":"choice"}}""", PicksA, 0)]
-    [InlineData("""{"other":{"type":"choice","criteria":{"a":"go left","b":"go right"}}}""", PicksA, 0)]
-    [InlineData("""["pick"]""", PicksA, 0)]
-    [InlineData(null, PicksA, 0)]
-    [InlineData(TwoOptions, null, 0)]
-    [InlineData(TwoOptions, "{}", 0)]
-    [InlineData(TwoOptions, "[]", 0)]
-    [InlineData(TwoOptions, """{"answers":{}}""", 0)]
-    [InlineData(TwoOptions, """{"answers":[]}""", 0)]
-    [InlineData(TwoOptions, """{"answers":{"other":{"type":"choice","choice":"a"}}}""", 0)]
-    [InlineData(TwoOptions, """{"answers":{"pick":{}}}""", 0)]
-    [InlineData(TwoOptions, """{"answers":{"pick":"a"}}""", 0)]
-    [InlineData(TwoOptions, """{"answers":{"pick":{"type":"choice"}}}""", 0)]
-    [InlineData(TwoOptions, """{"answers":{"pick":{"type":"choice","choice":"elsewhere"}}}""", 0)]
-    [InlineData(TwoOptions, """{"answers":{"pick":{"type":"choice","choice":"A"}}}""", 0)]
-    [InlineData(TwoOptions, """{"answers":{"pick":{"type":"choice","choice":7}}}""", 0)]
-    [InlineData(TwoOptions, """{"answers":{"pick":{"type":"choice","choice":"elsewhere","probabilities":{"elsewhere":1.0}}}}""", 0)]
-    [InlineData(TwoOptions, """{"answers":{"pick":{"type":"choice","probabilities":{}}}}""", 0)]
-    [InlineData(TwoOptions, """{"answers":{"pick":{"type":"choice","probabilities":["a","b"]}}}""", 0)]
-    [InlineData(TwoOptions, """{"answers":{"pick":{"type":"choice","choice":"a","probabilities":{"a":"high"}}}}""", 0)]
-    [InlineData(TwoOptions, """{"answers":{"pick":{"type":"choice","choice":"a","probabilities":{"elsewhere":1.0}}}}""", 0)]
-    [InlineData(TwoOptions, """{"answers":{"pick":{"type":"choice","probabilities":{"a":0.0}}}}""", 0)]
-    [InlineData(TwoOptions, """{"answers":{"pick":{"type":"choice","choice":"a","probabilities":{"a":0.0,"b":-1.0}}}}""", 0)]
+    [Test]
+    [Arguments(TwoOptions, PicksA, 1)]
+    [Arguments(TwoOptions, """{"answers":{"pick":{"type":"choice","choice":"b"}}}""", 1)]
+    [Arguments(TwoOptions, """{"answers":{"pick":{"probabilities":{"b":1.0,"elsewhere":0.0}}}}""", 1)]
+    [Arguments("""{"pick":{"type":"choice","criteria":{"a":"go left","b":"go right"}},"sure":{"type":"noul","criteria":"is it safe"}}""", PicksA, 1)]
+    [Arguments("""{"pick":{"type":"choice","criteria":{"a":"go left"}}}""", PicksA, 0)]
+    [Arguments("""{"pick":{"type":"choice","criteria":{}}}""", PicksA, 0)]
+    [Arguments("""{"pick":{"type":"choice","criteria":{"a":"go left","a":"go left again"}}}""", PicksA, 0)]
+    [Arguments("""{"pick":{"type":"score","criteria":{"a":"go left","b":"go right"}}}""", PicksA, 0)]
+    [Arguments("""{"pick":{"type":"noul","criteria":{"a":"go left","b":"go right"}}}""", PicksA, 0)]
+    [Arguments("""{"pick":{"criteria":{"a":"go left","b":"go right"}}}""", PicksA, 0)]
+    [Arguments("""{"pick":{"type":"choice","criteria":["a","b"]}}""", PicksA, 0)]
+    [Arguments("""{"pick":{"type":"choice"}}""", PicksA, 0)]
+    [Arguments("""{"other":{"type":"choice","criteria":{"a":"go left","b":"go right"}}}""", PicksA, 0)]
+    [Arguments("""["pick"]""", PicksA, 0)]
+    [Arguments(null, PicksA, 0)]
+    [Arguments(TwoOptions, null, 0)]
+    [Arguments(TwoOptions, "{}", 0)]
+    [Arguments(TwoOptions, "[]", 0)]
+    [Arguments(TwoOptions, """{"answers":{}}""", 0)]
+    [Arguments(TwoOptions, """{"answers":[]}""", 0)]
+    [Arguments(TwoOptions, """{"answers":{"other":{"type":"choice","choice":"a"}}}""", 0)]
+    [Arguments(TwoOptions, """{"answers":{"pick":{}}}""", 0)]
+    [Arguments(TwoOptions, """{"answers":{"pick":"a"}}""", 0)]
+    [Arguments(TwoOptions, """{"answers":{"pick":{"type":"choice"}}}""", 0)]
+    [Arguments(TwoOptions, """{"answers":{"pick":{"type":"choice","choice":"elsewhere"}}}""", 0)]
+    [Arguments(TwoOptions, """{"answers":{"pick":{"type":"choice","choice":"A"}}}""", 0)]
+    [Arguments(TwoOptions, """{"answers":{"pick":{"type":"choice","choice":7}}}""", 0)]
+    [Arguments(TwoOptions, """{"answers":{"pick":{"type":"choice","choice":"elsewhere","probabilities":{"elsewhere":1.0}}}}""", 0)]
+    [Arguments(TwoOptions, """{"answers":{"pick":{"type":"choice","probabilities":{}}}}""", 0)]
+    [Arguments(TwoOptions, """{"answers":{"pick":{"type":"choice","probabilities":["a","b"]}}}""", 0)]
+    [Arguments(TwoOptions, """{"answers":{"pick":{"type":"choice","choice":"a","probabilities":{"a":"high"}}}}""", 0)]
+    [Arguments(TwoOptions, """{"answers":{"pick":{"type":"choice","choice":"a","probabilities":{"elsewhere":1.0}}}}""", 0)]
+    [Arguments(TwoOptions, """{"answers":{"pick":{"type":"choice","probabilities":{"a":0.0}}}}""", 0)]
+    [Arguments(TwoOptions, """{"answers":{"pick":{"type":"choice","choice":"a","probabilities":{"a":0.0,"b":-1.0}}}}""", 0)]
     public async Task Only_an_answer_that_picks_among_two_or_more_options_offered_as_a_choice_counts_as_served(string? questions,
         string? answer, int counted)
     {
@@ -856,7 +836,7 @@ public sealed class ChildInputTests : IDisposable
         Assert.Equal("pong", await Ping(session, child));
     }
 
-    [Fact]
+    [Test]
     public async Task A_decision_past_the_runs_limit_or_without_a_decider_is_answered_as_failed_and_not_counted()
     {
         var decide = """{"type":"decide","rid":1,"body":{"state":{},"questions":""" + TwoOptions + "}}\n";
@@ -879,9 +859,9 @@ public sealed class ChildInputTests : IDisposable
         }
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
     public async Task The_child_is_told_the_run_folder_the_work_folder_and_whether_a_decider_is_there(bool decider)
     {
         var child = new ScriptedChild();
@@ -901,7 +881,7 @@ public sealed class ChildInputTests : IDisposable
         Assert.Equal(["media"], init.GetProperty("features").EnumerateArray().Select(feature => feature.GetString()));
     }
 
-    [Fact]
+    [Test]
     public async Task A_child_that_ignores_the_stop_is_ended_once_the_grace_is_over()
     {
         var child = new ScriptedChild();
@@ -910,14 +890,14 @@ public sealed class ChildInputTests : IDisposable
         await CallId(child);
         session.StopWithin(TimeSpan.FromMilliseconds(50));
         await child.In.Next("stop");
-        var ended = await Assert.ThrowsAsync<SandboxException>(() => playing.WaitAsync(Patience));
+        var ended = await Assert.ThrowsExactlyAsync<SandboxException>(() => playing.WaitAsync(Patience));
         Assert.Equal("it didn't stop when asked and was ended", ended.Message);
         await child.KillStarted.Task.WaitAsync(Patience);
-        var after = await Assert.ThrowsAsync<SandboxException>(() => session.Call("ping", null, 30, CancellationToken.None));
+        var after = await Assert.ThrowsExactlyAsync<SandboxException>(() => session.Call("ping", null, 30, CancellationToken.None));
         Assert.Equal("it didn't stop when asked and was ended", after.Message);
     }
 
-    [Fact]
+    [Test]
     public async Task A_child_that_stops_when_asked_gives_its_result_and_is_not_killed_after_the_grace()
     {
         var grace = TimeSpan.FromMilliseconds(200);
@@ -940,9 +920,7 @@ public sealed class ChildInputTests : IDisposable
         Assert.Equal(["dispose"], child.Events);
     }
 
-    // Before, the stop line was written first and on the caller's thread: a child that read nothing more held the caller
-    // in the write, and the end after the grace was never set.
-    [Fact]
+    [Test]
     public async Task A_child_that_reads_nothing_more_is_ended_after_the_grace_and_the_stop_does_not_wait_for_it()
     {
         var child = new ScriptedChild();
@@ -959,7 +937,7 @@ public sealed class ChildInputTests : IDisposable
             await CallId(child);
             reading.Reset();
             await Task.Run(() => session.StopWithin(TimeSpan.FromMilliseconds(50))).WaitAsync(Patience);
-            var ended = await Assert.ThrowsAsync<SandboxException>(() => playing.WaitAsync(Patience));
+            var ended = await Assert.ThrowsExactlyAsync<SandboxException>(() => playing.WaitAsync(Patience));
             Assert.Equal("it didn't stop when asked and was ended", ended.Message);
             Assert.Contains("kill", child.Events);
         }
@@ -974,15 +952,15 @@ public sealed class ChildInputTests : IDisposable
 public class LineReaderFaultTests
 {
     // The shared pool hands a thread back the array that thread returned last: a line given back on the throw comes
-    // back here with its bytes. Before, the array was lost to the pool.
-    [Fact]
+    // back here with its bytes.
+    [Test]
     public void A_stream_that_throws_mid_line_gives_the_rented_line_back()
     {
         var stream = new ChildStdout();
         stream.Feed(Enumerable.Repeat((byte)'q', 1000).ToArray());
         stream.Fault(new IOException("the pipe broke"));
         var reader = new LineReader(stream);
-        Assert.Throws<IOException>(() => reader.Next());
+        Assert.ThrowsExactly<IOException>(() => reader.Next());
         var again = ArrayPool<byte>.Shared.Rent(1000);
         try
         {

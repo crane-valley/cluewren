@@ -117,10 +117,7 @@ sealed class FixedJev(string? answer) : IDecisionRelay
     }
 }
 
-[CollectionDefinition("sandbox", DisableParallelization = true)]
-public class SandboxCollection;
-
-[Collection("sandbox")]
+[NotInParallel]
 public sealed class SandboxTests : IDisposable
 {
     readonly string _root = Path.Combine(Path.GetTempPath(), "playtest-sandbox-" + Guid.NewGuid().ToString("N"));
@@ -160,7 +157,7 @@ public sealed class SandboxTests : IDisposable
         return result.Text;
     }
 
-    [Fact]
+    [Test]
     public async Task The_child_runs_in_an_app_container_and_returns_console_output_and_its_last_value()
     {
         await using var host = Host();
@@ -174,7 +171,7 @@ public sealed class SandboxTests : IDisposable
         Assert.Contains("pause", _game.Ops);
     }
 
-    [Fact]
+    [Test]
     public async Task A_probe_that_fails_returns_its_exception()
     {
         await using var host = Host();
@@ -187,7 +184,7 @@ public sealed class SandboxTests : IDisposable
         Assert.Contains("unknown op find", text);
     }
 
-    [Fact]
+    [Test]
     public async Task A_probe_that_asks_what_harness_code_may_not_is_refused_and_goes_on()
     {
         await using var host = Host();
@@ -207,7 +204,7 @@ public sealed class SandboxTests : IDisposable
             Assert.DoesNotContain(_game.Ops, op => op is "record" or "session" or "timestep");
     }
 
-    [Fact]
+    [Test]
     public async Task A_probe_that_will_not_compile_says_where()
     {
         await using var host = Host();
@@ -216,7 +213,7 @@ public sealed class SandboxTests : IDisposable
         Assert.Contains(result.Problems, p => p.File == "probe.cs" && p.Line == 1);
     }
 
-    [Fact]
+    [Test]
     public async Task A_harness_that_will_not_compile_says_file_line_and_message()
     {
         await using var host = Host();
@@ -228,7 +225,7 @@ public sealed class SandboxTests : IDisposable
         Assert.Contains("CS0029", problem.Message);
     }
 
-    [Fact]
+    [Test]
     public void The_last_harness_subclass_in_the_file_runs()
     {
         var run = Path.Combine(_root, "run");
@@ -242,9 +239,9 @@ public sealed class SandboxTests : IDisposable
         Assert.Contains("no Harness subclass", new HarnessCompiler(run).CompileHarness(path, null).ProblemText);
     }
 
-    [Theory]
-    [InlineData("KIT-PLAN.md", "EscortHarness")]
-    [InlineData("KIT-FIGHT.md", "DownTheGuards")]
+    [Test]
+    [Arguments("KIT-PLAN.md", "EscortHarness")]
+    [Arguments("KIT-FIGHT.md", "DownTheGuards")]
     public void The_worked_example_in_the_kit_reference_compiles(string file, string type)
     {
         var doc = File.ReadAllText(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "docs", file)));
@@ -278,7 +275,7 @@ public sealed class SandboxTests : IDisposable
         }
         """;
 
-    [Fact]
+    [Test]
     public async Task A_harness_runs_in_the_container_with_jev_through_the_parent()
     {
         var jev = new CannedJev("walk");
@@ -289,7 +286,7 @@ public sealed class SandboxTests : IDisposable
         Assert.Equal("appcontainer", result.Sandbox);
         Assert.Equal("done", result.State);
         Assert.True(jev.Calls >= 1);
-        Assert.DoesNotContain("\"model\"", jev.LastBody);
+        Assert.DoesNotContainSubstring("\"model\"", jev.LastBody);
         Assert.Contains("walk", result.Summary);
         Assert.Contains("Episode 1 (work/trace1.jsonl; harness saved as harness1.cs)", result.Text);
         var run = Path.Combine(_root, "run");
@@ -302,8 +299,7 @@ public sealed class SandboxTests : IDisposable
         Assert.Equal(result.Decisions, host.MostDecisions);
     }
 
-    // The child counts every answer it applied: the gate takes only those the brain saw pick among what was offered.
-    [Fact]
+    [Test]
     public async Task Answers_that_pick_nothing_offered_are_no_decisions_whatever_the_child_counted()
     {
         var jev = new FixedJev("""{"answers":{"pick":{"type":"choice","choice":"elsewhere","probabilities":{"elsewhere":1.0}}}}""");
@@ -317,7 +313,7 @@ public sealed class SandboxTests : IDisposable
         Assert.Equal(0, host.MostDecisions);
     }
 
-    [Fact]
+    [Test]
     public async Task The_parent_holds_the_jev_decision_limit_whatever_the_child_does()
     {
         var jev = new CannedJev("wait");
@@ -332,7 +328,7 @@ public sealed class SandboxTests : IDisposable
         Assert.True(jev.Calls <= 2, $"{jev.Calls} calls");
     }
 
-    [Fact]
+    [Test]
     public async Task A_second_episode_past_the_decision_limit_is_inconclusive_too()
     {
         var jev = new CannedJev("wait");
@@ -348,7 +344,7 @@ public sealed class SandboxTests : IDisposable
         Assert.Equal(1, jev.Calls);
     }
 
-    [Fact]
+    [Test]
     public async Task Check_harness_tries_it_without_jev()
     {
         await using var host = Host();
@@ -356,12 +352,10 @@ public sealed class SandboxTests : IDisposable
         var text = await host.CheckHarnessAsync(3, restart: false, only: ["wait"]);
         Assert.Contains("setup() ran.", text);
         Assert.Contains("wait: ok", text);
-        Assert.DoesNotContain("walk: ok", text);
+        Assert.DoesNotContainSubstring("walk: ok", text);
     }
 
-    // Before, a stop that came while a call compiled or started its child found nothing running and was lost: the call
-    // then played in full.
-    [Fact]
+    [Test]
     public async Task A_stop_while_a_probe_starts_its_child_ends_it_before_it_begins_and_the_next_probe_plays()
     {
         var link = new StopOnAttach(_game);
@@ -371,7 +365,7 @@ public sealed class SandboxTests : IDisposable
         Assert.Contains("played", await Probe(host, "\"played\""));
     }
 
-    [Fact]
+    [Test]
     public async Task A_stop_while_a_check_starts_its_child_ends_it_before_it_begins_and_the_next_check_plays()
     {
         var link = new StopOnAttach(_game);
@@ -382,7 +376,7 @@ public sealed class SandboxTests : IDisposable
         Assert.Contains("wait: ok", await host.CheckHarnessAsync(3, restart: false, only: ["wait"]));
     }
 
-    [Fact]
+    [Test]
     public async Task A_stop_while_an_episode_starts_its_child_counts_no_episode_and_the_next_episode_plays()
     {
         var link = new StopOnAttach(_game);
@@ -410,9 +404,7 @@ public sealed class SandboxTests : IDisposable
         }
         """;
 
-    // Before, an episode's frames ended at the last end its child marked: harness code that marked it early and then
-    // played on without the child's own end left the rest of its play out of reach.
-    [Fact]
+    [Test]
     public async Task An_episode_is_recorded_to_where_its_call_returned_whatever_end_the_harness_marked_before()
     {
         await using var host = Host(new CannedJev("walk"), recorder: new LoggedRecorder(_game.Ops));
@@ -429,9 +421,7 @@ public sealed class SandboxTests : IDisposable
         }
     }
 
-    // Before, an episode's frames began where its child marked it, after the harness was made: harness code could play
-    // first and leave that play out of the episode's pictures.
-    [Fact]
+    [Test]
     public async Task An_episode_is_recorded_from_where_this_process_saw_it_begin()
     {
         await using var host = Host(new CannedJev("walk"), recorder: new LoggedRecorder(_game.Ops));
@@ -450,7 +440,7 @@ public sealed class SandboxTests : IDisposable
             Assert.Equal("begin 2", _game.Ops[0]);
     }
 
-    [Fact]
+    [Test]
     public async Task What_a_walk_learned_outlives_the_child()
     {
         await using var host = Host();
@@ -459,12 +449,10 @@ public sealed class SandboxTests : IDisposable
         Assert.Contains("0.25 0.3 5", text);
     }
 
-    // Before, a carry.json whose shape was wrong in a way the reader didn't expect ended every call after the first,
-    // and was never written over.
-    [Theory]
-    [InlineData("""{"look_x":0,"look_y":0,"coast":0,"keys":{},"maps":{"Main":{"hits":[[]]}}}""")]
-    [InlineData("""{"maps":7}""")]
-    [InlineData("[")]
+    [Test]
+    [Arguments("""{"look_x":0,"look_y":0,"coast":0,"keys":{},"maps":{"Main":{"hits":[[]]}}}""")]
+    [Arguments("""{"maps":7}""")]
+    [Arguments("[")]
     public async Task What_an_earlier_child_carried_is_ignored_when_it_cannot_be_read(string carried)
     {
         await using var host = Host();
@@ -475,7 +463,7 @@ public sealed class SandboxTests : IDisposable
         Assert.Contains("0.25", await Probe(host, """Console.WriteLine(game.Look.X);"""));
     }
 
-    [Fact]
+    [Test]
     public async Task A_direct_change_in_a_probe_is_reported_as_research()
     {
         await using var host = Host();
@@ -486,7 +474,7 @@ public sealed class SandboxTests : IDisposable
         Assert.True(write["probe"]!.GetValue<bool>());
     }
 
-    [Fact]
+    [Test]
     public async Task A_batch_leaves_the_child_as_one_write()
     {
         await using var host = Host();
@@ -497,7 +485,7 @@ public sealed class SandboxTests : IDisposable
         Assert.Contains("270", text);
     }
 
-    [Fact]
+    [Test]
     public async Task Each_probe_gets_a_new_process()
     {
         await using var host = Host();
@@ -506,7 +494,7 @@ public sealed class SandboxTests : IDisposable
         Assert.NotEqual(first.Trim(), second.Trim());
     }
 
-    [Fact]
+    [Test]
     public async Task A_probe_past_its_time_is_cut_off_and_its_child_killed()
     {
         await using var host = Host();
@@ -517,7 +505,7 @@ public sealed class SandboxTests : IDisposable
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20));
     }
 
-    [Fact]
+    [Test]
     public async Task The_child_cannot_read_the_users_profile()
     {
         var secret = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), $".playtest-{Guid.NewGuid():N}");
@@ -535,7 +523,7 @@ public sealed class SandboxTests : IDisposable
         }
     }
 
-    [Fact]
+    [Test]
     public async Task The_child_cannot_read_the_keys_file()
     {
         await using var host = Host();
@@ -544,7 +532,7 @@ public sealed class SandboxTests : IDisposable
         Assert.Contains("REFUSED", text);
     }
 
-    [Fact]
+    [Test]
     public async Task The_child_cannot_read_another_project_or_another_run()
     {
         var other = Path.Combine(_root, "other-run");
@@ -563,7 +551,7 @@ public sealed class SandboxTests : IDisposable
     }
 
     // In an app container Windows gives the child the container's own temporary folder whatever TEMP was set to.
-    [Fact]
+    [Test]
     public async Task A_plain_child_starts_in_work_and_has_its_temporary_folder_there()
     {
         await using var host = Host(mode: SandboxMode.Process);
@@ -577,7 +565,7 @@ public sealed class SandboxTests : IDisposable
         Assert.Contains($"TEMPORARY {Path.Combine(work, "tmp")}{Path.DirectorySeparatorChar}\r\n", said);
     }
 
-    [Fact]
+    [Test]
     public async Task The_child_writes_under_work_and_nowhere_else()
     {
         await using var host = Host();
@@ -634,7 +622,7 @@ public sealed class SandboxTests : IDisposable
         Assert.False(File.Exists(system));
     }
 
-    [Fact]
+    [Test]
     public async Task The_child_cannot_connect_out_or_to_loopback()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -658,7 +646,7 @@ public sealed class SandboxTests : IDisposable
         Assert.False(listener.Pending());
     }
 
-    [Fact]
+    [Test]
     public async Task The_child_cannot_start_another_process()
     {
         await using var host = Host();
@@ -666,7 +654,7 @@ public sealed class SandboxTests : IDisposable
         Assert.Contains("REFUSED", text);
     }
 
-    [Fact]
+    [Test]
     public async Task The_child_has_no_key_in_its_environment()
     {
         const string name = "TYPESAFE_API_KEY";
@@ -682,9 +670,9 @@ public sealed class SandboxTests : IDisposable
                     foreach (System.Collections.DictionaryEntry e in Environment.GetEnvironmentVariables())
                         Console.WriteLine($"{e.Key}={e.Value}");
                     """);
-                Assert.DoesNotContain("sk-", text);
-                Assert.DoesNotContain(name, text);
-                Assert.DoesNotContain("SOME_OTHER_THING", text);
+                Assert.DoesNotContainSubstring("sk-", text);
+                Assert.DoesNotContainSubstring(name, text);
+                Assert.DoesNotContainSubstring("SOME_OTHER_THING", text);
             }
         }
         finally
@@ -694,7 +682,7 @@ public sealed class SandboxTests : IDisposable
         }
     }
 
-    [Fact]
+    [Test]
     public async Task A_memory_hog_is_stopped_and_the_host_goes_on()
     {
         await using var host = Host(memory: 256L << 20);
@@ -709,22 +697,22 @@ public sealed class SandboxTests : IDisposable
             }
             Console.WriteLine("SURVIVED");
             """, seconds: 60);
-        Assert.DoesNotContain("SURVIVED", result.Text);
+        Assert.DoesNotContainSubstring("SURVIVED", result.Text);
         Assert.True(result.Text.Contains("OutOfMemory") || result.Text.Contains("sandbox failed"), result.Text);
         Assert.Contains("still here", await Probe(host, "\"still here\""));
     }
 
-    [Theory]
-    [InlineData("[]", true)]
-    [InlineData("not json", true)]
-    [InlineData("""{"type":"reply","id":1}""", true)]
-    [InlineData("""{"kind":"reply"}""", true)]
-    [InlineData("""{"type":"reply","id":"x"}""", true)]
-    [InlineData("""{"type":"post"}""", true)]
-    [InlineData("""{"type":"status","text":5}""", true)]
-    [InlineData("""{"type":"req","op":"pose"}""", true)]
-    [InlineData("""{"type":"decide","rid":"x","body":{}}""", true)]
-    [InlineData("""{"type":"episode","rid":1,"n":1}""", true)]
+    [Test]
+    [Arguments("[]", true)]
+    [Arguments("not json", true)]
+    [Arguments("""{"type":"reply","id":1}""", true)]
+    [Arguments("""{"kind":"reply"}""", true)]
+    [Arguments("""{"type":"reply","id":"x"}""", true)]
+    [Arguments("""{"type":"post"}""", true)]
+    [Arguments("""{"type":"status","text":5}""", true)]
+    [Arguments("""{"type":"req","op":"pose"}""", true)]
+    [Arguments("""{"type":"decide","rid":"x","body":{}}""", true)]
+    [Arguments("""{"type":"episode","rid":1,"n":1}""", true)]
     public async Task A_line_off_the_protocol_ends_the_session_and_the_brain_goes_on(string line, bool ends)
     {
         await using var host = Host();
@@ -741,7 +729,7 @@ public sealed class SandboxTests : IDisposable
         Assert.Contains("still here", await Probe(host, "\"still here\""));
     }
 
-    [Fact]
+    [Test]
     public async Task Required_runs_no_harness_code_when_the_container_cannot_be_made()
     {
         if (!OperatingSystem.IsWindows())
@@ -752,7 +740,7 @@ public sealed class SandboxTests : IDisposable
         {
             Mode = SandboxStarter.ModeFrom("required")!.Value, Say = _ => { },
         });
-        var refused = await Assert.ThrowsAsync<SandboxException>(() => host.ProbeAsync("Console.WriteLine(\"RAN\");"));
+        var refused = await Assert.ThrowsExactlyAsync<SandboxException>(() => host.ProbeAsync("Console.WriteLine(\"RAN\");"));
         Assert.Contains("container couldn't be created", refused.Message);
         Assert.False(File.Exists(Path.Combine(run, "sandbox.log")));
     }
@@ -769,9 +757,9 @@ public sealed class SandboxTests : IDisposable
         new DirectoryInfo(folder).SetAccessControl(security);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
     public async Task A_run_reports_the_sandbox_its_harness_code_ran_in_and_says_a_downgrade_once_on_stderr(bool noContainer)
     {
         if (!OperatingSystem.IsWindows())
@@ -819,9 +807,7 @@ public sealed class SandboxTests : IDisposable
         }
     }
 
-    // Before, what harness code left in work could fail the next contained child as it started, and the next revision
-    // ran in a plain child: in the same run, or in the next one given the same folder.
-    [Fact]
+    [Test]
     public async Task What_a_child_left_in_work_buys_the_next_one_no_way_out_of_the_container()
     {
         if (!OperatingSystem.IsWindows())
@@ -847,9 +833,9 @@ public sealed class SandboxTests : IDisposable
         Assert.Null(next.SandboxNote);
     }
 
-    [Theory]
-    [InlineData(SandboxMode.Contained)]
-    [InlineData(SandboxMode.Process)]
+    [Test]
+    [Arguments(SandboxMode.Contained)]
+    [Arguments(SandboxMode.Process)]
     public async Task A_child_whose_first_call_is_cancelled_does_not_outlive_it(SandboxMode mode)
     {
         var before = Children.Of(Environment.ProcessId);
@@ -858,7 +844,7 @@ public sealed class SandboxTests : IDisposable
         {
             Mode = mode, Say = _ => { },
         });
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => host.ProbeAsync("1", cancel.Token));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => host.ProbeAsync("1", cancel.Token));
         var deadline = DateTime.UtcNow.AddSeconds(10);
         var left = Children.Of(Environment.ProcessId).Except(before).ToList();
         while (left.Count > 0 && DateTime.UtcNow < deadline)
@@ -869,7 +855,7 @@ public sealed class SandboxTests : IDisposable
         Assert.Empty(left);
     }
 
-    [Fact]
+    [Test]
     public async Task Closing_the_parent_kills_the_child()
     {
         var folder = Path.Combine(_root, "held");
@@ -904,7 +890,6 @@ public sealed class SandboxTests : IDisposable
     }
 }
 
-// The moment the brain attaches to a new child is when it subscribes to the game's events.
 sealed class CancelOnAttach(IGameLink game, CancellationTokenSource cancel) : IGameLink
 {
     public ValueTask<GameAnswer> RequestAsync(string op, Action<Utf8JsonWriter>? args = null, TimeSpan? timeout = null,

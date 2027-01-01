@@ -125,24 +125,24 @@ public sealed class BridgeServerTests : IDisposable
 
     public void Dispose() => Directory.Delete(_project, true);
 
-    [Fact]
+    [Test]
     public async Task Refuses_browser_origin()
     {
         await using var server = await StartAsync();
         using var socket = new ClientWebSocket();
         socket.Options.SetRequestHeader("Origin", "https://example.invalid");
-        var refused = await Assert.ThrowsAsync<WebSocketException>(() => socket.ConnectAsync(new Uri(server.Url), default));
+        var refused = await Assert.ThrowsExactlyAsync<WebSocketException>(() => socket.ConnectAsync(new Uri(server.Url), default));
         Assert.Contains("403", refused.Message);
     }
 
-    [Fact]
+    [Test]
     public async Task Binds_loopback_only()
     {
         await using var server = await StartAsync();
         Assert.True(IPAddress.IsLoopback(IPAddress.Parse(new Uri(server.Url).Host)));
     }
 
-    [Fact]
+    [Test]
     public async Task Plugin_with_wrong_secret_gets_no_link()
     {
         await using var server = await StartAsync();
@@ -156,10 +156,10 @@ public sealed class BridgeServerTests : IDisposable
         await Send(socket, new { type = "proof", proof = Convert.ToBase64String(wrong) });
         Assert.Equal("proof", (await FakePlugin.RefusalAsync(socket)).Code);
         using var wait = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await server.NextLinkAsync(wait.Token));
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await server.NextLinkAsync(wait.Token));
     }
 
-    [Fact]
+    [Test]
     public async Task Reflected_brain_proof_is_refused()
     {
         await using var server = await StartAsync();
@@ -184,10 +184,10 @@ public sealed class BridgeServerTests : IDisposable
         Assert.True(code == refusal.Code, $"{JsonSerializer.Serialize(hello)}: {refusal.Code} ({refusal.Message})");
         Assert.Equal(WebSocketCloseStatus.PolicyViolation, refusal.Close);
         using var wait = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await server.NextLinkAsync(wait.Token));
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await server.NextLinkAsync(wait.Token));
     }
 
-    [Fact]
+    [Test]
     public async Task A_first_frame_that_is_no_hello_with_a_nonce_is_refused_as_hello()
     {
         await using var server = await StartAsync();
@@ -199,10 +199,10 @@ public sealed class BridgeServerTests : IDisposable
         await AssertRefusedAsync(server, "hello", new[] { "hello" });
     }
 
-    [Theory]
-    [InlineData(1)]
-    [InlineData(3)]
-    [InlineData(null)]
+    [Test]
+    [Arguments(1)]
+    [Arguments(3)]
+    [Arguments(null)]
     public async Task A_hello_of_another_protocol_is_refused_as_protocol_whatever_else_it_carries(int? protocol)
     {
         void Change(Dictionary<string, object?> hello)
@@ -221,7 +221,7 @@ public sealed class BridgeServerTests : IDisposable
         }));
     }
 
-    [Fact]
+    [Test]
     public async Task A_hello_without_a_valid_mac_over_its_project_is_refused_as_not_authenticated()
     {
         await using var server = await StartAsync();
@@ -233,7 +233,7 @@ public sealed class BridgeServerTests : IDisposable
         await AssertRefusedAsync(server, "not_authenticated", Hello(hello => hello["project_dir"] = _project + "2"));
     }
 
-    [Fact]
+    [Test]
     public async Task An_authenticated_hello_for_a_path_the_scope_does_not_admit_is_refused_as_project()
     {
         var other = Directory.CreateTempSubdirectory("cluewren-other").FullName;
@@ -251,7 +251,7 @@ public sealed class BridgeServerTests : IDisposable
         }
     }
 
-    [Fact]
+    [Test]
     public async Task A_selected_host_is_required_again_after_reload()
     {
         await using var server = await BridgeServer.StartAsync(Secret, ProjectScope.Related(_project), requiredHost: "editor");
@@ -269,7 +269,7 @@ public sealed class BridgeServerTests : IDisposable
         Assert.Equal(first.Session, second.Session);
     }
 
-    [Fact]
+    [Test]
     public async Task A_resume_of_a_session_of_another_engine_is_refused_as_resume()
     {
         await using var server = await StartAsync();
@@ -287,7 +287,7 @@ public sealed class BridgeServerTests : IDisposable
         Assert.Equal(first.Session, second.Session);
     }
 
-    [Fact]
+    [Test]
     public async Task The_welcome_carries_the_brains_version_and_no_features()
     {
         await using var server = await StartAsync();
@@ -302,7 +302,7 @@ public sealed class BridgeServerTests : IDisposable
         Assert.False(root.TryGetProperty("features", out _));
     }
 
-    [Fact]
+    [Test]
     public async Task Once_an_editor_is_expected_only_its_project_is_admitted_of_those_the_first_scope_took()
     {
         var games = Directory.CreateTempSubdirectory("cluewren-games").FullName;
@@ -334,7 +334,7 @@ public sealed class BridgeServerTests : IDisposable
         }
     }
 
-    [Fact]
+    [Test]
     public async Task Request_gets_its_answer()
     {
         await using var server = await StartAsync();
@@ -347,7 +347,7 @@ public sealed class BridgeServerTests : IDisposable
         Assert.Equal(1.5, answer.GameTime);
     }
 
-    [Fact]
+    [Test]
     public async Task An_answer_survives_the_frames_after_it()
     {
         await using var server = await StartAsync();
@@ -363,7 +363,7 @@ public sealed class BridgeServerTests : IDisposable
         Assert.Equal(2222, later.Result.GetProperty("yaw").GetInt32());
     }
 
-    [Fact]
+    [Test]
     public async Task Error_answer_raises_game_exception()
     {
         await using var server = await StartAsync();
@@ -379,11 +379,11 @@ public sealed class BridgeServerTests : IDisposable
             ["status"] = 409,
             ["error"] = "no player",
         });
-        var failed = await Assert.ThrowsAsync<GameException>(() => asked);
+        var failed = await Assert.ThrowsExactlyAsync<GameException>(() => asked);
         Assert.Equal(409, failed.Status);
     }
 
-    [Fact]
+    [Test]
     public async Task Disconnect_fails_waiting_requests()
     {
         await using var server = await StartAsync();
@@ -391,10 +391,10 @@ public sealed class BridgeServerTests : IDisposable
         var link = await server.NextLinkAsync();
         var asked = link.RequestAsync("pose");
         await plugin.Socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "bye", default);
-        await Assert.ThrowsAsync<GameDisconnectedException>(() => asked);
+        await Assert.ThrowsExactlyAsync<GameDisconnectedException>(() => asked);
     }
 
-    [Fact]
+    [Test]
     public async Task Script_reload_keeps_the_session_and_its_requests()
     {
         await using var server = await StartAsync();
@@ -414,10 +414,10 @@ public sealed class BridgeServerTests : IDisposable
         Assert.Equal(first.Session, link.Hello.GetProperty("resume").GetString());
     }
 
-    [Theory]
-    [InlineData("active")]
-    [InlineData("suspended-again")]
-    [InlineData("expired")]
+    [Test]
+    [Arguments("active")]
+    [Arguments("suspended-again")]
+    [Arguments("expired")]
     public async Task A_delayed_resume_cannot_replace_a_new_generation_or_revive_an_expired_session(string state)
     {
         bool expire = state == "expired";
@@ -479,7 +479,7 @@ public sealed class BridgeServerTests : IDisposable
         }
     }
 
-    [Fact]
+    [Test]
     public async Task A_reload_that_loses_its_close_frame_keeps_the_session()
     {
         await using var server = await StartAsync();
@@ -495,7 +495,7 @@ public sealed class BridgeServerTests : IDisposable
         Assert.Equal(2, answer.Result.GetProperty("yaw").GetInt32());
     }
 
-    [Fact]
+    [Test]
     public async Task A_request_cancelled_before_dispatch_never_reaches_the_game()
     {
         await using var server = await StartAsync();
@@ -503,19 +503,19 @@ public sealed class BridgeServerTests : IDisposable
         var link = await server.NextLinkAsync();
         using var stopped = new CancellationTokenSource();
         stopped.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => link.RequestAsync("cancelled", ct: stopped.Token));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => link.RequestWithinAsync("cancelled", ct: stopped.Token));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => link.RequestAsync("cancelled", ct: stopped.Token));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => link.RequestWithinAsync("cancelled", ct: stopped.Token));
         link.Post("keep");
         using var next = await plugin.ReceiveAsync();
         Assert.Equal("keep", next.RootElement.GetProperty("op").GetString());
         Assert.Equal(1, next.RootElement.GetProperty("id").GetInt64());
     }
 
-    [Theory]
-    [InlineData("success", 0)]
-    [InlineData("error", 0)]
-    [InlineData("late", 0)]
-    [InlineData("success", 1)]
+    [Test]
+    [Arguments("success", 0)]
+    [Arguments("error", 0)]
+    [Arguments("late", 0)]
+    [Arguments("success", 1)]
     public async Task A_resume_cannot_go_back_before_a_response(string reply, long received)
     {
         await using var server = await StartAsync();
@@ -527,11 +527,11 @@ public sealed class BridgeServerTests : IDisposable
         if (reply == "late")
         {
             cancelled.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => firstAnswer);
+            await Assert.ThrowsAsync<OperationCanceledException>(() => firstAnswer);
         }
         await first.SendAsync(new { type = "response", id = 1, ok = reply != "error", result = new { } });
         if (reply == "error")
-            await Assert.ThrowsAsync<GameException>(() => firstAnswer);
+            await Assert.ThrowsExactlyAsync<GameException>(() => firstAnswer);
         if (reply == "success")
             (await firstAnswer).Dispose();
 
@@ -544,7 +544,7 @@ public sealed class BridgeServerTests : IDisposable
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             var closed = await resumed.Socket.ReceiveAsync(new byte[1024], limit.Token);
             Assert.Equal(WebSocketMessageType.Close, closed.MessageType);
-            await Assert.ThrowsAsync<GameDisconnectedException>(() => secondAnswer.WaitAsync(limit.Token));
+            await Assert.ThrowsExactlyAsync<GameDisconnectedException>(() => secondAnswer.WaitAsync(limit.Token));
             return;
         }
         Assert.Equal(2, await NextIdAsync(resumed));
@@ -555,10 +555,10 @@ public sealed class BridgeServerTests : IDisposable
             await Task.Delay(5, drained.Token);
     }
 
-    [Theory]
-    [InlineData(null)]
-    [InlineData(-1L)]
-    [InlineData(2L)]
+    [Test]
+    [Arguments(null)]
+    [Arguments(-1L)]
+    [Arguments(2L)]
     public async Task A_resume_without_a_valid_position_cannot_silently_discard_a_request(long? received)
     {
         await using var server = await StartAsync();
@@ -568,19 +568,19 @@ public sealed class BridgeServerTests : IDisposable
         using var frame = await first.ReceiveAsync();
         await first.Socket.CloseOutputAsync((WebSocketCloseStatus)1012, "reload", default);
         await using var invalid = await ResumeAsync(server.Url, first.Session, _project, received);
-        await Assert.ThrowsAsync<GameDisconnectedException>(() => pending.WaitAsync(TimeSpan.FromSeconds(3)));
+        await Assert.ThrowsExactlyAsync<GameDisconnectedException>(() => pending.WaitAsync(TimeSpan.FromSeconds(3)));
     }
 
-    [Theory]
-    [InlineData("type")]
-    [InlineData("absent")]
-    [InlineData("text-id")]
-    [InlineData("negative")]
-    [InlineData("ahead")]
-    [InlineData("escape")]
-    [InlineData("cancelled-handler")]
-    [InlineData("oversized")]
-    [InlineData("handler")]
+    [Test]
+    [Arguments("type")]
+    [Arguments("absent")]
+    [Arguments("text-id")]
+    [Arguments("negative")]
+    [Arguments("ahead")]
+    [Arguments("escape")]
+    [Arguments("cancelled-handler")]
+    [Arguments("oversized")]
+    [Arguments("handler")]
     public async Task A_failed_receiver_cannot_leave_a_waiting_request_on_an_unowned_link(string source)
     {
         await using var server = await StartAsync();
@@ -613,10 +613,10 @@ public sealed class BridgeServerTests : IDisposable
                 WebSocketMessageType.Text, true, default);
         else
             await plugin.SendAsync(new { type = 42 });
-        await Assert.ThrowsAsync<GameDisconnectedException>(() => request.WaitAsync(TimeSpan.FromSeconds(3)));
+        await Assert.ThrowsExactlyAsync<GameDisconnectedException>(() => request.WaitAsync(TimeSpan.FromSeconds(3)));
     }
 
-    [Fact]
+    [Test]
     public async Task Link_closes_when_the_plugin_never_comes_back()
     {
         await using var server = await StartAsync(TimeSpan.FromMilliseconds(100));
@@ -625,33 +625,41 @@ public sealed class BridgeServerTests : IDisposable
         var asked = link.RequestAsync("pose");
         await plugin.Socket.CloseOutputAsync((WebSocketCloseStatus)1012, "reload", default);
         await plugin.DisposeAsync();
-        await Assert.ThrowsAsync<GameDisconnectedException>(() => asked);
+        await Assert.ThrowsExactlyAsync<GameDisconnectedException>(() => asked);
     }
 
     static readonly string Megabyte = new('x', 1 << 20);
 
-    // Before: what waited to be sent had no limit, so posts piled up for as long as the plugin didn't read.
-    [Fact]
+    [Test]
     public async Task A_plugin_that_does_not_read_leaves_a_bounded_queue_on_the_link()
     {
         await using var server = await StartAsync();
         await using var plugin = await FakePlugin.ConnectAsync(server.Url, Secret, _project);
         var link = await server.NextLinkAsync();
-        var refused = false;
-        for (var i = 0; i < 64 && !refused; i++)
-            refused = !link.TryPost("note", json => json.WriteString("text", Megabyte));
-        Assert.True(refused);
+        var (posted, refusalsInARow) = (0, 0);
+        while (refusalsInARow < 10)
+        {
+            if (link.TryPost("note", json => json.WriteString("text", Megabyte)))
+            {
+                Assert.True(++posted < 64);
+                refusalsInARow = 0;
+            }
+            else
+            {
+                refusalsInARow++;
+                await Task.Delay(20);
+            }
+        }
         Assert.InRange(link.QueuedBytes, 1, 16 * 1024 * 1024);
         var queued = link.QueuedBytes;
-        await Assert.ThrowsAsync<GameDisconnectedException>(
+        await Assert.ThrowsExactlyAsync<GameDisconnectedException>(
             () => link.RequestWithinAsync("note", json => json.WriteString("text", Megabyte)).WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.Equal(queued, link.QueuedBytes);
         link.Post("release_all");
         Assert.True(link.QueuedBytes > queued);
     }
 
-    // Before: frames pushed out of the replay window were lost silently and the resumed session went on with the gap.
-    [Fact]
+    [Test]
     public async Task A_resume_that_needs_requests_no_longer_kept_is_refused_and_the_link_closes()
     {
         await using var server = await StartAsync();
@@ -694,11 +702,9 @@ public sealed class BridgeServerTests : IDisposable
         return frame.RootElement.GetProperty("id").GetInt64();
     }
 
-    // Before: a resume cut off a second time put what was still waiting for replay ahead of what had gone out, so the
-    // plugin got requests out of order, and one it had named as received could be sent again.
-    [Theory]
-    [InlineData(1)]
-    [InlineData(6)]
+    [Test]
+    [Arguments(1)]
+    [Arguments(6)]
     public async Task A_resume_cut_off_again_keeps_the_order_and_skips_what_the_plugin_has(int received)
     {
         await using var server = await StartAsync();

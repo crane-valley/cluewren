@@ -51,7 +51,7 @@ public sealed class RegressionChildTests : IDisposable
         return TestChild.Start(project, trial, id, 1, junit, ct);
     }
 
-    [WindowsFact]
+    [Test, RequiresWindows]
     public async Task An_idle_diagnostic_pipe_leaves_the_last_worker_for_the_child_protocol()
     {
         var (project, folder, id) = Prepare(Source);
@@ -78,7 +78,7 @@ public sealed class RegressionChildTests : IDisposable
     }
 
     [SupportedOSPlatform("windows")]
-    [WindowsFact]
+    [Test, RequiresWindows]
     public async Task An_isolated_child_describes_before_the_game_is_started()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -95,11 +95,11 @@ public sealed class RegressionChildTests : IDisposable
     }
 
     [SupportedOSPlatform("windows")]
-    [WindowsTheory]
-    [InlineData("public sealed class Second : RegressionHarness { public override string StartMap { get; set; } = \"\"; public override TestDefinition Describe() => null!; public override CheckState Check(string id, TestSample sample) => CheckState.Met; }")]
-    [InlineData("invalid C#")]
-    [InlineData("#r \"other.dll\"")]
-    [InlineData("#load \"other.cs\"")]
+    [Test, RequiresWindows]
+    [Arguments("public sealed class Second : RegressionHarness { public override string StartMap { get; set; } = \"\"; public override TestDefinition Describe() => null!; public override CheckState Check(string id, TestSample sample) => CheckState.Met; }")]
+    [Arguments("invalid C#")]
+    [Arguments("#r \"other.dll\"")]
+    [Arguments("#load \"other.cs\"")]
     public async Task Only_a_typed_failure_followed_by_an_orderly_exit_is_recoverable(string invalid)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -112,7 +112,7 @@ public sealed class RegressionChildTests : IDisposable
     }
 
     [SupportedOSPlatform("windows")]
-    [WindowsFact]
+    [Test, RequiresWindows]
     public async Task An_oversized_description_can_still_be_torn_down()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -128,37 +128,37 @@ public sealed class RegressionChildTests : IDisposable
     }
 
     [SupportedOSPlatform("windows")]
-    [WindowsFact]
+    [Test, RequiresWindows]
     public async Task Cancelling_a_reply_leaves_the_child_available_for_bounded_cleanup()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         using var child = Start(Source, deadline.Token);
         Assert.Equal("describe", (await child.Receive(deadline.Token)).Kind);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+        await Assert.ThrowsAsync<OperationCanceledException>(
             () => child.Reply(1, null, new CancellationToken(canceled: true)));
         Assert.True(child.AwaitingReply);
         Assert.True((await child.Finish(deadline.Token)).CleanupOk);
     }
 
-    [Fact]
+    [Test]
     public void The_play_image_keeps_its_original_runtime_dependencies()
     {
         var play = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Cluewren.Child.deps.json"));
         var test = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Cluewren.TestChild.deps.json"));
-        Assert.DoesNotContain("Microsoft.CodeAnalysis", play);
-        Assert.DoesNotContain("Cluewren.TestChild", play);
+        Assert.DoesNotContainSubstring("Microsoft.CodeAnalysis", play);
+        Assert.DoesNotContainSubstring("Cluewren.TestChild", play);
         Assert.Contains("Microsoft.CodeAnalysis.CSharp", test);
     }
 
     [SupportedOSPlatform("windows")]
-    [WindowsTheory]
-    [InlineData("Assets", FileSystemRights.WriteData)]
-    [InlineData("Assets/long", FileSystemRights.ReadData)]
-    [InlineData("Assets/many", FileSystemRights.ReadData)]
-    [InlineData("CluewrenTests", FileSystemRights.ReadData)]
-    [InlineData(".cluewren/runs", FileSystemRights.DeleteSubdirectoriesAndFiles)]
-    [InlineData(".cluewren/memory", FileSystemRights.ReadData)]
-    [InlineData("junit", FileSystemRights.CreateFiles)]
+    [Test, RequiresWindows]
+    [Arguments("Assets", FileSystemRights.WriteData)]
+    [Arguments("Assets/long", FileSystemRights.ReadData)]
+    [Arguments("Assets/many", FileSystemRights.ReadData)]
+    [Arguments("CluewrenTests", FileSystemRights.ReadData)]
+    [Arguments(".cluewren/runs", FileSystemRights.DeleteSubdirectoriesAndFiles)]
+    [Arguments(".cluewren/memory", FileSystemRights.ReadData)]
+    [Arguments("junit", FileSystemRights.CreateFiles)]
     public void A_broad_package_grant_blocks_execution_even_if_the_xml_does_not_exist(string name, FileSystemRights right)
     {
         var path = name == "junit" ? Path.Combine(_root, name) : Path.Combine(_root, "game", name);
@@ -177,7 +177,7 @@ public sealed class RegressionChildTests : IDisposable
         acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier("S-1-15-2-1"), right, AccessControlType.Allow));
         info.SetAccessControl(acl);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        var error = Assert.Throws<TestError>(() =>
+        var error = Assert.ThrowsExactly<TestError>(() =>
         {
             using var child = Start(Source, timeout.Token, name == "junit" ? path : null);
         });
@@ -186,11 +186,11 @@ public sealed class RegressionChildTests : IDisposable
     }
 
     [SupportedOSPlatform("windows")]
-    [WindowsTheory]
-    [InlineData("junit", InheritanceFlags.ObjectInherit, PropagationFlags.InheritOnly)]
-    [InlineData("junit", InheritanceFlags.ContainerInherit, PropagationFlags.InheritOnly)]
-    [InlineData(".cluewren/runs", InheritanceFlags.ObjectInherit, PropagationFlags.InheritOnly | PropagationFlags.NoPropagateInherit)]
-    [InlineData("Assets", InheritanceFlags.ObjectInherit | InheritanceFlags.ContainerInherit, PropagationFlags.InheritOnly)]
+    [Test, RequiresWindows]
+    [Arguments("junit", InheritanceFlags.ObjectInherit, PropagationFlags.InheritOnly)]
+    [Arguments("junit", InheritanceFlags.ContainerInherit, PropagationFlags.InheritOnly)]
+    [Arguments(".cluewren/runs", InheritanceFlags.ObjectInherit, PropagationFlags.InheritOnly | PropagationFlags.NoPropagateInherit)]
+    [Arguments("Assets", InheritanceFlags.ObjectInherit | InheritanceFlags.ContainerInherit, PropagationFlags.InheritOnly)]
     public void Future_children_of_protected_directories_cannot_inherit_package_access(
         string name, InheritanceFlags inheritance, PropagationFlags propagation)
     {
@@ -201,7 +201,7 @@ public sealed class RegressionChildTests : IDisposable
             FileSystemRights.ReadData, inheritance, propagation, AccessControlType.Allow));
         info.SetAccessControl(acl);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        var error = Assert.Throws<TestError>(() =>
+        var error = Assert.ThrowsExactly<TestError>(() =>
         {
             using var child = Start(Source, timeout.Token, name == "junit" ? path : null);
         });
@@ -211,7 +211,7 @@ public sealed class RegressionChildTests : IDisposable
     }
 
     [SupportedOSPlatform("windows")]
-    [WindowsFact]
+    [Test, RequiresWindows]
     public void Reclaiming_abandoned_profiles_never_takes_a_live_claim_or_adds_one_to_a_report()
     {
         using var runs = new LocalFolder(_root);
