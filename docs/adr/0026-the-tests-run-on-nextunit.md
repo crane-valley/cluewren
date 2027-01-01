@@ -15,7 +15,7 @@ that share it, a run of one class and more of xUnit's assertions. NextUnit 4.3.0
 
 ## Decision
 
-The test project references NextUnit 4.3.0 and no other test package. global.json selects
+The test project references NextUnit 4.4.0 and no other test package. global.json selects
 Microsoft.Testing.Platform, which NextUnit runs on, for `dotnet test`.
 
 - A test that measures time or processors, or that starts sandboxed children, is
@@ -35,8 +35,7 @@ coverlet.collector is gone too. It is a VSTest collector, and nothing read its o
 `dotnet test` takes the project as an option: `dotnet test --project tests/Cluewren.Tests`.
 One class runs with `dotnet run --project tests/Cluewren.Tests -- --test-class SandboxLimitTests`.
 
-NextUnit compares the elements of a sequence with their own equality, so two arrays inside
-a sequence are equal only when they are the same array. A test that compares lists of
-pictures compares their hex text.
+Since 4.4.0, NextUnit compares arrays inside a sequence by their elements. A test therefore
+compares two lists of pictures directly.
 
 A gap found here is fixed in NextUnit, not worked around in this repository.
