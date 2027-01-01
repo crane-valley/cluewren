@@ -49,6 +49,8 @@ public static partial class Control
     // Every walk in tests/Cluewren.Bench plans within this in one tick, so spreading longer plans leaves those walks as
     // they were.
     const int PlanSteps = 20000;
+    const double DropClearance = 150.0;
+    const double EdgeTurnTolerance = 5.0;
 
     readonly record struct PendingPlan(NavMap.Planning Planning, List<Vec>? Old, bool MovedGoal, Vec At, Vec Goal, double Feet,
         double Since, bool Forgot);
@@ -540,6 +542,30 @@ public static partial class Control
 
     static object Rounded(IEnumerable<Vec>? path) => (path ?? []).Select(q => q.Rounded()).ToList();
 
+    static SonarWay? DropInArc(List<SonarWay> ways, double heading, double halfAngle, double maxDrop)
+    {
+        foreach (var way in ways)
+            if (DeepDrop(way, maxDrop) && ClearOr(way, 1e9) < DropClearance
+                && Math.Abs(Geom.Wrap(way.Turn - heading)) < halfAngle)
+                return way;
+        return null;
+    }
+
+    static double? ClearHeading(List<SonarWay> ways, double heading, double maxDrop)
+    {
+        double? best = null;
+        var closest = double.PositiveInfinity;
+        foreach (var way in ways)
+        {
+            var off = Math.Abs(Geom.Wrap(way.Turn - heading));
+            if (off >= closest || !way.HasClear || way.Clear < DropClearance)
+                continue;
+            if (DropInArc(ways, way.Turn, 2 * EdgeTurnTolerance, maxDrop) is null)
+                (best, closest) = (way.Turn, off);
+        }
+        return best;
+    }
+
     static async Task<Result> WalkOn(Game game, Target target, double within, double timeout, WalkStyle style,
         bool settle, CancellationToken ct)
     {
@@ -561,7 +587,6 @@ public static partial class Control
         PendingPlan? planning = null;
         List<SonarWay> ways = [];
         var waysYaw = 0.0;
-        var blind = false;
         (double Time, double Yaw)? turningSince = null;
         (double Yaw, double Degrees, int Ticks)? turnSent = null;
         var turnedBackAt = -1e9;
@@ -666,8 +691,7 @@ public static partial class Control
                         else
                             turnedBackAt = now;
                     }
-                    blind = path is null;
-                    path = blind ? [goal] : [.. path!];
+                    path = path is null ? [goal] : [.. path];
                 }
                 else if (path is null)
                 {
@@ -685,6 +709,17 @@ public static partial class Control
                     path.RemoveAt(0);
                 var aim = path.Count == 1 ? goal : path[0];
                 var steer = Geom.Bearing(at, p.Yaw, aim);
+                var turnLimit = aim.Dist2d(at) > 3 * within + 150 ? 50.0 : 20.0;
+                var bearing = p.Yaw + steer - waysYaw;
+                if (avoidDrops && DropInArc(ways, bearing, 360.0 / SonarRing + EdgeTurnTolerance, maxDrop) is { } edge)
+                {
+                    // A waypoint between a clear ray and a drop can cut the corner before the next scan.
+                    if (ClearHeading(ways, bearing, maxDrop) is not { } clear)
+                        return new Result(false, $"a drop of {(edge.Drop is { } drop ? Fmt.G(drop) : "unknown depth")} ahead",
+                            D(("distance", Fmt.Round(d)), ("replans", replans)));
+                    steer = Geom.Wrap(waysYaw + clear - p.Yaw);
+                    turnLimit = EdgeTurnTolerance;
+                }
                 var onWay = 0.0;
                 if (turnSent is { } turn)
                 {
@@ -692,28 +727,10 @@ public static partial class Control
                     if (turn.Ticks < 4 && Math.Abs(shown) < 0.9 * Math.Abs(turn.Degrees))
                         onWay = turn.Degrees - shown;
                 }
-                var (r, _) = await FlickToward(game, steer - onWay, lookLevel ? -p.Pitch : 0.0, ct);
+                var (r, _) = await FlickToward(game, Geom.Wrap(steer - onWay), lookLevel ? -p.Pitch : 0.0, ct);
                 var ticks = turnSent is { } sentBefore && onWay != 0 ? sentBefore.Ticks + 1 : 0;
                 turnSent = Math.Abs(onWay + r) >= 1.0 ? (p.Yaw, onWay + r, ticks) : null;
-                var walking = Math.Abs(steer) < (aim.Dist2d(at) > 3 * within + 150 ? 50 : 20);
-                if (walking && avoidDrops && ways.Count > 0)
-                {
-                    var ahead = ways[0];
-                    var closest = double.MaxValue;
-                    foreach (var way in ways)
-                    {
-                        var off = Math.Abs(Geom.Wrap(waysYaw + way.Turn - p.Yaw - steer));
-                        if (off < closest)
-                            (ahead, closest) = (way, off);
-                    }
-                    if (DeepDrop(ahead, maxDrop) && ClearOr(ahead, 1e9) < 80)
-                    {
-                        if (blind)
-                            return new Result(false, $"a drop of {(ahead.Drop is { } drop ? Fmt.G(drop) : "unknown depth")} ahead",
-                                D(("distance", Fmt.Round(d)), ("replans", replans)));
-                        walking = false;
-                    }
-                }
+                var walking = Math.Abs(steer) < turnLimit;
                 if (walking)
                 {
                     game.Hold(fwd);
@@ -749,9 +766,7 @@ public static partial class Control
                         return new Result(false, "stuck",
                             D(("distance", Fmt.Round(d)), ("replans", replans), ("way", Rounded(path))));
                     nav.BlockAhead(at, Geom.Wrap(p.Yaw + steer), now, feet);
-                    var edge = avoidDrops && ways.Any(way => DeepDrop(way, maxDrop) && ClearOr(way, 1e9) < 150
-                        && Math.Abs(Geom.Wrap(waysYaw + way.Turn - p.Yaw - steer)) < 45);
-                    if (jumpWhenStuck && !edge)
+                    if (jumpWhenStuck && (!avoidDrops || DropInArc(ways, p.Yaw + steer - waysYaw, 45, maxDrop) is null))
                     {
                         game.Press(game.Keys["jump"]);
                         await Wait(game, 0.3, ct);
