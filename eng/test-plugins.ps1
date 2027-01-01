@@ -61,40 +61,37 @@ function Invoke-Tool([string] $file, [string] $arguments, [switch] $Quiet, [stri
     }
 }
 
-function New-Result([int] $passed, [int] $failed, [string[]] $problems, [string[]] $files) {
+function New-Result([int] $passed, [int] $failed, [string[]] $problems, [string[]] $files, [int] $skipped = 0) {
     [pscustomobject] @{
         Status   = if ($problems.Count -eq 0 -and $failed -eq 0 -and $passed -gt 0) { 'PASSED' } else { 'FAILED' }
         Passed   = $passed
         Failed   = $failed
+        Skipped  = $skipped
         Problems = @($problems)
         Files    = @($files)
     }
 }
 
+function Read-EngineReport([string] $engine, [string] $path, [int] $code, [string[]] $files, [string[]] $problems = @()) {
+    $name = Split-Path -Leaf $path
+    if ($code -ne 0) { $problems += "${name}: exit code $code" }
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        return New-Result 0 0 ($problems + "missing $name") $files
+    }
+    try {
+        $data = [IO.File]::ReadAllText($path)
+        $result = & (Join-Path $PSScriptRoot 'read-plugin-report.ps1') -Engine $engine -Report $data
+    } catch {
+        return New-Result 0 0 ($problems + "${name}: $_") $files
+    }
+    foreach ($problem in $result.Problems) { $problems += "${name}: $problem" }
+    New-Result $result.Passed $result.Failed $problems $files $result.Skipped
+}
+
 function Invoke-GodotTest([string] $test, [string] $game, [string] $log, [string] $options = '') {
     $display = if ($Windowed) { '' } else { '--headless ' }
     $code = Invoke-Tool $Godot "$display$game --log-file `"$log`" -s res://tests/$test$options" -In (Split-Path -Parent $log)
-    $lines = if (Test-Path -LiteralPath $log -PathType Leaf) { @(Get-Content -LiteralPath $log) } else { @() }
-    $problems = [System.Collections.Generic.List[string]]::new()
-    if ($code -ne 0) {
-        $problems.Add("${test}: exit code $code")
-    }
-    # A script error stops only the check it is in, and rc_test.gd still exits 0, so it must be counted here.
-    $errors = @($lines | Where-Object { $_ -match '^(SCRIPT |USER )?ERROR:' })
-    if ($errors.Count -gt 0) {
-        $problems.Add("${test}: $($errors.Count) error lines")
-    }
-    $summary = @($lines | Where-Object { $_ -match '^\d+ passed, \d+ failed$' })
-    $passed = 0
-    $failed = 0
-    if ($summary.Count -eq 1 -and $summary[0] -match '^(\d+) passed, (\d+) failed$') {
-        $passed = [int] $Matches[1]
-        $failed = [int] $Matches[2]
-    }
-    else {
-        $problems.Add("${test}: $($summary.Count) summary lines, not 1")
-    }
-    New-Result $passed $failed $problems @($log)
+    Read-EngineReport Godot $log $code @($log)
 }
 
 function Test-Godot([string] $folder) {
@@ -153,28 +150,11 @@ function Test-Unity([string] $folder) {
     $batch = if ($Windowed) { '' } else { '-batchmode ' }
     $code = Invoke-Tool $editor ("$batch-projectPath `"$project`" -runTests -testPlatform EditMode " +
         "-assemblyNames Cluewren.Tests -testResults `"$results`" -logFile `"$log`"")
-    $problems = [System.Collections.Generic.List[string]]::new()
-    if ($code -ne 0) {
-        $problems.Add("exit code $code")
-    }
+    $problems = @()
     if (-not (Select-String -LiteralPath $settings -Pattern '^\s*activeInputHandler: 2\s*$' -Quiet)) {
-        $problems.Add("$settings no longer has activeInputHandler: 2")
+        $problems += "$settings no longer has activeInputHandler: 2"
     }
-    $passed = 0
-    $failed = 0
-    if (Test-Path -LiteralPath $results -PathType Leaf) {
-        [xml] $xml = Get-Content -LiteralPath $results -Raw
-        $run = $xml.SelectSingleNode('/test-run')
-        $passed = [int] $run.GetAttribute('passed')
-        $failed = [int] $run.GetAttribute('failed')
-        foreach ($case in $xml.SelectNodes('//test-case[@result="Failed"]')) {
-            Write-Host "FAIL $($case.GetAttribute('fullname'))"
-        }
-    }
-    else {
-        $problems.Add('no results file')
-    }
-    New-Result $passed $failed $problems @($results, $log)
+    Read-EngineReport Unity $results $code @($results, $log) $problems
 }
 
 function Test-Unreal([string] $folder) {
@@ -248,25 +228,8 @@ IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl, CluewrenTests, "CluewrenTe
     $code = Invoke-Tool $editor ("`"$uproject`" -ExecCmds=`"Automation RunTests $tests;Quit`" " +
         "-TestExit=`"Automation Test Queue Empty`" -ReportExportPath=`"$report`" -abslog=`"$log`" " +
         "-unattended$rhi -nosplash -nosound -nop4") -Quiet
-    $problems = [System.Collections.Generic.List[string]]::new()
-    if ($code -ne 0) {
-        $problems.Add("exit code $code")
-    }
-    $passed = 0
-    $failed = 0
     $index = Join-Path $report 'index.json'
-    if (Test-Path -LiteralPath $index -PathType Leaf) {
-        $json = Get-Content -LiteralPath $index -Raw | ConvertFrom-Json
-        $passed = $json.succeeded + $json.succeededWithWarnings
-        $failed = $json.failed + $json.notRun
-        foreach ($test in @($json.tests | Where-Object { $_.state -ne 'Success' })) {
-            Write-Host "FAIL $($test.fullTestPath) ($($test.state))"
-        }
-    }
-    else {
-        $problems.Add('no report')
-    }
-    New-Result $passed $failed $problems @($index, $log, $buildLog)
+    Read-EngineReport Unreal $index $code @($index, $log, $buildLog)
 }
 
 function Remove-PassedProject {
@@ -324,7 +287,7 @@ $lines = foreach ($name in 'Godot', 'Unity', 'Unreal') {
         Remove-PassedProject $project
     }
     $files = @($result.Files | Where-Object { Test-Path -LiteralPath $_ })
-    $line = "${name}: $($result.Status), $($result.Passed) passed, $($result.Failed) failed, in $took"
+    $line = "${name}: $($result.Status), $($result.Passed) passed, $($result.Failed) failed, $($result.Skipped) skipped, in $took"
     if ($result.Problems.Count -gt 0) {
         $line += "; $($result.Problems -join '; ')"
     }
