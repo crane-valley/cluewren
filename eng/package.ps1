@@ -120,6 +120,7 @@ try {
     New-Zip $windows (@(Get-Folder $app '') + @($notices) + @($worker)) $stamp
     $install = Join-Path $stage 'unpacked'
     [IO.Compression.ZipFile]::ExtractToDirectory($windows, $install)
+    & (Join-Path $PSScriptRoot 'test-packaged-mcp.ps1') -InstallDirectory $install
     & (Join-Path $PSScriptRoot 'test-regression-reports.ps1') -InstallDirectory $install `
         -OutputDirectory (Join-Path $stage 'regression-reports')
 

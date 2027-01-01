@@ -69,7 +69,7 @@ jobs:
       - name: Check the user-facing documents
         shell: pwsh
         run: ./eng/check-docs.ps1
-      - name: Package and check the extracted Windows worker
+      - name: Package and check the extracted MCP server and Windows worker
         shell: pwsh
         run: ./eng/package.ps1 -OutputDirectory "$env:RUNNER_TEMP/assets"
 
