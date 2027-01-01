@@ -158,6 +158,14 @@ For example, a player sees the chest open and hears the reward sound, yet the do
 
 Set `$brokenReport` and `$fixedReport` to the absolute paths of the two `results.json` files. The comparison prints the expectation, attempt counts and changed compilation inputs. It rejects changes to test inputs, hook code or getter code. If you cannot reproduce the failure or rerun the fix, keep the draft outside the active manifest and label it unverified.
 
+If you run other cases alongside the failing case, use the same cases in the same order with the same repeat count on both builds. Add `-WithPassingCases` to check that every other case passes on every attempt in both reports.
+
+```powershell
+./eng/compare-regression-check.ps1 -Case chest-exit -WithPassingCases -Before $brokenReport -After $fixedReport
+```
+
+For example, if you run `local-copy` and `chest-exit` twice on each build, the comparison reports two failures and two passes for `chest-exit`. An inconclusive or failed `local-copy` prevents the comparison.
+
 ## Connect a game to the checks
 
 Use the [example profile](../examples/UnityRegression/Assets/Editor) as a starting point. Keep it in an Editor-only assembly referencing `Cluewren.Editor`. Keep your normal input path in the game. Build the following contract into your project.
