@@ -36,7 +36,10 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
     };
 
     static readonly TimeSpan StopPatience = TimeSpan.FromSeconds(15);
-    static readonly ToolResult HostBusy = ToolResult.Say("""{"status":"busy"}""");
+    static readonly TimeSpan UnclaimedPatience = TimeSpan.FromMinutes(5);
+    static readonly ToolResult HostBusy =
+        ToolResult.Say(HostStatus.Describe("busy", "This server has a playtest or a call in progress. Finish it first.").ToJsonString());
+    static readonly ToolResult Unanswered = ToolResult.Say("");
 
     static readonly (string Name, string Description, string Schema)[] Tools =
     [
@@ -100,14 +103,17 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
         ("host_status",
             "Check once for a matching editor or built game without connecting or starting a run. Use the same project "
             + "(full local folder path) and host (editor or game) as start_run. Returns advertised, missing, ambiguous, "
-            + "incompatible or busy. An announcement does not reserve the host.",
+            + "incompatible or busy, with the next step unless it is advertised. An announcement does not reserve the host.",
             """{"type":"object","properties":{"project":{"type":"string"},"host":{"type":"string","enum":["editor","game"]}},"required":[],"additionalProperties":false}"""),
     ];
 
     static readonly Dictionary<string, JsonObject> ModernInputs = Tools.ToDictionary(tool => tool.Name,
         tool => ModernInput(tool.Name, tool.Schema));
 
-    sealed record Pending(Task<ToolResult> Task, string Tool, DateTimeOffset Since, string? Handle);
+    sealed record Pending(Task<ToolResult> Task, string Tool, DateTimeOffset Since, string? Handle, CancellationTokenSource Dropped)
+    {
+        public DateTimeOffset? HandleSent { get; set; }
+    }
 
     readonly SemaphoreSlim _send = new(1, 1);
     readonly object _gate = new();
@@ -115,6 +121,7 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
     readonly SemaphoreSlim _runLock = new(1, 1);
     Pending? _pending;
     string? _pendingRequest;
+    Task _clearing = Task.CompletedTask;
     string _client = "an MCP client";
     BridgeServer? _bridge;
     (string Path, Invite Sent)? _invite;
@@ -297,8 +304,8 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
             if (version == "2.0" && method == "notifications/cancelled" && message["params"] is JsonObject notification
                 && notification["requestId"]?.ToJsonString() is { } cancelled)
                 lock (_gate)
-                    if (_pending is { } going && !going.Task.IsCompleted && _pendingRequest == cancelled && Stoppable(going.Tool))
-                        _run?.StopPlaying();
+                    if (_pending is { } going && _pendingRequest == cancelled)
+                        Cancel(going);
             return;
         }
         var id = RequestId(requestId);
@@ -381,6 +388,8 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
                 {
                     answer = ToolResult.Say($"Cluewren failed: {e.GetType().Name}: {e.Message}", true);
                 }
+                if (ReferenceEquals(answer, Unanswered))
+                    return;
                 result = Render(answer);
                 break;
             default:
@@ -400,18 +409,58 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
             {
                 ["type"] = "image", ["data"] = JsonValue.Create(jpeg), ["mimeType"] = "image/jpeg",
             });
-        var rendered = new JsonObject { ["content"] = content, ["isError"] = result.Error };
+        // Claude Code shows the model only structuredContent when a result has it, which would hide the message.
         if (result.Handle is { } handle)
-        {
-            var data = new JsonObject { [handle.Name] = handle.Value };
-            rendered["structuredContent"] = data;
-            content.Add(new JsonObject { ["type"] = "text", ["text"] = data.ToJsonString() });
-        }
-        return rendered;
+            content.Add(new JsonObject
+            {
+                ["type"] = "text", ["text"] = new JsonObject { [handle.Name] = handle.Value }.ToJsonString(),
+            });
+        return new JsonObject { ["content"] = content, ["isError"] = result.Error };
     }
 
     // The calls that play: a stop kept for one of them would end the next of them if it were taken for another call.
     static bool Stoppable(string tool) => tool is "probe" or "check_harness" or "run_harness";
+
+    void Cancel(Pending call)
+    {
+        if (!call.Task.IsCompleted && Stoppable(call.Tool))
+            _run?.StopPlaying();
+        if (call.Handle is not null && call.HandleSent is null)
+            Drop(call);
+    }
+
+    void Drop(Pending call)
+    {
+        _ = call.Dropped.CancelAsync();
+        _pending = null;
+        _pendingRequest = null;
+        _clearing = ClearAsync(call, _clearing);
+    }
+
+    async Task ClearAsync(Pending dropped, Task earlier)
+    {
+        await earlier.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        await ((Task)dropped.Task).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        try
+        {
+            await _runLock.WaitAsync(_stopping.Token).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+        {
+            return;
+        }
+        try
+        {
+            if (dropped.Tool == "start_run" && dropped.Task.IsCompletedSuccessfully
+                && dropped.Task.Result.Handle is { } run && run.Value == _runHandle)
+                await CloseRunAsync().ConfigureAwait(false);
+            _run?.ForgetStop();
+        }
+        finally
+        {
+            _runLock.Release();
+        }
+    }
 
     public Task<ToolResult> CallAsync(string tool, JsonObject args, string? requestId = null) =>
         CallAsync(tool, args, requestId, null);
@@ -426,6 +475,9 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
         Pending pending;
         lock (_gate)
         {
+            if (tool is not ("wait" or "stop") && _pending is { Task.IsCompleted: true, HandleSent: { } sent } unclaimed
+                && DateTimeOffset.UtcNow - sent > UnclaimedPatience)
+                Drop(unclaimed);
             if (tool == "host_status" && _pending is not null)
                 return HostBusy;
             if (tool is "wait" or "stop" && Text(args["call_handle"]) != _pending?.Handle)
@@ -451,25 +503,35 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
             }
             else if (_pending is { } going)
                 return ToolResult.Say(modernClient is not null || going.Handle is not null
-                    ? "Another call is still going. Wait for its result first."
+                    ? "Another call is still going. Wait for its result first. If its call_handle is lost, try again in five minutes."
                     : $"{going.Tool} is still going ({Seconds(going.Since)} s): call wait for its result first.", true);
             else
             {
-                pending = new Pending(Task.Run(() => DoAsync(tool, args, modernClient)), tool, DateTimeOffset.UtcNow,
-                    modernClient is null ? null : Guid.NewGuid().ToString("N"));
+                var clearing = _clearing;
+                var dropped = new CancellationTokenSource();
+                pending = new Pending(Task.Run(async () =>
+                {
+                    await clearing.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                    return await DoAsync(tool, args, modernClient, dropped.Token).ConfigureAwait(false);
+                }), tool, DateTimeOffset.UtcNow, modernClient is null ? null : Guid.NewGuid().ToString("N"), dropped);
                 _pending = pending;
                 _pendingRequest = requestId;
             }
         }
-        await Task.WhenAny(pending.Task, Task.Delay(TimeSpan.FromSeconds(waitSeconds))).ConfigureAwait(false);
+        await Task.WhenAny(pending.Task, Task.Delay(TimeSpan.FromSeconds(waitSeconds), pending.Dropped.Token)).ConfigureAwait(false);
         lock (_gate)
         {
+            if (pending.Dropped.IsCancellationRequested)
+                return Unanswered;
             if (!pending.Task.IsCompleted)
             {
                 if (_pendingRequest == requestId)
                     _pendingRequest = null;
                 var waiting = ToolResult.Say($"{pending.Tool} is still going ({Seconds(pending.Since)} s): call wait for its result.");
-                return pending.Handle is { } handle ? waiting with { Handle = ("call_handle", handle) } : waiting;
+                if (pending.Handle is not { } handle)
+                    return waiting;
+                pending.HandleSent = DateTimeOffset.UtcNow;
+                return waiting with { Handle = ("call_handle", handle) };
             }
             if (_pending?.Task == pending.Task)
             {
@@ -483,7 +545,7 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
 
     static string Seconds(DateTimeOffset since) => ((int)(DateTimeOffset.UtcNow - since).TotalSeconds).ToString();
 
-    async Task<ToolResult> DoAsync(string tool, JsonObject args, string? modernClient)
+    async Task<ToolResult> DoAsync(string tool, JsonObject args, string? modernClient, CancellationToken dropped)
     {
         try
         {
@@ -496,10 +558,12 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
         }
         try
         {
+            if (dropped.IsCancellationRequested)
+                return Unanswered;
             if (tool == "host_status")
                 return CheckHost(args);
             if (tool == "start_run")
-                return await StartAsync(args, modernClient).ConfigureAwait(false);
+                return await StartAsync(args, modernClient, dropped).ConfigureAwait(false);
             if (tool != "frames" && Text(args["run_handle"]) != _runHandle)
                 return ToolResult.Say("The run_handle does not match the run.", true);
             if (_run is not { } run)
@@ -577,11 +641,13 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
         }
     }
 
-    async Task<ToolResult> StartAsync(JsonObject args, string? modernClient)
+    async Task<ToolResult> StartAsync(JsonObject args, string? modernClient, CancellationToken dropped)
     {
         if (_run is { Ended: null })
             return ToolResult.Say(modernClient is not null || _runHandle is not null
-                ? "A run is going: finish it with report first."
+                ? "A run is going: finish it with report first. If its run_handle is lost, the run ends after "
+                    + $"{PlaytestRun.IdleSeconds / 60:0} minutes without a call. To start sooner, ask the user to restart "
+                    + "the Cluewren MCP server."
                 : $"Run {_run.RunId} is going: finish it with report first.", true);
         _ended = null;
         await CloseRunAsync().ConfigureAwait(false);
@@ -607,7 +673,7 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
         var secret = Handshake.NewSecret();
         var bridge = await BridgeServer.StartAsync(secret, scope, requiredHost: host).ConfigureAwait(false);
         _bridge = bridge;
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token, dropped);
         deadline.CancelAfter(TimeSpan.FromSeconds(connectSeconds));
         EditorAdvert? invited = null;
         try

@@ -124,7 +124,7 @@ Run `cluewren status` from your project folder. You can use the same `--project`
 
 Your agent can call `host_status` with the same `project` and `host` arguments as `start_run`. It needs no run handle or decision model key. If the MCP server has a playtest in progress or a call waiting for its result, it replies with `busy`.
 
-Both checks read local announcements at most once. They do not start a run, reserve the game or test the connection. The result is one JSON object without paths or process IDs. For example, a running Godot build can give `{"status":"advertised","engine":"godot","host":"game"}`. An unrecognized engine or host is `unknown`.
+Both checks read local announcements at most once. They do not start a run, reserve the game or test the connection. The result is one JSON object without paths or process IDs. For example, a running Godot build can give `{"status":"advertised","engine":"godot","host":"game"}`. An unrecognized engine or host is `unknown`. Each status except `advertised` comes with a `next` field that says what to do.
 
 | Exit | Status | What to do |
 | --- | --- | --- |

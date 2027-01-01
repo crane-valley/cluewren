@@ -23,6 +23,15 @@ request that started the run for its report. The name is self-reported and grant
 - An operation still going at the reply deadline returns a fresh `call_handle`, including when
   `start_run` is waiting for the game. Repeat `wait` with that handle. A `stop` for the same handle
   can interrupt a probe, check or episode. The next operation has a different handle.
+- Send each handle as a second text item and leave `structuredContent` out. A host may show the
+  model only `structuredContent` when a result has it. Claude Code does, and the model then lost
+  the instructions beside the handle.
+- Cancelling a request whose reply has not delivered a handle abandons its operation. The server
+  sends no reply, stops play, closes a run that opens later and accepts the next call. Once a
+  `call_handle` has been sent, a cancellation still stops play but the result stays available to `wait`.
+- A finished result whose `call_handle` nobody has used for five minutes gives way to the next call.
+  The client may have discarded the reply that carried the handle. If the result was a started
+  playtest, the server closes it.
 - `frames` requires the existing `frame_run`. A frame describer can work in another process under
   the same user, as in ADR 0021. It needs neither of the other handles.
 

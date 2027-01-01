@@ -98,6 +98,11 @@ public sealed class RendezvousTests : IDisposable
     static Invite By(int brain, long? born = null) =>
         new(Url, "c2VjcmV0", brain, born ?? Rendezvous.Born(brain), DateTimeOffset.UnixEpoch, Protocol, "editor-1");
 
+    const string Missing = """{"status":"missing","next":"Check the project and host options. Open the project in its editor with the Cluewren plugin enabled, or start the built game with its connect flag."}""";
+    const string Ambiguous = """{"status":"ambiguous","next":"Select one project by the full path of its folder."}""";
+    const string Incompatible = """{"status":"incompatible","next":"Install the plugin and the cluewren command from the same release."}""";
+    const string Busy = """{"status":"busy","next":"Another agent session is playing this game. Wait for it to finish."}""";
+
     (int Code, string Output, string Error) Status(params string[] args)
     {
         using var output = new StringWriter();
@@ -123,12 +128,12 @@ public sealed class RendezvousTests : IDisposable
     [Test]
     public void Status_leaves_absent_folders_and_stale_adverts_alone()
     {
-        Assert.Equal((1, """{"status":"missing"}""", ""), Status());
+        Assert.Equal((1, Missing, ""), Status());
         Assert.False(Directory.Exists(_folder));
 
         var path = Advert.Write(_folder, Dead(), Project("Game"), host: "game");
         var original = File.ReadAllBytes(path);
-        Assert.Equal((1, """{"status":"missing"}""", ""), Status("--host", "game"));
+        Assert.Equal((1, Missing, ""), Status("--host", "game"));
         Assert.Equal(original, File.ReadAllBytes(path));
         Assert.False(Directory.Exists(Rendezvous.InvitesFolder(_folder)));
     }
@@ -155,8 +160,8 @@ public sealed class RendezvousTests : IDisposable
         Advert.Write(_folder, Me, a, "Godot", host: "editor");
         Advert.Write(_folder, Other().Pid, b, host: "game");
 
-        Assert.Equal((1, """{"status":"ambiguous"}""", ""), Status("--host", "editor"));
-        Assert.Equal((1, """{"status":"missing"}""", ""), Status("--project", b, "--host", "editor"));
+        Assert.Equal((1, Ambiguous, ""), Status("--host", "editor"));
+        Assert.Equal((1, Missing, ""), Status("--project", b, "--host", "editor"));
         Assert.Equal((0, """{"status":"advertised","engine":"godot","host":"editor"}""", ""),
             Status("--project", a));
     }
@@ -166,7 +171,7 @@ public sealed class RendezvousTests : IDisposable
     {
         Advert.Write(_folder, Me, Project("Foo"), "untrusted text", id: "private", pluginVersion: "private");
         Assert.Equal((0, """{"status":"advertised","engine":"unknown","host":"unknown"}""", ""), Status());
-        Assert.Equal((1, """{"status":"missing"}""", ""), Status("--host", "editor"));
+        Assert.Equal((1, Missing, ""), Status("--host", "editor"));
     }
 
     [Test]
@@ -174,13 +179,13 @@ public sealed class RendezvousTests : IDisposable
     {
         var project = Project("Game");
         Advert.Write(_folder, Me, project, min: 1, max: 1, host: "game");
-        Assert.Equal((1, """{"status":"incompatible"}""", ""), Status("--host", "game"));
-        Assert.Equal((1, """{"status":"missing"}""", ""), Status("--host", "editor"));
+        Assert.Equal((1, Incompatible, ""), Status("--host", "game"));
+        Assert.Equal((1, Missing, ""), Status("--host", "editor"));
 
         Advert.Write(_folder, Me, project, host: "game");
         var path = Rendezvous.WriteInvite(_folder, Me, By(Other().Pid));
         var original = File.ReadAllBytes(path);
-        Assert.Equal((1, """{"status":"busy"}""", ""), Status());
+        Assert.Equal((1, Busy, ""), Status());
         Assert.Equal(original, File.ReadAllBytes(path));
     }
 

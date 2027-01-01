@@ -42,12 +42,28 @@ public static class HostStatus
         var editors = Rendezvous.ReadEditors(rendezvousFolder, removeStale: false);
         var (choice, status) = Rendezvous.Assess(scope, editors, rendezvousFolder, BridgeServer.Protocol, host);
         using var folder = choice.Chosen?.Folder;
-        var result = new JsonObject { ["status"] = status };
+        var result = Describe(status, status switch
+        {
+            "missing" => "Check the project and host options. Open the project in its editor with the Cluewren plugin enabled, "
+                + "or start the built game with its connect flag.",
+            "ambiguous" => "Select one project by the full path of its folder.",
+            "incompatible" => "Install the plugin and the cluewren command from the same release.",
+            "busy" => "Another agent session is playing this game. Wait for it to finish.",
+            _ => null,
+        });
         if (choice.Chosen?.Editor is { } editor)
         {
             result["engine"] = editor.Engine is "unity" or "unreal" or "godot" ? editor.Engine : "unknown";
             result["host"] = EditorAdvert.IsHost(editor.Host) ? editor.Host : "unknown";
         }
         return (result.ToJsonString(), choice.Chosen is not null);
+    }
+
+    internal static JsonObject Describe(string status, string? next)
+    {
+        var result = new JsonObject { ["status"] = status };
+        if (next is not null)
+            result["next"] = next;
+        return result;
     }
 }
