@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
@@ -421,15 +422,28 @@ public sealed partial class PlaytestRun : IAsyncDisposable
     [GeneratedRegex("[A-Za-z][A-Za-z']+")]
     private static partial Regex Words();
 
-    static int Count(string text, string word)
+    static Dictionary<string, int>? CountWords(string path, List<string> words, ref char[] buffer)
     {
-        var (count, at) = (0, 0);
-        while ((at = text.IndexOf(word, at, StringComparison.Ordinal)) >= 0)
-        {
-            count++;
-            at += word.Length;
-        }
-        return count;
+        using var reader = File.OpenText(path);
+        var bytes = reader.BaseStream.Length;
+        if (bytes > MaxSearched)
+            return null;
+
+        var capacity = (int)bytes;
+        if (buffer.Length < 2 * capacity)
+            buffer = new char[BitOperations.RoundUpToPowerOf2((uint)(2 * capacity))];
+
+        var read = reader.ReadBlock(buffer.AsSpan(0, capacity));
+        if (!reader.EndOfStream)
+            return null;
+        ReadOnlySpan<char> source = buffer.AsSpan(0, read);
+        var lower = buffer.AsSpan(capacity, capacity);
+        var written = source.ToLowerInvariant(lower);
+        ReadOnlySpan<char> text = lower[..written];
+        var counts = new Dictionary<string, int>(words.Count);
+        foreach (var word in words)
+            counts.Add(word, text.Count(word.AsSpan()));
+        return counts;
     }
 
     public static IEnumerable<string> SearchedFiles(string project, string engine, bool includeExport = true) =>
@@ -573,18 +587,19 @@ public sealed partial class PlaytestRun : IAsyncDisposable
             return null;
         var files = new List<(string Rel, Dictionary<string, int> Hits, string Name)>();
         var incomplete = false;
+        char[] buffer = [];
         foreach (var file in SearchedFiles(project, engine, includeExport, () => incomplete = true))
         {
             try
             {
-                if (new FileInfo(file).Length > MaxSearched)
+                var hits = CountWords(file, words, ref buffer);
+                if (hits is null)
                 {
                     incomplete = true;
                     continue;
                 }
-                var text = File.ReadAllText(file).ToLowerInvariant();
                 var rel = Path.GetRelativePath(project, file).Replace('\\', '/');
-                files.Add((rel, words.ToDictionary(word => word, word => Count(text, word)), Path.GetFileName(rel).ToLowerInvariant()));
+                files.Add((rel, hits, Path.GetFileName(rel).ToLowerInvariant()));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
