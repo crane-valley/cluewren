@@ -97,6 +97,8 @@ This requires the .NET 10 SDK. The binary is `src/Cluewren/bin/Release/net10.0/c
 
 ## Commands
 
+This section describes the source in this revision of the repository. If you use the 0.3.4 download, see [the 0.3.4 commands](https://github.com/crane-valley/cluewren/blob/v0.3.4/README.md#commands).
+
 - `cluewren connect claude|codex [--remove]`: set up your agent (`--remove` takes it out)
 - `cluewren connect codex --approve-tools`: set up Codex and write `default_tools_approval_mode = "approve"` so Codex calls Cluewren's tools without asking
 - `cluewren mcp`: the MCP server your agent starts
