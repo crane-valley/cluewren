@@ -146,6 +146,7 @@ try {
         $Repeat = [int]$Repeat
         $hasCases = $PSBoundParameters.ContainsKey('Case')
         $retrying = $PSBoundParameters.ContainsKey('RetryFrom')
+        $source = $null
         if ($retrying) {
             $source = [guid]::Empty
             if ($hasCases -or $RetryFrom.Length -ne 36 -or
@@ -317,7 +318,7 @@ try {
         $report = Join-Path $Project ".cluewren/runs/$id/results.json"
         $expected = @{
             ExpectedProject = $Project; ExpectedCases = $selected; Repeat = $Repeat
-            ExpectedPlan = $plan.planSha256
+            ExpectedPlan = $plan.planSha256; ExpectedRetryFrom = $source
         }
         $code = $brain.ExitCode
 

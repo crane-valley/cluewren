@@ -94,6 +94,14 @@ if ($run -isnot [Collections.IDictionary] -or $run.schemaVersion -isnot [long] -
     $run.attempts -isnot [array] -or $run.attempts.Count -notin 1..100) {
     throw 'The CLI and results.json disagree or the run is incomplete.'
 }
+if ($null -ne $run['retryFrom']) {
+    $sourceId = [guid]::Empty
+    if ($run.retryFrom -isnot [string] -or $run.retryFrom.Length -ne 36 -or
+        ![guid]::TryParseExact($run.retryFrom, 'D', [ref]$sourceId) -or
+        $sourceId -eq [guid]::Empty -or $sourceId -eq $runId) {
+        throw 'Invalid retry source in results.json.'
+    }
+}
 foreach ($reason in $run.suiteErrors) {
     if (!(Test-ErrorCode $reason)) { throw 'Invalid suite error.' }
 }
