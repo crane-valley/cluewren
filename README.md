@@ -62,7 +62,7 @@ A run can play a built Unity or Godot game in place of the editor. This is teste
 1. Build the game for Windows with the plugin installed in its project.
    - Unity: first add `CLUEWREN_PLAYTEST` to Scripting Define Symbols in Project Settings > Player. It does not have to be a Development build. A build without the define contains none of the plugin's runtime, and the flags below do nothing in it. The build holds the project's local folder path, so remove the define before you build a game you give to others.
    - Godot: export the project with Export With Debug on. In a release export the flags below do nothing.
-2. Close the project's editor. While the editor and the game are both open, a run takes the one that announced itself last.
+2. Close the project's editor or [select the built game](#choose-the-editor-or-a-built-game) for the run.
 3. Start the game with the connect flag.
 
    Unity:
@@ -100,17 +100,23 @@ This requires the .NET 10 SDK. The binary is `src/Cluewren/bin/Release/net10.0/c
 - `cluewren connect claude|codex [--remove]`: set up your agent (`--remove` takes it out)
 - `cluewren connect codex --approve-tools`: set up Codex and write `default_tools_approval_mode = "approve"` so Codex calls Cluewren's tools without asking
 - `cluewren mcp`: the MCP server your agent starts
-- `cluewren run <run folder> [seconds] [--project <folder>] [--connect-timeout-seconds <n>]` plays `<run folder>/harness.cs` once without an agent. It prints the result and leaves traces in `<run folder>/work`. Only an agent's run writes `report.json`.
+- `cluewren run <run folder> [seconds] [--project <folder>] [--host editor|game] [--connect-timeout-seconds <n>]` plays `<run folder>/harness.cs` once without an agent. It prints the result and leaves traces in `<run folder>/work`. Only an agent's run writes `report.json`.
 - [`cluewren test`](docs/REGRESSION.md) (preview) lists, selects or repeats saved checks in a dedicated Unity 6 editor and returns a build result.
 - `cluewren --version`: this build's version
 - `cluewren --help`: the usage text
 
+### Choose the editor or a built game
+
+If you have both open for the same project, Cluewren takes the one that announced itself last. To play only the built game, ask your agent to set `host` to `game` in `start_run`, or pass `--host game` to `cluewren run`. Use `editor` for the editor. Cluewren waits for the kind you select and never falls back to the other one.
+
+If more than one project matches, select the project too. Set `project` in `start_run` or pass `--project` with the full path to its folder.
+
 ### Play a harness once
 
-Put `harness.cs` in the run folder first. Use `--project` with the full local path of the game project to select it exactly. For example, the following command allows 15 seconds to find the game and connect, then plays for up to 45 seconds.
+Put `harness.cs` in the run folder first. The following command allows 15 seconds to find the built game and connect, then plays for up to 45 seconds.
 
 ```powershell
-cluewren run .\checks\lobby 45 --project D:\Games\Sample --connect-timeout-seconds 15
+cluewren run .\checks\lobby 45 --project D:\Games\Sample --host game --connect-timeout-seconds 15
 ```
 
 By default the command waits until a game connects or you press Ctrl+C. For a timeout, give a whole number of seconds from 1 to 4,294,967. Play time defaults to 30 seconds. Cluewren adjusts positive play times below 5 seconds to 5 and times above 360 to 360.

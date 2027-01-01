@@ -7,10 +7,13 @@ public sealed record RunOptions(string Folder, double Seconds, string? Project, 
 {
     const int MaxTimerSeconds = (int)((uint.MaxValue - 1) / 1000);
 
+    public string? Host { get; init; }
+
     public static RunOptions Parse(string[] args)
     {
         string? folder = null;
         string? project = null;
+        string? host = null;
         double? seconds = null;
         TimeSpan? wait = null;
         for (var i = 0; i < args.Length; i++)
@@ -22,6 +25,12 @@ public sealed record RunOptions(string Folder, double Seconds, string? Project, 
                     || !ProjectScope.IsLocalPath(args[i]) || !Directory.Exists(args[i]))
                     throw new ArgumentException("Specify --project once with the full local path of an existing game project folder.");
                 project = args[i];
+            }
+            else if (arg == "--host")
+            {
+                if (host is not null || ++i == args.Length || !EditorAdvert.IsHost(args[i]))
+                    throw new ArgumentException("Specify --host once with editor or game.");
+                host = args[i];
             }
             else if (arg == "--connect-timeout-seconds")
             {
@@ -52,6 +61,6 @@ public sealed record RunOptions(string Folder, double Seconds, string? Project, 
         }
         if (string.IsNullOrWhiteSpace(folder))
             throw new ArgumentException("Give the run folder that contains harness.cs.");
-        return new RunOptions(folder, seconds ?? 30, project, wait);
+        return new RunOptions(folder, seconds ?? 30, project, wait) { Host = host };
     }
 }

@@ -56,8 +56,12 @@ public class McpServerTests
             """{"jsonrpc":"2.0","id":2,"method":"tools/list"}""");
         var byId = answers.ToDictionary(answer => answer["id"]!.GetValue<int>());
         Assert.Equal("2025-06-18", byId[1]["result"]!["protocolVersion"]!.GetValue<string>());
-        var tools = byId[2]["result"]!["tools"]!.AsArray().Select(tool => tool!["name"]!.GetValue<string>()).ToArray();
+        var listed = byId[2]["result"]!["tools"]!.AsArray();
+        var tools = listed.Select(tool => tool!["name"]!.GetValue<string>()).ToArray();
         Assert.Equal(["start_run", "wait", "stop", "probe", "use_harness", "check_harness", "run_harness", "snapshot", "restart_level", "frames", "report"], tools);
+        var schema = listed[0]!["inputSchema"]!;
+        Assert.Equal(["editor", "game"], schema["properties"]!["host"]!["enum"]!.AsArray().Select(v => v!.GetValue<string>()));
+        Assert.DoesNotContain("host", schema["required"]!.AsArray().Select(v => v!.GetValue<string>()));
     }
 
     [Fact]
@@ -1069,6 +1073,55 @@ public sealed class McpRunTests : IDisposable
         }
         Assert.False(File.Exists(InvitePath));
         Assert.Empty(Directory.GetFiles(Rendezvous.InvitesFolder(_rendezvous)));
+    }
+
+    [Fact]
+    public async Task Start_run_rejects_invalid_hosts_before_discovery()
+    {
+        await using var server = Server(connectSeconds: 1);
+        foreach (var host in new JsonNode?[] { "build", "Game", "", null, 7 })
+        {
+            var request = Request;
+            request["host"] = host;
+            var result = await server.CallAsync("start_run", request);
+            Assert.True(result.Error);
+            Assert.Contains("host", result.Text);
+            Assert.Contains("editor", result.Text);
+            Assert.Contains("game", result.Text);
+        }
+        Assert.False(Directory.Exists(_rendezvous));
+    }
+
+    [Theory]
+    [InlineData("game", "editor")]
+    [InlineData("editor", "game")]
+    public async Task Start_run_with_a_host_never_invites_the_other_kind(string host, string other)
+    {
+        Advert.Write(_rendezvous, Me, _project, host: other);
+        var request = Request;
+        request["host"] = host;
+        await using var server = Server(connectSeconds: 1);
+        var result = await server.CallAsync("start_run", request);
+        Assert.True(result.Error);
+        Assert.Contains(host == "game" ? "built game" : "editor", result.Text);
+        Assert.DoesNotContain(host == "game" ? "open the game's project" : "start a built game", result.Text);
+        Assert.False(Directory.Exists(Rendezvous.InvitesFolder(_rendezvous)));
+    }
+
+    [Theory]
+    [InlineData("game")]
+    [InlineData("editor")]
+    public async Task Start_run_with_a_host_connects_to_the_requested_kind(string host)
+    {
+        await using var server = Server();
+        var request = Request;
+        request["host"] = host;
+        request["project"] = _project;
+        var starting = server.CallAsync("start_run", request);
+        await using var editor = await FakeEditor.InvitedAsync(_rendezvous, _project, host: host);
+        var result = await starting.WaitAsync(Patience);
+        Assert.False(result.Error, result.Text);
+        Assert.Contains(host == "game" ? "outside the editor" : "open in the user's editor", result.Text);
     }
 
     [Fact]

@@ -60,6 +60,52 @@ public sealed class RunCommandTests : IDisposable
     }
 
     [Fact]
+    public void A_host_must_be_one_of_the_two_explicit_choices()
+    {
+        Assert.Throws<ArgumentException>(() => RunOptions.Parse(["run", "--host"]));
+        Assert.Throws<ArgumentException>(() => RunOptions.Parse(["run", "--host", "player"]));
+        Assert.Throws<ArgumentException>(() => RunOptions.Parse(["run", "--host", "Editor"]));
+        Assert.Throws<ArgumentException>(() => RunOptions.Parse(["run", "--host", "editor", "--host", "game"]));
+    }
+
+    [Theory]
+    [InlineData("game", "editor")]
+    [InlineData("editor", "game")]
+    public async Task An_explicit_host_selects_the_older_matching_process_and_checks_its_hello(string host, string other)
+    {
+        File.WriteAllText(Path.Combine(_root, "harness.cs"), "class A : Harness { }");
+        using var newer = new OtherProcess();
+        Advert.Write(Discovery, Environment.ProcessId, _root, host: host);
+        var path = Advert.Write(Discovery, newer.Pid, _root, host: other);
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(2));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var run = RunCommand.RunAsync(["--host", host, _root, "--project", _root],
+            SandboxMode.Auto, Discovery, stop.Token);
+        try
+        {
+            var invite = await WaitForInvite(run, stop.Token);
+            Assert.False(File.Exists(Rendezvous.InvitePath(Discovery, newer.Pid)));
+            var secret = Convert.FromBase64String(invite.Secret);
+            var hello = FakePlugin.Hello(secret, Handshake.NewNonce(), _root, host: other);
+            Assert.Equal("host", (await FakePlugin.RefusedAsync(invite.Url, hello)).Code);
+            var missing = FakePlugin.Hello(secret, Handshake.NewNonce(), _root);
+            missing.Remove("host");
+            Assert.Equal("host", (await FakePlugin.RefusedAsync(invite.Url, missing)).Code);
+            await using var plugin = await FakePlugin.ConnectAsync(invite.Url, secret, _root, host: host);
+            using var first = await plugin.ReceiveAsync();
+            Assert.Equal("request", first.RootElement.GetProperty("type").GetString());
+            stop.Cancel();
+            Assert.Equal(130, await run);
+            Assert.False(File.Exists(InvitePath));
+        }
+        finally
+        {
+            stop.Cancel();
+            await run;
+        }
+    }
+
+    [Fact]
     public async Task A_missing_harness_stops_the_command_before_discovery()
     {
         Assert.Equal(2, await RunCommand.RunAsync([_root], SandboxMode.Auto, Discovery, new CancellationToken(true)));

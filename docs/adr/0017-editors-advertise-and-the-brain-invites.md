@@ -31,8 +31,9 @@ is this machine's brain" for every such frame, so "update the plugin" and "anoth
   `related` and `exact` keep their meaning.
 - If there is no editor of the project, start_run waits up to its 60 s for one to appear, then answers with the reason
   and the editors that are open. Editors of more than one project inside the agent's folder produce an error that
-  lists them and asks for `project`. With several editors of one project, the newest advert is chosen. A plugin whose
-  protocol range does not include the brain's produces an error that says to install the same release of both.
+  lists them and asks for `project`. With several editors or built games of one project, the newest compatible advert
+  is chosen. An explicit host choice restricts this to adverts and subsequent hellos of that kind. The choice cannot
+  settle which project to play. If only incompatible plugins advertise that kind, the run asks for matching releases.
 - The brain then binds the run to the chosen folder: the handle and identity taken when the advert was matched become
   the bridge's scope. A hello from any other folder is refused, also one inside the folder the agent works in.
 - It writes %LOCALAPPDATA%\Cluewren\invites\<editor pid>.json, owner-only as brain.json was: url, secret, pid, born

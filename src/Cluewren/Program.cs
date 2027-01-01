@@ -12,10 +12,11 @@ const string Usage = """
       cluewren connect claude|codex [--remove]   set up your own agent to use Cluewren
       cluewren connect codex --approve-tools     the same, and Codex calls Cluewren's tools without asking
       cluewren mcp                               the MCP server your agent starts
-      cluewren run <run folder> [seconds] [--project <folder>] [--connect-timeout-seconds <n>]
+      cluewren run <run folder> [seconds] [--project <folder>] [--host editor|game] [--connect-timeout-seconds <n>]
                                                  play <run folder>/harness.cs once, without an agent, in the
                                                  editor or built game of <folder> (default: this folder, inside
                                                  or around it)
+                                                 use --host to wait for only the editor or only a built game
                                                  play for 30 seconds by default (limited to 5 through 360)
                                                  optional connection limit of 1 to 4294967 whole seconds
       cluewren test [--project <folder>] [--list | [--case <id>]... [--repeat <n>]
@@ -120,7 +121,7 @@ namespace Cluewren
             var scope = options.Project is null
                 ? ProjectScope.Related(Environment.CurrentDirectory)
                 : ProjectScope.ExactlyAt(options.Project);
-            await using var server = await BridgeServer.StartAsync(secret, scope);
+            await using var server = await BridgeServer.StartAsync(secret, scope, requiredHost: options.Host);
             server.Refusing += refusal => Console.WriteLine($"Refused an editor: {refusal}");
             Invitation? invitation = null;
             try
@@ -154,9 +155,9 @@ namespace Cluewren
                     connecting.CancelAfter(wait);
                 try
                 {
-                    Console.WriteLine($"Looking for an editor or a built game whose project is {scope.Described}");
+                    Console.WriteLine($"Looking for {EditorAdvert.Target(options.Host)} whose project is {scope.Described}");
                     var chosen = await Rendezvous.ChooseAsync(rendezvousFolder, scope, BridgeServer.Protocol,
-                        Console.WriteLine, connecting.Token);
+                        Console.WriteLine, connecting.Token, options.Host);
                     server.Expect(ProjectScope.ExactlyThe(chosen.Folder));
                     connecting.Token.ThrowIfCancellationRequested();
                     var editor = chosen.Editor;
@@ -169,9 +170,8 @@ namespace Cluewren
                 catch (Exception e) when (connecting.IsCancellationRequested && !ct.IsCancellationRequested
                     && e is RendezvousException or OperationCanceledException)
                 {
-                    var stage = invitation is null
-                        ? "find a matching editor or built game"
-                        : "connect to the invited editor or built game";
+                    var target = EditorAdvert.Target(options.Host);
+                    var stage = invitation is null ? $"find {target} for this project" : $"connect to {target} after inviting it";
                     throw new RendezvousException($"Cluewren could not {stage} within {options.ConnectTimeout?.TotalSeconds:0} s.");
                 }
             }

@@ -15,6 +15,15 @@ public sealed record EditorAdvert(int Pid, string Id, string Engine, string Proj
 {
     public const string GameHost = "game";
 
+    public static bool IsHost(string? name) => name is "editor" or GameHost;
+
+    public static string Target(string? host) => host switch
+    {
+        GameHost => "a built game",
+        "editor" => "an editor",
+        _ => "an editor or a built game",
+    };
+
     [JsonIgnore]
     public DateTime Written { get; init; }
 
@@ -259,7 +268,8 @@ public static class Rendezvous
 
     // The folder of the editor named is opened here and stays open in what is returned: the run is bound to that
     // identity, not to a path looked up again.
-    public static Choice Choose(ProjectScope scope, IReadOnlyList<EditorAdvert> editors, string folder, int protocol)
+    public static Choice Choose(ProjectScope scope, IReadOnlyList<EditorAdvert> editors, string folder, int protocol,
+        string? host = null)
     {
         var matching = new List<ChosenEditor>();
         ChosenEditor? kept = null;
@@ -268,21 +278,25 @@ public static class Rendezvous
             foreach (var editor in editors)
                 if (ProjectScope.IsLocalPath(editor.ProjectDir) && scope.Admit(editor.ProjectDir) is { } admitted)
                     matching.Add(new ChosenEditor(editor, admitted));
-            if (matching.Count == 0)
+            if (matching.Count == 0 && host is null)
                 return new Choice(null, editors.Count == 0
                     ? "No editor with the Cluewren plugin is open"
                     : $"No open editor has that project. Open: {string.Join("; ", editors.Select(e => e.Described))}", false);
             var speaking = matching.Where(m => m.Editor.ProtocolMin <= protocol && protocol <= m.Editor.ProtocolMax).ToList();
+            if (speaking.Any(m => !m.Folder.Is(speaking[0].Folder)))
+                return new Choice(null, "Editors of more than one project are open here: "
+                    + $"{string.Join("; ", speaking.Select(m => m.Editor.Described))}. Pass `project` with the folder of the one to play", true);
+            if (host is not null)
+                speaking.RemoveAll(m => m.Editor.Host != host);
             if (speaking.Count == 0)
             {
-                var old = matching[0].Editor;
+                var old = matching.FirstOrDefault(m => host is null || m.Editor.Host == host)?.Editor;
+                if (old is null)
+                    return new Choice(null, $"No matching {host} has announced this project", false);
                 return new Choice(null, $"The Cluewren plugin in {old.ProjectDir} ({old.PluginVersion ?? "unknown version"}) speaks "
                     + $"protocol {old.ProtocolMin}-{old.ProtocolMax} and this cluewren speaks {protocol}: tell the user to install the "
                     + "plugin and the cluewren command of the same release", true);
             }
-            if (speaking.Any(m => !m.Folder.Is(speaking[0].Folder)))
-                return new Choice(null, "Editors of more than one project are open here: "
-                    + $"{string.Join("; ", speaking.Select(m => m.Editor.Described))}. Pass `project` with the folder of the one to play", true);
             var chosen = speaking.OrderByDescending(m => m.Editor.Written).First();
             if (ReadInvite(InvitePath(folder, chosen.Editor.Pid)) is { } held && held.Pid != Environment.ProcessId && Alive(held))
                 return new Choice(null, $"The editor of {chosen.Editor.ProjectDir} is already in a run of another agent session "
@@ -308,12 +322,12 @@ public static class Rendezvous
     // Waits for an editor of the run's project to be open and names that one alone. `waiting` hears why none is named
     // yet, each time the reason changes.
     public static async Task<ChosenEditor> ChooseAsync(string folder, ProjectScope scope, int protocol,
-        Action<string>? waiting = null, CancellationToken ct = default)
+        Action<string>? waiting = null, CancellationToken ct = default, string? host = null)
     {
         string? said = null;
         while (true)
         {
-            var choice = Choose(scope, Editors(folder), folder, protocol);
+            var choice = Choose(scope, Editors(folder), folder, protocol, host);
             if (choice.Chosen is { } chosen)
                 return chosen;
             if (choice.Final)
