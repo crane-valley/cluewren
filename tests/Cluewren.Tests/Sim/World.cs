@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 using Cluewren.Kit;
 
@@ -7,9 +8,9 @@ public sealed record Box(double X0, double Y0, double X1, double Y1);
 
 public sealed record WorldSetup
 {
-    public IReadOnlyList<Box> Walls { get; init; } = [];
+    public ImmutableArray<Box> Walls { get; init; } = [];
 
-    public IReadOnlyList<Box> Pits { get; init; } = [];
+    public ImmutableArray<Box> Pits { get; init; } = [];
 
     public double StartX { get; init; }
 
@@ -70,8 +71,15 @@ public sealed class World(WorldSetup setup) : SimLink
         return false;
     }
 
-    public bool InPit(double x, double y) =>
-        Setup.Pits.Any(p => p.X0 <= x && x <= p.X1 && p.Y0 <= y && y <= p.Y1);
+    public bool InPit(double x, double y)
+    {
+        foreach (var p in Setup.Pits)
+        {
+            if (p.X0 <= x && x <= p.X1 && p.Y0 <= y && y <= p.Y1)
+                return true;
+        }
+        return false;
+    }
 
     (double Clear, string By, Vec? Normal) Cast(double x, double y, double dx, double dy, double reach)
     {
@@ -290,7 +298,7 @@ public static class Levels
         ("pillars", new WorldSetup
         {
             Walls = Enumerable.Range(0, 5).Select(i =>
-                new Box(400 + 300 * i, -150 + (i % 2) * 200, 500 + 300 * i, 50 + (i % 2) * 200)).ToList(),
+                new Box(400 + 300 * i, -150 + (i % 2) * 200, 500 + 300 * i, 50 + (i % 2) * 200)).ToImmutableArray(),
         }, new Vec(2200, 0, Z), 100),
         ("narrow door", new WorldSetup { Walls = [new Box(600, -2000, 640, -50), new Box(600, 50, 640, 2000)], Yaw = 180 },
             new Vec(1200, 300, Z), 100),
@@ -324,6 +332,6 @@ public static class Levels
                 continue;
             walls.Add(box);
         }
-        return (new WorldSetup { Walls = walls, Yaw = rnd.Uniform(0, 360) }, target);
+        return (new WorldSetup { Walls = [.. walls], Yaw = rnd.Uniform(0, 360) }, target);
     }
 }
