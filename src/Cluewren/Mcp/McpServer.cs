@@ -7,7 +7,7 @@ using Cluewren.Sandbox;
 
 namespace Cluewren.Mcp;
 
-public sealed class McpServer(TextWriter output, double waitSeconds = 40, double connectSeconds = 60) : IAsyncDisposable
+public sealed partial class McpServer(TextWriter output, double waitSeconds = 40, double connectSeconds = 60) : IAsyncDisposable
 {
     const string Protocol = "2025-06-18";
     const string Name = "cluewren";
@@ -97,17 +97,23 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
             """{"type":"object","properties":{"outcome":{"type":"string"},"summary":{"type":"string"},"evidence":{"type":"array","items":{"type":"string"}},"findings":{"type":"array","items":{"type":"string"}},"visual":{"type":"boolean"}},"required":["outcome","summary","evidence"]}"""),
     ];
 
+    static readonly Dictionary<string, JsonObject> ModernInputs = Tools.ToDictionary(tool => tool.Name,
+        tool => ModernInput(tool.Name, tool.Schema));
+
+    sealed record Pending(Task<ToolResult> Task, string Tool, DateTimeOffset Since, string? Handle);
+
     readonly SemaphoreSlim _send = new(1, 1);
     readonly object _gate = new();
     readonly CancellationTokenSource _stopping = new();
     readonly SemaphoreSlim _runLock = new(1, 1);
-    (Task<ToolResult> Task, string Tool, DateTimeOffset Since)? _pending;
+    Pending? _pending;
     string? _pendingRequest;
     string _client = "an MCP client";
     BridgeServer? _bridge;
     (string Path, Invite Sent)? _invite;
     JevClient? _jev;
     PlaytestRun? _run;
+    string? _runHandle;
     (string Run, string Reason, string Folder)? _ended;
     Task? _watch;
     FramesRelay? _relay;
@@ -146,10 +152,13 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
         return value is JsonObject message ? HandleAsync(message) : ErrorAsync(null, -32600, "Invalid Request");
     }
 
-    Task ErrorAsync(JsonNode? id, int code, string message) => SendAsync(new JsonObject
+    Task ErrorAsync(JsonNode? id, int code, string message, JsonObject? data = null)
     {
-        ["id"] = id, ["error"] = new JsonObject { ["code"] = code, ["message"] = message },
-    });
+        var error = new JsonObject { ["code"] = code, ["message"] = message };
+        if (data is not null)
+            error["data"] = data;
+        return SendAsync(new JsonObject { ["id"] = id, ["error"] = error });
+    }
 
     async Task SendAsync(JsonObject message)
     {
@@ -181,7 +190,9 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
             : name.Contains("codex", StringComparison.OrdinalIgnoreCase) ? "codex" : name.Length > 0 ? name : "an MCP client";
     }
 
-    public static JsonArray ToolList()
+    public static JsonArray ToolList() => ToolList(false);
+
+    static JsonArray ToolList(bool modern)
     {
         var list = new JsonArray();
         foreach (var (name, description, schema) in Tools)
@@ -190,7 +201,8 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
             // A 2025-03-26 client reads the title from the annotations only; 2025-06-18 added the tool's own.
             list.Add(new JsonObject
             {
-                ["name"] = name, ["title"] = title, ["description"] = description, ["inputSchema"] = JsonNode.Parse(schema),
+                ["name"] = name, ["title"] = title, ["description"] = description,
+                ["inputSchema"] = modern ? ModernInputs[name].DeepClone() : JsonNode.Parse(schema),
                 ["annotations"] = new JsonObject
                 {
                     ["title"] = title, ["readOnlyHint"] = readOnly, ["destructiveHint"] = !readOnly, ["openWorldHint"] = openWorld,
@@ -238,10 +250,28 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
             return;
         }
         var parameters = data as JsonObject;
-        JsonNode? result;
+        var meta = parameters?["_meta"] as JsonObject;
+        var modern = IsModern(method, meta);
+        var requested = Text(meta?[Prefix + "protocolVersion"]);
+        if (parameters?.ContainsKey("_meta") == true && meta is null ||
+            modern && (requested is null || meta is null || !ValidMetadata(meta)))
+        {
+            await ErrorAsync(id, -32602, "Invalid request metadata").ConfigureAwait(false);
+            return;
+        }
+        if (requested is not null && requested != Modern)
+        {
+            var retry = new JsonObject { ["requested"] = requested, ["supported"] = Versions() };
+            await ErrorAsync(id, -32022, "Unsupported protocol version", retry).ConfigureAwait(false);
+            return;
+        }
+        JsonObject result;
         switch (method)
         {
-            case "initialize":
+            case "server/discover":
+                result = Discover();
+                break;
+            case "initialize" when !modern:
                 var info = parameters?["clientInfo"] as JsonObject;
                 var client = Text(info?["name"]);
                 var protocol = Text(parameters?["protocolVersion"]);
@@ -254,16 +284,16 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
                 _client = ClientName(client);
                 result = new JsonObject
                 {
-                    ["protocolVersion"] = protocol ?? Protocol,
+                    ["protocolVersion"] = LegacyVersion(protocol),
                     ["capabilities"] = new JsonObject { ["tools"] = new JsonObject { ["listChanged"] = false } },
-                    ["serverInfo"] = new JsonObject { ["name"] = Name, ["version"] = Version },
+                    ["serverInfo"] = ServerInfo(),
                     ["instructions"] = Instructions,
                 };
                 break;
             case "tools/list":
-                result = new JsonObject { ["tools"] = ToolList() };
+                result = new JsonObject { ["tools"] = ToolList(modern) };
                 break;
-            case "ping":
+            case "ping" when !modern:
                 result = new JsonObject();
                 break;
             case "tools/call":
@@ -281,7 +311,8 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
                 ToolResult answer;
                 try
                 {
-                    answer = await CallAsync(tool, args, id.ToJsonString()).ConfigureAwait(false);
+                    var modernClient = modern ? ClientName(Text(meta?[Prefix + "clientInfo"]?["name"])) : null;
+                    answer = await CallAsync(tool, args, id.ToJsonString(), modernClient).ConfigureAwait(false);
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
                 {
@@ -293,6 +324,8 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
                 await ErrorAsync(id, -32601, "Method not found").ConfigureAwait(false);
                 return;
         }
+        if (modern)
+            Complete(result, method);
         await SendAsync(new JsonObject { ["id"] = id, ["result"] = result }).ConfigureAwait(false);
     }
 
@@ -304,17 +337,34 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
             {
                 ["type"] = "image", ["data"] = JsonValue.Create(jpeg), ["mimeType"] = "image/jpeg",
             });
-        return new JsonObject { ["content"] = content, ["isError"] = result.Error };
+        var rendered = new JsonObject { ["content"] = content, ["isError"] = result.Error };
+        if (result.Handle is { } handle)
+        {
+            var data = new JsonObject { [handle.Name] = handle.Value };
+            rendered["structuredContent"] = data;
+            content.Add(new JsonObject { ["type"] = "text", ["text"] = data.ToJsonString() });
+        }
+        return rendered;
     }
 
     // The calls that play: a stop kept for one of them would end the next of them if it were taken for another call.
     static bool Stoppable(string tool) => tool is "probe" or "check_harness" or "run_harness";
 
-    public async Task<ToolResult> CallAsync(string tool, JsonObject args, string? requestId = null)
+    public Task<ToolResult> CallAsync(string tool, JsonObject args, string? requestId = null) =>
+        CallAsync(tool, args, requestId, null);
+
+    async Task<ToolResult> CallAsync(string tool, JsonObject args, string? requestId, string? modernClient)
     {
-        (Task<ToolResult> Task, string Tool, DateTimeOffset Since) pending;
+        if (modernClient is not null && ArgumentProblem(tool, args) is { } problem)
+            return ToolResult.Say(problem, true);
+        if (modernClient is null && (args.ContainsKey("call_handle") || args.ContainsKey("run_handle")))
+            return ToolResult.Say("Include the protocol version and client capabilities when using handles.", true);
+
+        Pending pending;
         lock (_gate)
         {
+            if (tool is "wait" or "stop" && Text(args["call_handle"]) != _pending?.Handle)
+                return ToolResult.Say("The call_handle does not match a pending call.", true);
             if (tool == "stop")
             {
                 if (_pending is not { } going)
@@ -330,15 +380,18 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
             {
                 if (_pending is null)
                     return ToolResult.Say("Nothing is going: no call is waiting for its result.");
-                pending = _pending.Value;
+                pending = _pending;
                 // The request a client can still cancel is this one: the call that began the play was answered.
                 _pendingRequest = requestId ?? _pendingRequest;
             }
             else if (_pending is { } going)
-                return ToolResult.Say($"{going.Tool} is still going ({Seconds(going.Since)} s): call wait for its result first.", true);
+                return ToolResult.Say(modernClient is not null || going.Handle is not null
+                    ? "Another call is still going. Wait for its result first."
+                    : $"{going.Tool} is still going ({Seconds(going.Since)} s): call wait for its result first.", true);
             else
             {
-                pending = (Task.Run(() => DoAsync(tool, args)), tool, DateTimeOffset.UtcNow);
+                pending = new Pending(Task.Run(() => DoAsync(tool, args, modernClient)), tool, DateTimeOffset.UtcNow,
+                    modernClient is null ? null : Guid.NewGuid().ToString("N"));
                 _pending = pending;
                 _pendingRequest = requestId;
             }
@@ -347,7 +400,12 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
         lock (_gate)
         {
             if (!pending.Task.IsCompleted)
-                return ToolResult.Say($"{pending.Tool} is still going ({Seconds(pending.Since)} s): call wait for its result.");
+            {
+                if (_pendingRequest == requestId)
+                    _pendingRequest = null;
+                var waiting = ToolResult.Say($"{pending.Tool} is still going ({Seconds(pending.Since)} s): call wait for its result.");
+                return pending.Handle is { } handle ? waiting with { Handle = ("call_handle", handle) } : waiting;
+            }
             if (_pending?.Task == pending.Task)
             {
                 _pending = null;
@@ -360,7 +418,7 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
 
     static string Seconds(DateTimeOffset since) => ((int)(DateTimeOffset.UtcNow - since).TotalSeconds).ToString();
 
-    async Task<ToolResult> DoAsync(string tool, JsonObject args)
+    async Task<ToolResult> DoAsync(string tool, JsonObject args, string? modernClient)
     {
         try
         {
@@ -374,7 +432,9 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
         try
         {
             if (tool == "start_run")
-                return await StartAsync(args).ConfigureAwait(false);
+                return await StartAsync(args, modernClient).ConfigureAwait(false);
+            if (tool != "frames" && Text(args["run_handle"]) != _runHandle)
+                return ToolResult.Say("The run_handle does not match the run.", true);
             if (_run is not { } run)
             {
                 if (tool != "frames")
@@ -384,7 +444,8 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
                 return await FramesRelay.AskAsync(WorkingFolder, args, _stopping.Token).ConfigureAwait(false)
                     ?? ToolResult.Say("No run with that frame_run is serving frames in this working folder.", true);
             }
-            if (tool == "frames" && args.ContainsKey("frame_run") && FramesRelay.RequestedRun(args) != run.FrameRun)
+            if (tool == "frames" && (_runHandle is not null || args.ContainsKey("frame_run"))
+                && FramesRelay.RequestedRun(args) != run.FrameRun)
                 return ToolResult.Say("The requested frame_run does not match this run.", true);
             var endedBefore = run.Ended is not null;
             var result = await run.CallAsync(tool, args, _stopping.Token).ConfigureAwait(false);
@@ -403,6 +464,7 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
         if (_ended is not { } ended)
             return ToolResult.Say("No run has started: call start_run first.", true);
         _ended = null;
+        _runHandle = null;
         return ToolResult.Say($"Run {ended.Run} has ended ({ended.Reason}); its report is {Path.Combine(ended.Folder, "report.json")}. "
             + "Tell the user its outcome; start_run starts another.", true);
     }
@@ -431,10 +493,12 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
         }
     }
 
-    async Task<ToolResult> StartAsync(JsonObject args)
+    async Task<ToolResult> StartAsync(JsonObject args, string? modernClient)
     {
         if (_run is { Ended: null })
-            return ToolResult.Say($"Run {_run.RunId} is going: finish it with report first.", true);
+            return ToolResult.Say(modernClient is not null || _runHandle is not null
+                ? "A run is going: finish it with report first."
+                : $"Run {_run.RunId} is going: finish it with report first.", true);
         _ended = null;
         await CloseRunAsync().ConfigureAwait(false);
         var key = DecisionKey ?? ApiKeys.Find(ApiKeys.TypeSafeKey);
@@ -474,10 +538,15 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
             var link = await _bridge.NextLinkAsync(deadline.Token).ConfigureAwait(false);
             _jev = new JevClient(JevOptions.FromSettings(key));
             _run = await PlaytestRun.OpenAsync(link, new RunRequest(request, kind, args["minutes"]?.GetValue<double>(),
-                args["time_limit_minutes"]?.GetValue<double>(), args["level"]?.GetValue<string>()), _jev, _client, Sandbox, _stopping.Token).ConfigureAwait(false);
+                args["time_limit_minutes"]?.GetValue<double>(), args["level"]?.GetValue<string>()),
+                _jev, modernClient ?? _client, Sandbox, _stopping.Token).ConfigureAwait(false);
             _watch = CloseWhenEndedAsync(_run);
             _relay = FramesRelay.Serve(WorkingFolder, _run.FrameRun, frames => CallAsync("frames", frames));
-            return ToolResult.Say(_run.Opening);
+            var started = ToolResult.Say(_run.Opening);
+            if (modernClient is null)
+                return started;
+            _runHandle = Guid.NewGuid().ToString("N");
+            return started with { Handle = ("run_handle", _runHandle) };
         }
         catch (RendezvousException e)
         {
@@ -527,6 +596,8 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
             await _run.DisposeAsync().ConfigureAwait(false);
         }
         _run = null;
+        if (!remember)
+            _runHandle = null;
         if (_relay is not null)
             await _relay.DisposeAsync().ConfigureAwait(false);
         _relay = null;

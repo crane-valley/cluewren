@@ -17,6 +17,8 @@ public sealed record RunRequest(string Request, string Kind, double? Minutes = n
 
 public sealed record ToolResult(string Text, IReadOnlyList<byte[]> Images, bool Error = false)
 {
+    internal (string Name, string Value)? Handle { get; init; }
+
     public static ToolResult Say(string text, bool error = false) => new(text, [], error);
 }
 
