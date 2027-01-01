@@ -110,9 +110,7 @@ public sealed class TestJournal(TestPlan plan, SuiteFiles files, string planSha2
     public string JunitStatus { get; set; } = "notRequested";
     public string? JunitSha256 { get; internal set; }
     public int Exit => Results.Exit(Trials.Select(t => t.Verdict), Interrupted, Errors.Count > 0);
-    public string[] Inconsistent => Trials.Where(t => t.Verdict is Verdict.Passed or Verdict.Failed or Verdict.Inconclusive)
-        .GroupBy(t => t.Attempt.Test.Id).Where(group => group.Select(t => t.Verdict).Distinct().Count() > 1)
-        .Select(group => group.Key).ToArray();
+    public string[] Inconsistent => Results.InconsistentCases(Trials.Select(t => (t.Attempt.Test.Id, t.Verdict)));
 
     public Dictionary<string, int> Counts => Enum.GetValues<Verdict>()
         .ToDictionary(Results.Name, v => Trials.Count(t => t.Verdict == v));

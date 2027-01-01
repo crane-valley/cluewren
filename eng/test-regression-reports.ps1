@@ -82,7 +82,7 @@ function New-Report([bool] $Failed) {
     return @{
         schemaVersion = 1; runId = [guid]::NewGuid().ToString('D'); mode = 'stateless'
         complete = $true; interrupted = $false; exitCode = [int]$Failed; junit = 'written'
-        cliVersion = '1'; kitVersion = '1'; project = $folder; suiteErrors = @()
+        cliVersion = '1'; kitVersion = '1'; project = $folder; suiteErrors = @(); inconsistentCases = @()
         counts = @{ notRun = 0; running = 0; failed = [int]$Failed; passed = [int](!$Failed)
             inconclusive = 0; cancelled = 0; error = 0 }
         attempts = @(@{ trialId = [guid]::NewGuid().ToString('D')
@@ -142,6 +142,9 @@ function Test-RepeatEvidence {
         { $copy.attempts = $copy.attempts[0,1,2]; $copy.counts.passed-- }
         { $copy.attempts[2].number = 3 }
         { $copy.attempts[0].number = 3 }
+        { $copy.inconsistentCases = @('door') }
+        { $copy.inconsistentCases = $null }
+        { $copy.Remove('inconsistentCases') }
         { $copy.runId = [guid]::Empty.ToString() }
     )) {
         $copy = $json | ConvertFrom-Json -AsHashtable
@@ -241,6 +244,46 @@ function Test-GroupComparison {
         $right | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
         Assert-Rejected "$edit" $mixed
     }
+}
+
+function Test-MixedVerdicts {
+    $run = New-GroupReport $true
+    $run.attempts[2].status = 'inconclusive'
+    $run.attempts[2].reason = 'unknown'
+    $run.attempts[2].items[-1].state = 'unknown'
+    $run.counts.inconclusive++
+    $run.attempts[1].status = 'passed'
+    $run.attempts[1].reason = 'satisfied'
+    $run.attempts[1].items[-1].state = 'met'
+    $run.counts.failed--
+    $run.inconsistentCases = @('map', 'door')
+    $read = {
+        $run | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
+        & (Join-Path $worker 'read-regression-results.ps1') -Report $after -ExitCode $run.exitCode
+    }
+    & $read | Out-Null
+    foreach ($wrong in @(@('door'), @('door', 'map'), @('map', 'map'), @('map', 1), 'map/door')) {
+        $run.inconsistentCases = $wrong
+        Assert-Rejected 'incorrect mixed verdicts' $read
+    }
+    $run.attempts[0].status = 'error'
+    $run.attempts[0].reason = 'cleanup_error'
+    $run.counts.passed--
+    $run.counts.error++
+    $run.exitCode = 2
+    $run.inconsistentCases = @('door')
+    & $read | Out-Null
+    $run.inconsistentCases = @('map', 'door')
+    Assert-Rejected 'counted an execution error as a game verdict' $read
+
+    $last = (New-GroupReport $false).attempts[0,1]
+    foreach ($attempt in $last) { $attempt.number = 3 }
+    $run.attempts += $last
+    $run.counts.passed += 2
+    $run.inconsistentCases = @('door', 'map')
+    & $read | Out-Null
+    $run.inconsistentCases = @('map', 'door')
+    Assert-Rejected 'used attempt order instead of first game verdict' $read
 }
 
 function Test-OtherVerdicts {
@@ -496,6 +539,7 @@ $fixed | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
 & $success
 & $pair | Out-Null
 Test-RepeatEvidence
+Test-MixedVerdicts
 Test-OtherVerdicts
 Test-GroupComparison
 Write-Output 'Checked report consistency and before/after comparison.'

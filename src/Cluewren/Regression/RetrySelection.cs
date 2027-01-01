@@ -8,7 +8,7 @@ internal static class RetrySelection
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
     sealed record Source(int SchemaVersion, Guid RunId, string Project, string Mode, bool Complete, bool Interrupted,
         string[] SuiteErrors, int? ExitCode, string PlanSha256, int SuiteTimeoutSeconds, Dictionary<string, string?> InputHashes,
-        Dictionary<string, int> Counts, Row[] Attempts);
+        Dictionary<string, int> Counts, string[] InconsistentCases, Row[] Attempts);
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
     sealed record Row(Guid TrialId, string CaseId, int Number, string Status, string Reason, Check[] Items);
@@ -89,6 +89,8 @@ internal static class RetrySelection
         }
         TestError.Require(Results.Exit(verdicts, false, false) == report.ExitCode && counts.Count == report.Counts.Count &&
             counts.All(p => report.Counts.TryGetValue(p.Key, out int n) && n == p.Value));
+        var inconsistent = Results.InconsistentCases(attempts.Select((row, i) => (row.CaseId, verdicts[i])));
+        TestError.Require(report.InconsistentCases.SequenceEqual(inconsistent));
         TestError.Require(retry.Count > 0, Reason.InvalidResult, "This run has no failed or inconclusive cases.");
         return first.Where(retry.Contains).ToArray();
     }

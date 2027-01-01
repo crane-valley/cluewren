@@ -37,6 +37,11 @@ public static class Results
         _ => reason.Classify() is Verdict.Error or Verdict.Cancelled,
     };
 
+    internal static string[] InconsistentCases(IEnumerable<(string CaseId, Verdict Verdict)> trials) =>
+        trials.Where(t => t.Verdict is Verdict.Passed or Verdict.Failed or Verdict.Inconclusive)
+            .GroupBy(t => t.CaseId, t => t.Verdict).Where(group => group.Distinct().Count() > 1)
+            .Select(group => group.Key).ToArray();
+
     public static int Exit(IEnumerable<Verdict> trials, bool interrupted, bool suiteError)
     {
         var counts = trials.ToHashSet();
