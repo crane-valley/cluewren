@@ -102,6 +102,19 @@ public sealed class RegressionRetryTests : IDisposable
         Assert.Equal(await Preview("--case", "door"), await Preview(Retry));
     }
 
+    [Test, RequiresWindows(windows11X64: true)]
+    public async Task A_retry_checks_the_order_of_mixed_verdicts_but_also_retries_consistent_failures()
+    {
+        await WriteRun(Reason.Satisfied, Reason.Mismatch, Reason.Mismatch,
+            Reason.Blocked, Reason.Mismatch, Reason.Satisfied);
+        Assert.Equal(await Preview("--case", "bridge", "--case", "door", "--case", "chest"), await Preview(Retry));
+        var report = JsonNode.Parse(File.ReadAllText(Report))!;
+        Assert.Equal(["bridge", "chest"], report["inconsistentCases"]!.AsArray().Select(id => id!.GetValue<string>()));
+        report["inconsistentCases"] = new JsonArray("chest", "bridge");
+        File.WriteAllText(Report, report.ToJsonString());
+        await Rejected(Retry);
+    }
+
     async Task Rejected(params string[] flags)
     {
         var output = new StringWriter();
@@ -129,6 +142,11 @@ public sealed class RegressionRetryTests : IDisposable
     [Arguments("suiteErrors")]
     [Arguments("exitCode")]
     [Arguments("counts")]
+    [Arguments("noSummary")]
+    [Arguments("noMixedCases")]
+    [Arguments("otherCase")]
+    [Arguments("duplicateCase")]
+    [Arguments("nullCase")]
     [Arguments("case")]
     [Arguments("order")]
     [Arguments("round")]
@@ -162,6 +180,11 @@ public sealed class RegressionRetryTests : IDisposable
             case "suiteErrors": data[change]!.AsArray().Add("cleanup_error"); break;
             case "exitCode": data[change] = 0; break;
             case "counts": data[change]!["passed"] = 6; break;
+            case "noSummary": data.AsObject().Remove("inconsistentCases"); break;
+            case "noMixedCases": data["inconsistentCases"] = new JsonArray(); break;
+            case "otherCase": data["inconsistentCases"] = new JsonArray("door"); break;
+            case "duplicateCase": data["inconsistentCases"] = new JsonArray("bridge", "bridge"); break;
+            case "nullCase": data["inconsistentCases"]![0] = null; break;
             case "case": attempts[0]!["caseId"] = "missing"; break;
             case "order": attempts[4]!["caseId"] = "chest"; break;
             case "round": attempts[3]!["number"] = 1; break;

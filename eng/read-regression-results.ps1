@@ -101,6 +101,8 @@ foreach ($reason in $run.suiteErrors) {
 $counts = @{ passed = 0; failed = 0; inconclusive = 0; cancelled = 0; error = 0; notRun = 0; running = 0 }
 $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 $trials = [Collections.Generic.HashSet[guid]]::new([guid[]]@($runId, [guid]::Empty))
+$firstVerdicts = [ordered]@{}
+$mixed = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($attempt in $run.attempts) {
     $trialId = [guid]::Empty
     if ($attempt -isnot [Collections.IDictionary] -or $attempt.status -isnot [string] -or
@@ -115,6 +117,23 @@ foreach ($attempt in $run.attempts) {
     }
     $counts[$attempt.status]++
     Assert-Checks $attempt
+    if ($attempt.status -cin 'passed', 'failed', 'inconclusive') {
+        $id = $attempt.caseId
+        if (!$firstVerdicts.Contains($id)) { $firstVerdicts[$id] = $attempt.status }
+        elseif ($firstVerdicts[$id] -cne $attempt.status) { [void]$mixed.Add($id) }
+    }
+}
+$summary = $run['inconsistentCases']
+if ($summary -isnot [array] -or $summary.Count -ne $mixed.Count) {
+    throw 'Unexpected number of inconsistent cases in results.json.'
+}
+$index = 0
+foreach ($id in $firstVerdicts.psbase.Keys) {
+    if (!$mixed.Contains($id)) { continue }
+    if ($summary[$index] -isnot [string] -or !$id.Equals($summary[$index], [StringComparison]::Ordinal)) {
+        throw 'The inconsistent cases in results.json do not match the game verdicts.'
+    }
+    $index++
 }
 $width = 0
 while ($width -lt $run.attempts.Count -and $run.attempts[$width].number -eq 1) { $width++ }
