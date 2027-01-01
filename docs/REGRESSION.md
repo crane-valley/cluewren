@@ -253,7 +253,9 @@ Use a prepared project with `Assets`, `ProjectSettings/ProjectVersion.txt` and `
 
 Cancelling the script can force the CLI to stop. If interrupted before clean shutdown and validation, the script returns 2 and keeps any partial output private. Once it commits a verified report it returns the CLI result. For a graceful interruption with exit code 130, run the CLI directly and press Ctrl+C once. Treat a PowerShell startup or parameter binding error as a job failure. An exit code of 1 identifies a failed expectation only with a matching verified report.
 
-The script waits up to 15 minutes for the matching editor to signal readiness, including the initial import. For a larger game, finish the import separately in a clean disposable copy and close Unity first. The script checks the project, selected cases, repeat order, run ID and exit code. After the editor closes, it compares each JSON outcome and duration with JUnit. Publication requires a matching `junitSha256` in `results.json`.
+The script waits up to 15 minutes for the matching editor to signal readiness, including the initial import. For a larger game, finish the import separately in a clean disposable copy and close Unity first.
+
+The script checks the project, selected cases, run ID and exit code. Every attempt needs a distinct trial ID. Each pass must list the same cases and checks in the same order. The worker and the comparison script both reject duplicate JSON fields. After the editor closes, the worker compares each JSON outcome and duration with JUnit. Publication requires a matching `junitSha256` in `results.json`.
 
 The worker requests a plan before opening Unity. To use a plan you reviewed in another job, pass its `planSha256` to `-ExpectPlan`. Use the same cases in the same order, repeat count and time budget. This example uses `$plan` from [Check the run plan](#check-the-run-plan).
 

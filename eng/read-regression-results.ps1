@@ -57,10 +57,38 @@ function Assert-Checks($Attempt) {
     if (!$valid) { throw 'The ordered checks and reason do not support the verdict.' }
 }
 
-$run = Get-Content -LiteralPath $Report -Raw | ConvertFrom-Json -AsHashtable -NoEnumerate
+function Assert-UniqueFields([Text.Json.JsonElement] $Element) {
+    if ($Element.ValueKind -eq 'Object') {
+        $fields = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($property in $Element.EnumerateObject()) {
+            if (!$fields.Add($property.Name)) { throw 'Duplicate field.' }
+            if ($property.Value.ValueKind -in 'Object', 'Array') { Assert-UniqueFields $property.Value }
+        }
+    } elseif ($Element.ValueKind -eq 'Array') {
+        foreach ($item in $Element.EnumerateArray()) {
+            if ($item.ValueKind -in 'Object', 'Array') { Assert-UniqueFields $item }
+        }
+    }
+}
+
+$path = (Resolve-Path -LiteralPath $Report).ProviderPath
+try {
+    $bytes = [IO.File]::ReadAllBytes($path)
+    $text = [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
+    $options = [Text.Json.JsonDocumentOptions]::new()
+    $options.MaxDepth = 24
+    $checksDuplicates = $null -ne $options.PSObject.Properties['AllowDuplicateProperties']
+    if ($checksDuplicates) { $options.AllowDuplicateProperties = $false }
+    $document = [Text.Json.JsonDocument]::Parse([ReadOnlyMemory[byte]]::new($bytes), $options)
+    try { if (!$checksDuplicates) { Assert-UniqueFields $document.RootElement } }
+    finally { $document.Dispose() }
+    $run = $text | ConvertFrom-Json -AsHashtable -NoEnumerate
+} catch { throw 'Expected valid UTF-8 JSON with unique field names in results.json.' }
+$runId = [guid]::Empty
 if ($run -isnot [Collections.IDictionary] -or $run.schemaVersion -isnot [long] -or $run.schemaVersion -ne 1 -or
     $run.mode -isnot [string] -or $run.mode -cne 'stateless' -or $run.project -isnot [string] -or !$run.project -or
-    $run.runId -isnot [string] -or ![guid]::TryParseExact($run.runId, 'D', [ref]([guid]::Empty)) -or
+    $run.runId -isnot [string] -or $run.runId.Length -ne 36 -or
+    ![guid]::TryParseExact($run.runId, 'D', [ref]$runId) -or $runId -eq [guid]::Empty -or
     $run.complete -isnot [bool] -or !$run.complete -or $run.interrupted -isnot [bool] -or
     $run.exitCode -isnot [long] -or $run.exitCode -ne $ExitCode -or $run.suiteErrors -isnot [array] -or
     $run.attempts -isnot [array] -or $run.attempts.Count -notin 1..100) {
@@ -72,8 +100,12 @@ foreach ($reason in $run.suiteErrors) {
 
 $counts = @{ passed = 0; failed = 0; inconclusive = 0; cancelled = 0; error = 0; notRun = 0; running = 0 }
 $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+$trials = [Collections.Generic.HashSet[guid]]::new([guid[]]@($runId, [guid]::Empty))
 foreach ($attempt in $run.attempts) {
+    $trialId = [guid]::Empty
     if ($attempt -isnot [Collections.IDictionary] -or $attempt.status -isnot [string] -or
+        $attempt.trialId -isnot [string] -or $attempt.trialId.Length -ne 36 -or
+        ![guid]::TryParseExact($attempt.trialId, 'D', [ref]$trialId) -or !$trials.Add($trialId) -or
         $attempt.status -cnotin $counts.Keys -or $attempt.status -ceq 'running' -or
         $attempt.number -isnot [long] -or $attempt.number -notin 1..100 -or
         !(Test-ReportId $attempt.caseId) -or
@@ -83,6 +115,19 @@ foreach ($attempt in $run.attempts) {
     }
     $counts[$attempt.status]++
     Assert-Checks $attempt
+}
+$width = 0
+while ($width -lt $run.attempts.Count -and $run.attempts[$width].number -eq 1) { $width++ }
+if (!$width -or $run.attempts.Count % $width) {
+    throw 'Expected complete passes in results.json.'
+}
+for ($i = $width; $i -lt $run.attempts.Count; $i++) {
+    $attempt = $run.attempts[$i]
+    $start = $run.attempts[$i % $width]
+    if ($attempt.caseId -cne $start.caseId -or $attempt.number -ne 1 + [Math]::Floor($i / $width) -or
+        ($attempt.items.id -join '/') -cne ($start.items.id -join '/')) {
+        throw 'Expected the same ordered cases and checks on every pass.'
+    }
 }
 if ($run.counts -isnot [Collections.IDictionary] -or $run.counts.Count -ne $counts.Count) {
     throw 'Unexpected set of status counts.'
