@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using Cluewren.Kit;
 using Cluewren.Mcp;
 using Cluewren.Regression;
 
@@ -114,6 +115,104 @@ public sealed class RegressionSuiteTests : IDisposable
             Assert.Throws<IOException>(() => Directory.Move(original, moved));
         }
         Directory.Move(original, moved);
+    }
+
+    [Test, RequiresWindows]
+    public void Each_checkpoint_reflects_the_latest_attempts_and_suite_state()
+    {
+        Fixture();
+        using var project = new LocalFolder(_root);
+        using var directory = new LocalFolder(project.Child("run", true));
+        var files = new SuiteFiles(project);
+        var plan = files.Suite.Select(null, 4, null);
+        var journal = new TestJournal(plan, files, new string('a', 64), _root, Guid.NewGuid(), directory);
+
+        void Check(bool complete = false)
+        {
+            if (complete) journal.Save(complete: true);
+            else journal.SaveCheckpoint();
+            using var report = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory.Root, "results.json")));
+            var root = report.RootElement;
+            Assert.Equal(complete, root.GetProperty("complete").GetBoolean());
+            Assert.Equal(journal.Id, root.GetProperty("runId").GetGuid());
+            Assert.Equal(JsonSerializer.Serialize(journal.Trials.Select(t => t.Report()), TestJson.Format),
+                root.GetProperty("attempts").GetRawText());
+            Assert.Equal(JsonSerializer.Serialize(journal.Counts), root.GetProperty("counts").GetRawText());
+            Assert.Equal(JsonSerializer.Serialize(journal.Inconsistent), root.GetProperty("inconsistentCases").GetRawText());
+            Assert.Equal(JsonSerializer.Serialize(journal.Errors.Select(e => e.Code())), root.GetProperty("suiteErrors").GetRawText());
+            Assert.Equal(journal.Interrupted, root.GetProperty("interrupted").GetBoolean());
+            Assert.Equal(journal.JunitStatus, root.GetProperty("junit").GetString());
+            Assert.Equal(complete ? journal.Exit : (int?)null, root.GetProperty("exitCode").Deserialize<int?>());
+        }
+
+        Check();
+        var first = journal.Trials[0];
+        first.Begin();
+        Check();
+        var result = new TrialResult();
+        result.Record(Reason.Mismatch);
+        ItemEvidence item = new(new("ready", "met", 1, null), null);
+        var execution = new TrialExecution(result, [item], 1, "Scene", null, "line 1\n\"second\" <&>");
+        first.Complete(execution);
+        Check();
+        first.Complete(execution with { Seconds = 2, Detail = "updated", Evidence = [] });
+        Check();
+        var passed = new TrialResult();
+        passed.Record(Reason.Satisfied);
+        journal.Trials[1].Complete(new(passed, [item], 3, null, new(0, 0, 0, true)));
+        journal.Trials[2].Begin();
+        Check();
+        journal.Trials[2].Complete(execution with { Detail = new string('x', 256_000) });
+        journal.Trials[3].NotRun(Reason.SuiteTimeout);
+        journal.Interrupted = true;
+        Check();
+        journal.AddError(Reason.OutputError);
+        journal.JunitStatus = "failed";
+        Check();
+        Check(complete: true);
+    }
+
+    [Test, RequiresWindows]
+    public void A_failed_checkpoint_keeps_the_previous_report_and_a_full_save_reads_the_current_evidence()
+    {
+        Fixture();
+        using var project = new LocalFolder(_root);
+        using var directory = new LocalFolder(project.Child("run", true));
+        var files = new SuiteFiles(project);
+        var plan = files.Suite.Select(null, 2, null);
+        var journal = new TestJournal(plan, files, new string('a', 64), _root, Guid.NewGuid(), directory);
+        var path = Path.Combine(directory.Root, "results.json");
+        var result = new TrialResult();
+        result.Record(Reason.Satisfied);
+        var sample = new TestSample(plan.Attempts[0].Id, 1, null, null, null,
+            new() { ["score"] = JsonSerializer.SerializeToElement(1) }, new());
+        ItemEvidence item = new(new("ready", "met", 1, null), sample);
+        journal.Trials[0].Complete(new(result, [item], 1, "Scene", null));
+        journal.SaveCheckpoint();
+        var previous = File.ReadAllBytes(path);
+        journal.Trials[1].Complete(new(result, [], double.NaN, null, null));
+        var error = Assert.ThrowsExactly<TestError>(() => journal.SaveCheckpoint());
+        Assert.Equal(Reason.OutputError, error.Reason);
+        Assert.Equal(previous, File.ReadAllBytes(path));
+        Assert.Empty(Directory.EnumerateFiles(directory.Root, "*.tmp"));
+
+        journal.Trials[1].Complete(new(result, [], 2, null, null));
+        journal.SaveCheckpoint();
+        void Check(int score)
+        {
+            using var report = JsonDocument.Parse(File.ReadAllBytes(path));
+            var attempts = report.RootElement.GetProperty("attempts");
+            Assert.Equal(2, attempts[1].GetProperty("seconds").GetInt32());
+            var saved = attempts[0].GetProperty("items")[0].GetProperty("sample");
+            Assert.Equal(score, saved.GetProperty("values").GetProperty("score").GetInt32());
+        }
+        Check(1);
+        sample.Values["score"] = JsonSerializer.SerializeToElement(2);
+        journal.Save();
+        Check(2);
+        sample.Values["score"] = JsonSerializer.SerializeToElement(3);
+        journal.Save(complete: true);
+        Check(3);
     }
 
     [Test, RequiresWindows]
