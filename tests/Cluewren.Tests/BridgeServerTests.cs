@@ -636,10 +636,20 @@ public sealed class BridgeServerTests : IDisposable
         await using var server = await StartAsync();
         await using var plugin = await FakePlugin.ConnectAsync(server.Url, Secret, _project);
         var link = await server.NextLinkAsync();
-        var refused = false;
-        for (var i = 0; i < 64 && !refused; i++)
-            refused = !link.TryPost("note", json => json.WriteString("text", Megabyte));
-        Assert.True(refused);
+        var (posted, refusalsInARow) = (0, 0);
+        while (refusalsInARow < 10)
+        {
+            if (link.TryPost("note", json => json.WriteString("text", Megabyte)))
+            {
+                Assert.True(++posted < 64);
+                refusalsInARow = 0;
+            }
+            else
+            {
+                refusalsInARow++;
+                await Task.Delay(20);
+            }
+        }
         Assert.InRange(link.QueuedBytes, 1, 16 * 1024 * 1024);
         var queued = link.QueuedBytes;
         await Assert.ThrowsExactlyAsync<GameDisconnectedException>(
