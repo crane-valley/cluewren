@@ -8,7 +8,8 @@ param(
     [string[]] $Case,
     $Repeat = 1,
     $SuiteTimeoutSeconds,
-    [string] $ExpectPlan
+    [string] $ExpectPlan,
+    [string] $RetryFrom
 )
 
 $ErrorActionPreference = 'Stop'
@@ -144,6 +145,14 @@ try {
         }
         $Repeat = [int]$Repeat
         $hasCases = $PSBoundParameters.ContainsKey('Case')
+        $retrying = $PSBoundParameters.ContainsKey('RetryFrom')
+        if ($retrying) {
+            $source = [guid]::Empty
+            if ($hasCases -or $RetryFrom.Length -ne 36 -or
+                ![guid]::TryParseExact($RetryFrom, 'D', [ref]$source) -or $source -eq [guid]::Empty) {
+                throw 'Specify -RetryFrom with one run ID and omit -Case.'
+            }
+        }
         if ($hasCases -and (!$Case -or $Case.Count -gt 100)) {
             throw 'Specify one to 100 case IDs.'
         }
@@ -207,6 +216,7 @@ try {
         $xml = Join-Path $Results 'junit.unverified'
 
         $testArgs = @('test', '--project', $Project, '--repeat', "$Repeat")
+        if ($retrying) { $testArgs += @('--retry-from', $RetryFrom) }
         foreach ($id in $Case) { $testArgs += @('--case', $id) }
         if ($PSBoundParameters.ContainsKey('SuiteTimeoutSeconds')) {
             $testArgs += @('--suite-timeout-seconds', "$SuiteTimeoutSeconds")
@@ -219,7 +229,7 @@ try {
             throw 'Timed out checking the test plan.'
         }
         if ($brain.ExitCode -ne 0) {
-            $reason = if ($errors.Result -cmatch '\A(invalid_suite|kit_mismatch|invalid_arguments|invalid_path|unsupported_platform|output_error)\b') {
+            $reason = if ($errors.Result -cmatch '\A(invalid_suite|kit_mismatch|invalid_arguments|invalid_path|invalid_result|unsupported_platform|output_error)\b') {
                 $Matches[1]
             } else { 'plan_error' }
             throw "$reason. Run test --plan with the same options and use a matching CLI and script."

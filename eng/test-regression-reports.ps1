@@ -50,6 +50,16 @@ function Test-InstalledWorker([string] $directory, [string] $worker) {
         -Results $unused -ExpectPlan ('A' * 64) -Unity (Join-Path $folder 'missing.exe') 2>&1
     if ($LASTEXITCODE -ne 2 -or ($message -join "`n") -cnotmatch 'Specify -ExpectPlan' -or
         (Test-Path -LiteralPath $unused)) { throw 'The packaged worker accepted an invalid plan digest.' }
+    foreach ($source in 'bad-id', [guid]::Empty.ToString('D')) {
+        $message = pwsh -NoProfile -File (Join-Path $worker 'test-regression.ps1') -Cli $cli -Project $sample `
+            -Results $unused -RetryFrom $source -Unity (Join-Path $folder 'missing.exe') 2>&1
+        if ($LASTEXITCODE -ne 2 -or ($message -join "`n") -cnotmatch 'Specify -RetryFrom' -or
+            (Test-Path -LiteralPath $unused)) { throw 'The packaged worker failed the retry run ID check.' }
+    }
+    $message = pwsh -NoProfile -File (Join-Path $worker 'test-regression.ps1') -Cli $cli -Project $sample `
+        -Results $unused -RetryFrom ([guid]::NewGuid().ToString('D')) -Case chest-exit -Unity (Join-Path $folder 'missing.exe') 2>&1
+    if ($LASTEXITCODE -ne 2 -or ($message -join "`n") -cnotmatch 'Specify -RetryFrom' -or
+        (Test-Path -LiteralPath $unused)) { throw 'The packaged worker failed to reject conflicting selections.' }
 }
 if ($PSBoundParameters.ContainsKey('InstallDirectory')) {
     $install = (Resolve-Path -LiteralPath $InstallDirectory).Path
