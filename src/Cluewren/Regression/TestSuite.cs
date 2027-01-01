@@ -91,12 +91,26 @@ public sealed record TestSuite(int SchemaVersion, string KitVersion, string Prof
         return suite;
     }
 
-    public TestPlan Select(string? id, int repeat, int? seconds)
+    public TestPlan Select(string? id, int repeat, int? seconds) =>
+        SelectCases(id == null ? [] : [id], repeat, seconds);
+
+    public TestPlan SelectCases(IReadOnlyList<string> ids, int repeat, int? seconds)
     {
-        var cases = Cases.Where(c => id == null || c.Id == id).ToArray();
-        TestError.Require(cases.Length > 0, Reason.InvalidSuite, "Unknown case. Choose an exact ID from test --list.");
-        TestError.Require(repeat is >= 1 and <= MaxAttempts &&
-            repeat * cases.Length <= MaxAttempts, Reason.InvalidSuite, "Select 1 to 100 attempts.");
+        int count = ids.Count == 0 ? Cases.Length : ids.Count;
+        TestError.Require(count is >= 1 and <= MaxAttempts && repeat is >= 1 and <= MaxAttempts &&
+            repeat * count <= MaxAttempts, Reason.InvalidSuite, "Select 1 to 100 attempts.");
+        var cases = Cases;
+        if (ids.Count != 0)
+        {
+            var available = Cases.ToDictionary(c => c.Id, StringComparer.Ordinal);
+            cases = new TestCase[ids.Count];
+            for (int i = 0; i < ids.Count; i++)
+            {
+                if (!available.Remove(ids[i], out var test))
+                    throw new TestError(Reason.InvalidSuite, "Choose distinct, exact IDs from test --list.");
+                cases[i] = test;
+            }
+        }
         var attempts = Enumerable.Range(1, repeat)
             .SelectMany(number => cases.Select(test => new Attempt(test, number, Guid.NewGuid()))).ToArray();
         int needed = Math.Max(600, 360 + attempts.Sum(a => a.Test.Budget));

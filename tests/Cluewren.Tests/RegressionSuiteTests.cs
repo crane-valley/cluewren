@@ -93,6 +93,11 @@ public sealed class RegressionSuiteTests : IDisposable
         Assert.Equal(["chest1", "door1", "chest2", "door2"], attempts.Select(a => a.Test.Id + a.Number));
         Assert.Equal(4, attempts.DistinctBy(a => a.Id).Count());
         Assert.Throws<TestError>(() => both.Select(null, 51, null));
+        var selected = both.SelectCases(["door", "chest"], 2, null).Attempts;
+        Assert.Equal(["door1", "chest1", "door2", "chest2"], selected.Select(a => a.Test.Id + a.Number));
+        Assert.Equal(4, selected.DistinctBy(a => a.Id).Count());
+        Assert.Throws<TestError>(() => both.SelectCases(["chest", "chest"], 1, null));
+        Assert.Equal(100, both.SelectCases(["chest", "door"], 50, null).Attempts.Length);
     }
 
     string Fixture()

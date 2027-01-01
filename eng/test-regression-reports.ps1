@@ -32,6 +32,14 @@ function Test-InstalledWorker([string] $directory, [string] $worker) {
         $plan.planSha256 -isnot [string] -or $plan.planSha256 -cnotmatch '\A[a-f0-9]{64}\z') {
         throw 'Unexpected plan from the packaged CLI.'
     }
+    $json = & $cli test --project $sample --case local-copy --case chest-exit --repeat 2 --plan
+    if ($LASTEXITCODE -ne 0) { throw 'The packaged CLI rejected multiple cases.' }
+    $ordered = ($json -join "`n") | ConvertFrom-Json -AsHashtable -NoEnumerate
+    if ($ordered.caseIds.Count -ne 2 -or $ordered.caseIds[0] -cne 'local-copy' -or
+        $ordered.caseIds[1] -cne 'chest-exit' -or $ordered.attemptCount -ne 4 -or
+        $ordered.suiteTimeoutSeconds -ne 1840 -or $ordered.planSha256 -ceq $plan.planSha256) {
+        throw 'The packaged CLI changed the selection, order or time budget.'
+    }
     $PSNativeCommandUseErrorActionPreference = $false
     $unused = Join-Path $folder 'unused'
     $message = pwsh -NoProfile -File (Join-Path $worker 'test-regression.ps1') -Cli $cli -Project $sample `
