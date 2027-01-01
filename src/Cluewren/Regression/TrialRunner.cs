@@ -84,6 +84,16 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
         }
         finally
         {
+            void RecoveryFailure(Exception error, string operation, CancellationToken deadline = default)
+            {
+                if (error is not OperationCanceledException)
+                    result.Record(Failure(error));
+                result.Record(Reason.CleanupError);
+                detail ??= error is OperationCanceledException && deadline.IsCancellationRequested
+                    ? $"Cleanup timed out while {operation}."
+                    : $"Cleanup failed while {operation}.";
+            }
+
             // Each step gets the time left from the same close instant, even after Ctrl+C.
             using var closing = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             if (observing)
@@ -92,9 +102,13 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
                 try
                 {
                     if (await editor.Freeze(attempt.Id, release.Token) is { } failure)
+                    {
                         result.Record(failure);
+                        if (failure == Reason.CleanupError)
+                            detail ??= "Cleanup failed while freezing the game.";
+                    }
                 }
-                catch (Exception e) { RecoveryFailure(result, e); }
+                catch (Exception e) { RecoveryFailure(e, "freezing the game", release.Token); }
             }
             if (child != null)
             {
@@ -125,35 +139,35 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
                     }
                     await child.Finish(finishing.Token);
                 }
-                catch (Exception e) { RecoveryFailure(result, e); }
+                catch (Exception e) { RecoveryFailure(e, "finishing the test process", finishing.Token); }
                 cleanup = child.ReceivedCleanup;
                 if (cleanup != null)
+                {
                     result.Cleanup(cleanup);
+                    if (!cleanup.CleanupOk)
+                        detail ??= "The test process reported incomplete cleanup.";
+                }
                 try { child.Dispose(); }
-                catch (Exception e) { RecoveryFailure(result, e); }
+                catch (Exception e) { RecoveryFailure(e, "closing the test process"); }
             }
             if (started)
             {
                 try { await editor.Stop(attempt.Id, closing.Token); }
-                catch (Exception e) { RecoveryFailure(result, e); }
+                catch (Exception e) { RecoveryFailure(e, "stopping play", closing.Token); }
             }
             if (closing.IsCancellationRequested)
+            {
                 result.Record(Reason.CleanupError);
+                detail ??= "Cleanup exceeded the time limit.";
+            }
             if (prepared || interruptedBefore)
             {
                 using var check = new CancellationTokenSource(TimeSpan.FromSeconds(60));
                 try { await editor.Verify(attempt.Id, interruptedBefore, check.Token); }
-                catch (Exception e) { RecoveryFailure(result, e); }
+                catch (Exception e) { RecoveryFailure(e, "checking the editor state", check.Token); }
             }
         }
         return new(result, judge?.Evidence ?? [], watch.Elapsed.TotalSeconds, scene, cleanup, detail);
-    }
-
-    static void RecoveryFailure(TrialResult result, Exception e)
-    {
-        if (e is not OperationCanceledException)
-            result.Record(Failure(e));
-        result.Record(Reason.CleanupError);
     }
 
     public static Reason Failure(Exception e) => e switch

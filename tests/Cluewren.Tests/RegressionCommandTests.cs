@@ -528,6 +528,35 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Single(XDocument.Load(Xml).Descendants("skipped"));
     }
 
+    [WindowsTheory(windows11X64: true)]
+    [InlineData("freeze-error", "Cleanup failed while freezing the game.")]
+    [InlineData("freeze-report", "Cleanup failed while freezing the game.")]
+    [InlineData("close-timeout", "Cleanup failed while stopping play.")]
+    [InlineData("verify-error", "Cleanup failed while checking the editor state.")]
+    [InlineData("recovery-errors", "Cleanup failed while freezing the game.")]
+    [InlineData("start-error", "Initial isolation check failed.")]
+    public async Task Cleanup_diagnostics_identify_the_first_failure_without_copying_exception_text(
+        string mode, string detail)
+    {
+        _editor.Mode = mode;
+        Assert.Equal(2, await Invoke("--repeat", "2", "--junit", Xml));
+        var report = Report();
+        var attempts = report.GetProperty("attempts");
+        Assert.Equal("error", attempts[0].GetProperty("status").GetString());
+        Assert.Equal(mode == "start-error" ? "isolation_error" : "cleanup_error",
+            attempts[0].GetProperty("reason").GetString());
+        Assert.Contains("cleanup_error", attempts[0].GetProperty("reasons").EnumerateArray().Select(r => r.GetString()));
+        Assert.Equal(detail, attempts[0].GetProperty("detail").GetString());
+        Assert.Contains(detail, _error.ToString());
+        Assert.Equal("notRun", attempts[1].GetProperty("status").GetString());
+        Assert.Equal(1, _editor.Restored);
+        Assert.Equal(1, _editor.Verified);
+        var xml = XDocument.Load(Xml);
+        Assert.Single(xml.Descendants("error"));
+        Assert.Single(xml.Descendants("skipped"));
+        Assert.DoesNotContain("private diagnostic", $"{report} {_error} {_output} {xml}");
+    }
+
     [WindowsFact(windows11X64: true)]
     public async Task An_external_file_winning_the_report_race_is_left_intact()
     {
@@ -678,6 +707,7 @@ public sealed class RegressionCommandTests : IDisposable
         public Task Start(Guid id, TestDescription definition, CancellationToken ct)
         {
             Starts++;
+            if (Mode == "start-error") throw new TestError(Reason.IsolationError, "Initial isolation check failed.");
             if (Mode == "start-cancel")
             {
                 Cancel.Cancel();
@@ -729,6 +759,8 @@ public sealed class RegressionCommandTests : IDisposable
         public Task<Reason?> Freeze(Guid id, CancellationToken ct)
         {
             Frozen++;
+            if (Mode is "freeze-error" or "recovery-errors") throw new TestError(Reason.CleanupError, "private diagnostic");
+            if (Mode == "freeze-report") return Task.FromResult<Reason?>(Reason.CleanupError);
             return Task.FromResult<Reason?>(Mode is "missed-fault" or "received-fault" ? Reason.TargetMismatch : null);
         }
 
@@ -736,13 +768,15 @@ public sealed class RegressionCommandTests : IDisposable
         {
             Restored++;
             if (Mode == "close-cancel") Cancel.Cancel();
-            if (Mode == "close-timeout") throw new OperationCanceledException();
+            if (Mode is "close-timeout" or "recovery-errors" or "start-error")
+                throw new OperationCanceledException("private diagnostic");
             return Task.CompletedTask;
         }
         public Task Verify(Guid id, bool interruptedBefore, CancellationToken ct)
         {
             InterruptedBefore = interruptedBefore;
             Verified++;
+            if (Mode is "verify-error" or "recovery-errors") throw new TestError(Reason.CleanupError, "private diagnostic");
             return Task.CompletedTask;
         }
         public ValueTask DisposeAsync()
