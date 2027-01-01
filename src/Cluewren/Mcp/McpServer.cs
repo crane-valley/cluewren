@@ -126,16 +126,52 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
 
     public SandboxMode Sandbox { get; init; }
 
-    public async Task ServeAsync(TextReader input)
+    public Task ServeAsync(TextReader input) => ServeAsync(input, stopOnEnd: false);
+
+    public async Task ServeAsync(TextReader input, bool stopOnEnd)
     {
-        var calls = new List<Task>();
-        while (await input.ReadLineAsync().ConfigureAwait(false) is { } line)
+        const int maxPending = 16;
+        var patience = TimeSpan.FromSeconds(waitSeconds) + StopPatience;
+        var pending = new List<Task>(maxPending);
+        Task<string?>? reading = null;
+        while (true)
         {
-            if (string.IsNullOrWhiteSpace(line))
+            if (reading is null && pending.Count < maxPending)
+            {
+                reading = input.ReadLineAsync();
+                pending.Add(reading);
+            }
+
+            var finished = pending[0];
+            if (pending.Count > 1)
+            {
+                var next = Task.WhenAny(pending);
+                finished = await (reading is null ? next.WaitAsync(patience) : next).ConfigureAwait(false);
+            }
+            pending.Remove(finished);
+            if (finished != reading)
+            {
+                await finished.ConfigureAwait(false);
                 continue;
-            calls.Add(HandleLineAsync(line));
-            calls.RemoveAll(call => call.IsCompleted);
+            }
+
+            var line = await reading.ConfigureAwait(false);
+            if (line is null)
+                break;
+            reading = null;
+            if (!string.IsNullOrWhiteSpace(line))
+            {
+                var reply = HandleLineAsync(line);
+                if (!reply.IsCompletedSuccessfully)
+                    pending.Add(reply);
+            }
         }
+        if (stopOnEnd)
+            lock (_gate)
+                if (_pending is { } going && !going.Task.IsCompleted && Stoppable(going.Tool))
+                    _run?.StopPlaying();
+        var drain = stopOnEnd ? TimeSpan.FromSeconds(2) : patience;
+        await Task.WhenAll(pending).WaitAsync(drain).ConfigureAwait(false);
     }
 
     Task HandleLineAsync(string line)
@@ -144,12 +180,33 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
         try
         {
             value = JsonNode.Parse(line, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false });
+            // JsonNode defers decoding surrogate escapes until a string is read, sometimes while sending the reply.
+            if (line.Contains(@"\uD", StringComparison.OrdinalIgnoreCase))
+                ReadStrings(value);
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or InvalidOperationException)
         {
             return ErrorAsync(null, -32700, "Parse error");
         }
         return value is JsonObject message ? HandleAsync(message) : ErrorAsync(null, -32600, "Invalid Request");
+    }
+
+    static void ReadStrings(JsonNode? value)
+    {
+        switch (value)
+        {
+            case JsonObject obj:
+                foreach (var pair in obj)
+                    ReadStrings(pair.Value);
+                break;
+            case JsonArray array:
+                foreach (var item in array)
+                    ReadStrings(item);
+                break;
+            case JsonValue text when text.GetValueKind() == JsonValueKind.String:
+                _ = text.GetValue<string>();
+                break;
+        }
     }
 
     Task ErrorAsync(JsonNode? id, int code, string message, JsonObject? data = null)
@@ -163,18 +220,17 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
     async Task SendAsync(JsonObject message)
     {
         message["jsonrpc"] = "2.0";
-        var text = message.ToJsonString();
         try
         {
-            await _send.WaitAsync().ConfigureAwait(false);
+            await _send.WaitAsync(_stopping.Token).ConfigureAwait(false);
         }
-        catch (ObjectDisposedException)
+        catch (Exception e) when (e is ObjectDisposedException or OperationCanceledException)
         {
             return;
         }
         try
         {
-            await output.WriteLineAsync(text).ConfigureAwait(false);
+            await output.WriteLineAsync(message.ToJsonString()).ConfigureAwait(false);
             await output.FlushAsync().ConfigureAwait(false);
         }
         finally
@@ -628,7 +684,6 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
             if (locked)
                 _runLock.Release();
         }
-        _send.Dispose();
         // The call still holding the lock goes on to use these.
         if (!locked)
             return;

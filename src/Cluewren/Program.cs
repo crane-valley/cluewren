@@ -75,11 +75,21 @@ static async Task<int> ServeMcp()
     if (SandboxSetting() is not { } sandbox)
         return 2;
     var utf8 = new UTF8Encoding(false);
-    var output = new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true };
-    Console.SetOut(Console.Error);
-    await using var server = new McpServer(output) { Sandbox = sandbox };
-    await server.ServeAsync(new StreamReader(Console.OpenStandardInput(), utf8)).ConfigureAwait(false);
-    return 0;
+    try
+    {
+        using var pipe = McpOutput.Open();
+        var output = new StreamWriter(pipe, utf8) { AutoFlush = true };
+        Console.SetOut(Console.Error);
+        using var input = new StreamReader(Console.OpenStandardInput(), utf8);
+        await using var server = new McpServer(output) { Sandbox = sandbox };
+        await server.ServeAsync(input, stopOnEnd: true).ConfigureAwait(false);
+        return 0;
+    }
+    catch (Exception e) when (e is IOException or TimeoutException)
+    {
+        Console.Error.WriteLine("The MCP connection closed or stalled before all replies were sent.");
+        return 2;
+    }
 }
 
 static async Task<int> WithCancellation(Func<CancellationToken, Task<int>> action)
