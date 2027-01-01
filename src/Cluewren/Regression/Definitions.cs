@@ -65,7 +65,7 @@ public static class Definitions
         for (int i = 0; i < names.Length; i++)
         {
             var item = definition.Items[i];
-            string role = i == 0 ? "initial" : i == names.Length - 1 ? "expectation" : "precondition";
+            string role = test.Role(i);
             Require(item != null && item.Id == names[i] && item.Role == role &&
                 (item.Reads.Length > 0 || item.InteractionKey != null) &&
                 item.Reads.All(index => index >= 0 && index < reads.Length) &&

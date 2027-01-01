@@ -21,10 +21,12 @@ const string Usage = """
                                                  use --host to wait for only the editor or only a built game
                                                  play for 30 seconds by default (limited to 5 through 360)
                                                  optional connection limit of 1 to 4294967 whole seconds
-      cluewren test [--project <folder>] [--list | [--case <id>]... [--repeat <n>]
+      cluewren test [--project <folder>] [--list | [[--case <id>]... | --retry-from <run-id>] [--repeat <n>]
                     [--suite-timeout-seconds <n>] [--plan | [--expect-plan <sha256>] [--junit <new absolute file>]]]
                                                  run checked-in Unity tests on Windows 11 x64
                                                  repeat --case for distinct IDs in the order to run them
+                                                 --retry-from selects failed or inconclusive cases in a completed run
+                                                 in this project, once each by default
                                                  --plan prints JSON without connecting to Unity
                                                  --expect-plan checks that the inputs and settings still match
       cluewren --help                            show help. You can also use -h or --help after a command

@@ -40,7 +40,7 @@ The other case, `local-copy`, opens a different scene and changes only a copy of
 
 `--list` checks the manifest and all source files without compiling or contacting Unity. It accepts only `--project`.
 
-Give each selected ID its own `--case`. Each pass follows the order you specify. The example above runs `local-copy`, then `chest-exit`, then both again in that order. Omit `--case` to run the whole suite in declaration order. An unknown or repeated ID stops the command before any case runs. Use `--repeat` to repeat the selection.
+Give each selected ID its own `--case`. Each pass follows the order you specify. The example above runs `local-copy`, then `chest-exit`, then both again in that order. Omit both `--case` and `--retry-from` to run the whole suite in declaration order. An unknown or repeated ID stops the command before any case runs. Use `--repeat` to repeat the selection.
 
 All attempts use the same editor, with a fresh child process per attempt. The CLI takes one snapshot of the inputs at the start. To change a check, edit it and start a new invocation. Restart the editor after changing project settings or dependencies.
 
@@ -67,6 +67,29 @@ Once the dedicated editor is ready, use the same selection with the digest from 
 The digest covers the exact manifest bytes, every declared harness and optional library, the ordered case selection, repeat count and effective timeout. Even an edit to an unselected case changes the digest. Game assets, the editor and project settings are outside this check. If the plan changes, the CLI returns 2 without contacting the editor. Review the inputs and request a new plan. Use `--junit` only for execution.
 
 `--repeat` accepts 1 to 100. The total is at most 100 attempts. The observation timeout is per case, from 1 to 300 seconds. Allow additional time for import, compilation, loading and recovery. The automatic budget in seconds is the larger of 600 and 360 plus the sum of 340 and the observation timeout for each attempt. An explicit `--suite-timeout-seconds` must cover that budget and be between 600 and 86400. For ten 45-second attempts allow at least 4210 seconds.
+
+### Retry failed or inconclusive cases
+
+Use the `CLUEWREN_RUN_ID` from a completed run in the same project. Cluewren selects each case that failed or was inconclusive at least once, even if it passed on another attempt. The cases follow the order of the original selection. The new run makes one attempt per case by default and calculates its own time budget. Set `--repeat` to run the selection more than once.
+
+```powershell
+$runId = Read-Host 'Run ID'
+$retry = @('test', '--project', $game, '--retry-from', $runId)
+$json = & $cli @retry --plan
+if ($LASTEXITCODE -ne 0) { throw 'Cannot select cases from this run.' }
+$plan = ($json -join "`n") | ConvertFrom-Json
+$plan | Select-Object caseIds, attemptCount, suiteTimeoutSeconds
+```
+
+Review the case IDs. With the dedicated editor ready, run the selection with its own plan digest.
+
+```powershell
+& $cli @retry --expect-plan $plan.planSha256
+```
+
+Use a trusted local `results.json` of at most 16 MiB in the original run folder. A retry requires a complete report with a plan digest, unchanged test inputs and no interruption or execution error. If every attempt passed, the command returns 2 and launches no cases. To choose cases yourself, use `--case` in place of `--retry-from`.
+
+Keep both run IDs. The retry has its own report and covers only the selected cases. Run the whole suite to check the remaining cases.
 
 ## Write a check
 
