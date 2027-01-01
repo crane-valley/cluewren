@@ -253,10 +253,24 @@ public sealed class RegressionCommandTests : IDisposable
     {
         var plan = await Preview("--suite-timeout-seconds", "1500");
         Assert.Equal(1500, plan.GetProperty("suiteTimeoutSeconds").GetInt32());
-        Assert.Equal(0, await Invoke("--expect-plan", plan.GetProperty("planSha256").GetString()!,
-            "--suite-timeout-seconds", "1500"));
+        var digest = plan.GetProperty("planSha256").GetString()!;
+        Assert.Equal(0, await Invoke("--expect-plan", digest, "--suite-timeout-seconds", "1500"));
         Assert.Equal(1, _editor.Connections);
-        Assert.True(Report().GetProperty("complete").GetBoolean());
+        var report = Report();
+        Assert.True(report.GetProperty("complete").GetBoolean());
+        Assert.Equal(digest, report.GetProperty("planSha256").GetString());
+    }
+
+    [Test, RequiresWindows(windows11X64: true)]
+    public async Task An_unpinned_run_records_the_plan_only_in_the_local_report()
+    {
+        var plan = await Preview();
+        var digest = plan.GetProperty("planSha256").GetString()!;
+        Assert.Equal(0, await Invoke("--junit", Xml));
+        Assert.Equal(digest, Report().GetProperty("planSha256").GetString());
+        Assert.DoesNotContainSubstring(digest, File.ReadAllText(Xml));
+        Assert.DoesNotContainSubstring(digest, _output.ToString());
+        Assert.DoesNotContainSubstring(digest, _error.ToString());
     }
 
     [Test, RequiresWindows(windows11X64: true)]

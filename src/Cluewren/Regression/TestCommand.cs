@@ -149,17 +149,14 @@ public static class TestCommand
                 return 0;
             }
             var plan = files.Suite.SelectCases(options.CaseIds, options.Repeat, options.Timeout);
-            if (options.Plan || options.ExpectedPlan != null)
+            var preview = plan.Preview(files);
+            if (options.Plan)
             {
-                var preview = plan.Preview(files);
-                if (options.Plan)
-                {
-                    TestError.Require(TryWrite(output, JsonSerializer.Serialize(preview, TestJson.Format)), Reason.OutputError);
-                    return 0;
-                }
-                TestError.Require(preview.PlanSha256 == options.ExpectedPlan, Reason.InvalidSuite,
-                    "The test inputs or execution settings changed. Check test --plan again.");
+                TestError.Require(TryWrite(output, JsonSerializer.Serialize(preview, TestJson.Format)), Reason.OutputError);
+                return 0;
             }
+            TestError.Require(options.ExpectedPlan == null || preview.PlanSha256 == options.ExpectedPlan,
+                Reason.InvalidSuite, "The test inputs or execution settings changed. Check test --plan again.");
             long deadline = Environment.TickCount64 + plan.Seconds * 1000L;
             using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(plan.Seconds));
             using var suite = new SuiteCancellation(cancellation, budget.Token, deadline);
@@ -182,7 +179,7 @@ public static class TestCommand
             TestChild.RetireLeftovers(runs);
             var id = Guid.NewGuid();
             aggregate = runs.NewDirectory(id);
-            journal = new TestJournal(plan, files, project.Root, id, aggregate)
+            journal = new TestJournal(plan, files, preview.PlanSha256, project.Root, id, aggregate)
             {
                 JunitStatus = junit == null ? "notRequested" : "pending",
             };

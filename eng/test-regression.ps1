@@ -7,7 +7,8 @@ param(
     [string] $Cli = 'cluewren.exe',
     [string[]] $Case,
     $Repeat = 1,
-    $SuiteTimeoutSeconds
+    $SuiteTimeoutSeconds,
+    [string] $ExpectPlan
 )
 
 $ErrorActionPreference = 'Stop'
@@ -153,6 +154,10 @@ try {
             }
             $SuiteTimeoutSeconds = [int]$SuiteTimeoutSeconds
         }
+        $pinned = $PSBoundParameters.ContainsKey('ExpectPlan')
+        if ($pinned -and $ExpectPlan -cnotmatch '\A[0-9a-f]{64}\z') {
+            throw 'Specify -ExpectPlan using the lowercase planSha256 from test --plan.'
+        }
         Assert-CluewrenDesktop
         $Project = [IO.Path]::TrimEndingDirectorySeparator((Resolve-Path -LiteralPath $Project).Path)
         if (!(Test-Path -LiteralPath (Join-Path $Project 'CluewrenTests/suite.json') -PathType Leaf)) {
@@ -241,6 +246,9 @@ try {
                 throw 'The CLI returned an unexpected case ID.'
             }
         }
+        if ($pinned -and ![string]::Equals($ExpectPlan, $plan.planSha256, [StringComparison]::Ordinal)) {
+            throw 'The test plan changed. Check the inputs and options with test --plan.'
+        }
         $selected = $plan.caseIds
         $watchdog = $plan.suiteTimeoutSeconds
         $testArgs += @('--expect-plan', $plan.planSha256, '--junit', $xml)
@@ -297,7 +305,10 @@ try {
         $id = [guid]::ParseExact($run[0].Groups[1].Value, 'D').ToString('D')
         [Console]::Out.WriteLine("CLUEWREN_RUN_ID=$id")
         $report = Join-Path $Project ".cluewren/runs/$id/results.json"
-        $expected = @{ ExpectedProject = $Project; ExpectedCases = $selected; Repeat = $Repeat }
+        $expected = @{
+            ExpectedProject = $Project; ExpectedCases = $selected; Repeat = $Repeat
+            ExpectedPlan = $plan.planSha256
+        }
         $code = $brain.ExitCode
 
         # Keep the normal wait interruptible. The cleanup block also runs when Ctrl+C stops the pipeline.

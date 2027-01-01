@@ -17,7 +17,7 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - `cluewren test` accepts `--case` more than once and runs the cases in the order given. The Unity worker takes an array in `-Case`.
 - `compare-regression-check.ps1 -WithPassingCases` compares a failing case that ran alongside other cases, which must pass in both reports.
 - `cluewren run --connect-timeout-seconds` can limit the wait to find and connect to an editor or built game without shortening play time.
-- `cluewren test --plan` prints the selected cases, attempt count, time budget and plan digest as JSON without starting a run. Use `--expect-plan` to check the same inputs and settings at execution. The Unity worker checks the plan across editor startup.
+- `cluewren test --plan` prints the selected cases, attempt count, time budget and plan digest as JSON without starting a run. Use `--expect-plan` to check the same inputs and settings at execution. The Unity worker accepts a reviewed digest in `-ExpectPlan`, checks the plan across editor startup and verifies `planSha256` in the local report before publishing JUnit.
 - The Windows ZIP includes the matching Unity regression worker and comparison scripts in `worker/`. A prepared game can run on an isolated worker without a Cluewren checkout.
 
 ### Performance

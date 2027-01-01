@@ -8,7 +8,8 @@ param(
     [Parameter(Mandatory)][int] $ExitCode,
     [ValidateNotNullOrEmpty()][string] $ExpectedProject,
     [string[]] $ExpectedCases,
-    [ValidateRange(1, 100)][int] $Repeat = 1
+    [ValidateRange(1, 100)][int] $Repeat = 1,
+    [string] $ExpectedPlan
 )
 
 $ErrorActionPreference = 'Stop'
@@ -16,6 +17,11 @@ Set-StrictMode -Version Latest
 $json = & (Join-Path $PSScriptRoot 'read-regression-results.ps1') -Report $Report -ExitCode $ExitCode
 if ($json.runId -cne $RunId -or $json.junit -isnot [string] -or $json.junit -cne 'written') {
     throw 'The run ID or JUnit status does not match this job.'
+}
+if ($PSBoundParameters.ContainsKey('ExpectedPlan') -and
+    ($ExpectedPlan -cnotmatch '\A[0-9a-f]{64}\z' -or $json['planSha256'] -isnot [string] -or
+        ![string]::Equals($json.planSha256, $ExpectedPlan, [StringComparison]::Ordinal))) {
+    throw 'The test plan in results.json does not match this job.'
 }
 if ($ExpectedProject -and ![string]::Equals($json.project, [IO.Path]::TrimEndingDirectorySeparator($ExpectedProject),
         [StringComparison]::OrdinalIgnoreCase)) {

@@ -46,6 +46,10 @@ function Test-InstalledWorker([string] $directory, [string] $worker) {
         -Results $unused -Repeat 0 -Unity (Join-Path $folder 'missing.exe') 2>&1
     if ($LASTEXITCODE -ne 2 -or ($message -join "`n") -cnotmatch 'Specify -Repeat from 1 to 100\.' -or
         (Test-Path -LiteralPath $unused)) { throw 'The packaged worker failed the argument check.' }
+    $message = pwsh -NoProfile -File (Join-Path $worker 'test-regression.ps1') -Cli $cli -Project $sample `
+        -Results $unused -ExpectPlan ('A' * 64) -Unity (Join-Path $folder 'missing.exe') 2>&1
+    if ($LASTEXITCODE -ne 2 -or ($message -join "`n") -cnotmatch 'Specify -ExpectPlan' -or
+        (Test-Path -LiteralPath $unused)) { throw 'The packaged worker accepted an invalid plan digest.' }
 }
 if ($PSBoundParameters.ContainsKey('InstallDirectory')) {
     $install = (Resolve-Path -LiteralPath $InstallDirectory).Path
@@ -270,6 +274,19 @@ $fixed | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
 $check = { & $validate -Report $before -Xml $xml -RunId $broken.runId -ExitCode 1 -ExpectedProject $folder -ExpectedCases door }
 $pair = { & $compare -Before $before -After $after -Case door }
 & $check
+$plan = 'e' * 64
+$checkPlan = { & $validate -Report $before -Xml $xml -RunId $broken.runId -ExitCode 1 -ExpectedPlan $plan }
+Assert-Rejected 'missing plan digest' $checkPlan
+$pinned = $broken.Clone()
+$pinned.planSha256 = $plan
+$pinned | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $before
+& $checkPlan
+foreach ($bad in @(('f' * 64), ('E' * 64), $null, (, $plan), ($plan + [char]0))) {
+    $pinned.planSha256 = $bad
+    $pinned | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $before
+    Assert-Rejected 'unexpected plan digest' $checkPlan
+}
+$broken | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $before
 $result = & $pair
 if ($result.Expectation -cne 'open' -or ($result.ChangedSources -join ',') -cne 'Assets/Door.cs') {
     throw 'The comparison did not isolate the changed source.'

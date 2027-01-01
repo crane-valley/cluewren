@@ -56,7 +56,8 @@ public sealed class TrialEntry(Attempt attempt)
     }
 }
 
-public sealed class TestJournal(TestPlan plan, SuiteFiles files, string project, Guid runId, LocalFolder aggregate)
+public sealed class TestJournal(TestPlan plan, SuiteFiles files, string planSha256, string project, Guid runId,
+    LocalFolder aggregate)
 {
     readonly DateTimeOffset _started = DateTimeOffset.UtcNow;
     public Guid Id => runId;
@@ -88,7 +89,7 @@ public sealed class TestJournal(TestPlan plan, SuiteFiles files, string project,
                 schemaVersion = 1, runId, complete, startedUtc = _started, updatedUtc = DateTimeOffset.UtcNow,
                 os = Environment.OSVersion.VersionString, cliVersion = BridgeServer.Version, kitVersion = PlaytestRun.KitVersion,
                 project, mode = "stateless", git = "unknown", baseline = Baseline, inputHashes = files.Hashes,
-                suiteTimeoutSeconds = plan.Seconds, attempts = Trials.Select(t => t.Report()), counts = Counts,
+                planSha256, suiteTimeoutSeconds = plan.Seconds, attempts = Trials.Select(t => t.Report()), counts = Counts,
                 suiteErrors = Errors.Select(e => e.Code()), interrupted = Interrupted, inconsistentCases = Inconsistent,
                 junit = JunitStatus, junitSha256 = JunitSha256, exitCode = complete ? (int?)Exit : null,
             };
