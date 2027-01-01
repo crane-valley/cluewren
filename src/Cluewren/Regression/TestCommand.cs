@@ -194,7 +194,7 @@ public static class TestCommand
                 JunitStatus = junit == null ? "notRequested" : "pending",
             };
             TestError.Require(TryWrite(output, $"CLUEWREN_RUN_ID={id:D}"), Reason.OutputError);
-            journal.Save();
+            journal.SaveCheckpoint();
 
             ioFailure = Reason.ConnectionError;
             using var access = CancellationTokenSource.CreateLinkedTokenSource(suite.Token);
@@ -223,10 +223,10 @@ public static class TestCommand
                         Reason.SuiteTimeout);
                     using var folder = runs.NewDirectory(entry.Attempt.Id);
                     entry.Begin();
-                    journal.Save();
+                    journal.SaveCheckpoint();
                     var execution = await runner.Run(entry.Attempt, folder, ++index, suite.Token, suiteDeadline);
                     entry.Complete(execution);
-                    journal.Save();
+                    journal.SaveCheckpoint();
                     if (execution.Detail is { } detail && !TryWrite(error, $"{entry.Attempt.Test.Id}: {detail}"))
                         journal.AddError(Reason.OutputError);
                     if (entry.Diagnostics is { } log && !TryWrite(error, $"See {log} for {entry.Attempt.Test.Id}."))
@@ -296,7 +296,7 @@ public static class TestCommand
                     journal.AddError(Reason.OutputError);
                     TryWrite(error, "output_error: Cannot write the run summary.");
                 }
-                try { journal.Save(); }
+                try { journal.SaveCheckpoint(); }
                 catch (TestError)
                 {
                     journal.AddError(Reason.OutputError);

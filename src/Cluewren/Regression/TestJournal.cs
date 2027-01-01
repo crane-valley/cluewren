@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Xml;
 using Cluewren.Bridge;
 using Cluewren.Mcp;
@@ -20,16 +21,52 @@ public sealed class TrialEntry(Attempt attempt)
     public void NotRun(Reason reason)
     {
         if (Verdict == Verdict.NotRun)
+        {
+            _checkpoint = null;
             Reason = reason;
+        }
     }
 
-    public void Begin() => Verdict = Verdict.Running;
+    public void Begin()
+    {
+        _checkpoint = null;
+        Verdict = Verdict.Running;
+    }
 
     public void Complete(TrialExecution execution)
     {
+        _checkpoint = null;
         Execution = execution;
         Reason = execution.Result.Primary;
         Verdict = execution.Result.Verdict;
+    }
+
+    const int MaxCheckpointBytes = 16 * 1024 * 1024 / TestSuite.MaxAttempts;
+    // The enclosing report and its attempts array consume two levels of the JSON depth limit.
+    static readonly JsonSerializerOptions EntryFormat = new(TestJson.Format) { MaxDepth = TestJson.Format.MaxDepth - 2 };
+    static readonly EncodedReport TooLarge = new([]);
+    EncodedReport? _checkpoint;
+
+    internal object Checkpoint()
+    {
+        if (Verdict == Verdict.Running || ReferenceEquals(_checkpoint, TooLarge)) return Report();
+        if (_checkpoint != null) return _checkpoint;
+
+        var snapshot = new EncodedReport(JsonSerializer.SerializeToUtf8Bytes(Report(), EntryFormat));
+        _checkpoint = snapshot.Bytes.Length <= MaxCheckpointBytes ? snapshot : TooLarge;
+        return snapshot;
+    }
+
+    [JsonConverter(typeof(ReportConverter))]
+    sealed record EncodedReport(byte[] Bytes);
+
+    sealed class ReportConverter : JsonConverter<EncodedReport>
+    {
+        public override EncodedReport Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
+
+        public override void Write(Utf8JsonWriter writer, EncodedReport report, JsonSerializerOptions options) =>
+            writer.WriteRawValue(report.Bytes, skipInputValidation: true);
     }
 
     public object Report()
@@ -80,7 +117,12 @@ public sealed class TestJournal(TestPlan plan, SuiteFiles files, string planSha2
     public Dictionary<string, int> Counts => Enum.GetValues<Verdict>()
         .ToDictionary(Results.Name, v => Trials.Count(t => t.Verdict == v));
 
-    public void Save(bool complete = false)
+    public void Save(bool complete = false) => Write(complete, reuse: false);
+
+    // Between checkpoints the runner only changes trials through Begin, Complete and NotRun.
+    public void SaveCheckpoint() => Write(complete: false, reuse: Trials.Length > 1);
+
+    void Write(bool complete, bool reuse)
     {
         try
         {
@@ -89,7 +131,9 @@ public sealed class TestJournal(TestPlan plan, SuiteFiles files, string planSha2
                 schemaVersion = 1, runId, complete, startedUtc = _started, updatedUtc = DateTimeOffset.UtcNow,
                 os = Environment.OSVersion.VersionString, cliVersion = BridgeServer.Version, kitVersion = PlaytestRun.KitVersion,
                 project, mode = "stateless", git = "unknown", baseline = Baseline, inputHashes = files.Hashes,
-                planSha256, suiteTimeoutSeconds = plan.Seconds, attempts = Trials.Select(t => t.Report()), counts = Counts,
+                planSha256, suiteTimeoutSeconds = plan.Seconds,
+                attempts = reuse ? Trials.Select(t => t.Checkpoint()) : Trials.Select(t => t.Report()),
+                counts = Counts,
                 suiteErrors = Errors.Select(e => e.Code()), interrupted = Interrupted, inconsistentCases = Inconsistent,
                 junit = JunitStatus, junitSha256 = JunitSha256, exitCode = complete ? (int?)Exit : null,
             };
