@@ -8,7 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="NextUnit" Version="4.3.0-trial.3" />
+    <PackageReference Include="NextUnit" Version="4.3.0" />
   </ItemGroup>
 
   <ItemGroup>
