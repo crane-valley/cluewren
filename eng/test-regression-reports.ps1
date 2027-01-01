@@ -392,6 +392,30 @@ $fixed | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
 $check = { & $validate -Report $before -Xml $xml -RunId $broken.runId -ExitCode 1 -ExpectedProject $folder -ExpectedCases door }
 $pair = { & $compare -Before $before -After $after -Case door }
 & $check
+$sourceRun = [guid]::NewGuid()
+$checkSource = { & $validate -Report $before -Xml $xml -RunId $broken.runId -ExitCode 1 -ExpectedRetryFrom $sourceRun }
+$standalone = { & $validate -Report $before -Xml $xml -RunId $broken.runId -ExitCode 1 -ExpectedRetryFrom $null }
+& $standalone
+Assert-Rejected 'missing retry source' $checkSource
+$retry = $broken.Clone()
+$retry.retryFrom = $sourceRun.ToString('D')
+$retry | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $before
+& $checkSource
+& $check
+Assert-Rejected 'unexpected retry source' $standalone
+$retry.retryFrom = [guid]::NewGuid().ToString('D')
+$retry | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $before
+Assert-Rejected 'wrong retry source' $checkSource
+$retry.retryFrom = $null
+$retry | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $before
+& $standalone
+Assert-Rejected 'null retry source' $checkSource
+foreach ($bad in @($broken.runId, [guid]::Empty.ToString('D'), 'wrong', (, $sourceRun.ToString('D')))) {
+    $retry.retryFrom = $bad
+    $retry | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $before
+    Assert-Rejected 'invalid retry source' $check
+}
+$broken | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $before
 $plan = 'e' * 64
 $checkPlan = { & $validate -Report $before -Xml $xml -RunId $broken.runId -ExitCode 1 -ExpectedPlan $plan }
 Assert-Rejected 'missing plan digest' $checkPlan

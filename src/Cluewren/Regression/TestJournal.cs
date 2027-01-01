@@ -98,6 +98,7 @@ public sealed class TestJournal(TestPlan plan, SuiteFiles files, string planSha2
 {
     readonly DateTimeOffset _started = DateTimeOffset.UtcNow;
     public Guid Id => runId;
+    internal Guid? RetryFrom { get; init; }
     public TestBaseline? Baseline { get; set; }
     public TrialEntry[] Trials { get; } = plan.Attempts.Select(a => new TrialEntry(a)).ToArray();
     readonly List<Reason> _errors = [];
@@ -126,7 +127,7 @@ public sealed class TestJournal(TestPlan plan, SuiteFiles files, string planSha2
         {
             var data = new
             {
-                schemaVersion = 1, runId, complete, startedUtc = _started, updatedUtc = DateTimeOffset.UtcNow,
+                schemaVersion = 1, runId, RetryFrom, complete, startedUtc = _started, updatedUtc = DateTimeOffset.UtcNow,
                 os = Environment.OSVersion.VersionString, cliVersion = BridgeServer.Version, kitVersion = PlaytestRun.KitVersion,
                 project, mode = "stateless", git = "unknown", baseline = Baseline, inputHashes = files.Hashes,
                 planSha256, suiteTimeoutSeconds = plan.Seconds,

@@ -191,6 +191,7 @@ public static class TestCommand
             aggregate = runs.NewDirectory(id);
             journal = new TestJournal(plan, files, preview.PlanSha256, project.Root, id, aggregate)
             {
+                RetryFrom = options.RetryFrom,
                 JunitStatus = junit == null ? "notRequested" : "pending",
             };
             TestError.Require(TryWrite(output, $"CLUEWREN_RUN_ID={id:D}"), Reason.OutputError);

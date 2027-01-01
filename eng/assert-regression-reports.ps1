@@ -9,7 +9,8 @@ param(
     [ValidateNotNullOrEmpty()][string] $ExpectedProject,
     [string[]] $ExpectedCases,
     [ValidateRange(1, 100)][int] $Repeat = 1,
-    [string] $ExpectedPlan
+    [string] $ExpectedPlan,
+    [Nullable[guid]] $ExpectedRetryFrom
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,6 +23,9 @@ if ($PSBoundParameters.ContainsKey('ExpectedPlan') -and
     ($ExpectedPlan -cnotmatch '\A[0-9a-f]{64}\z' -or $json['planSha256'] -isnot [string] -or
         ![string]::Equals($json.planSha256, $ExpectedPlan, [StringComparison]::Ordinal))) {
     throw 'The test plan in results.json does not match this job.'
+}
+if ($PSBoundParameters.ContainsKey('ExpectedRetryFrom') -and $ExpectedRetryFrom -ne $json['retryFrom']) {
+    throw 'The retry source in results.json does not match this job.'
 }
 if ($ExpectedProject -and ![string]::Equals($json.project, [IO.Path]::TrimEndingDirectorySeparator($ExpectedProject),
         [StringComparison]::OrdinalIgnoreCase)) {

@@ -8,7 +8,7 @@ internal static class RetrySelection
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
     sealed record Source(int SchemaVersion, Guid RunId, string Project, string Mode, bool Complete, bool Interrupted,
         string[] SuiteErrors, int? ExitCode, string PlanSha256, int SuiteTimeoutSeconds, Dictionary<string, string?> InputHashes,
-        Dictionary<string, int> Counts, string[] InconsistentCases, Row[] Attempts);
+        Dictionary<string, int> Counts, string[] InconsistentCases, Row[] Attempts, Guid? RetryFrom = null);
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
     sealed record Row(Guid TrialId, string CaseId, int Number, string Status, string Reason, Check[] Items);
@@ -61,6 +61,7 @@ internal static class RetrySelection
             report.Mode == "stateless" && report.Complete && !report.Interrupted && report.SuiteErrors.Length == 0 &&
             report.ExitCode is 0 or 1 or 3, Reason.InvalidResult,
             "Choose a complete run in this project without interruptions or execution errors.");
+        TestError.Require(report.RetryFrom != Guid.Empty && report.RetryFrom != runId);
         var attempts = report.Attempts;
         TestError.Require(attempts.Length is > 0 and <= TestSuite.MaxAttempts && attempts.All(a => a != null));
         var first = attempts.TakeWhile(a => a.Number == 1).Select(a => a.CaseId).ToArray();

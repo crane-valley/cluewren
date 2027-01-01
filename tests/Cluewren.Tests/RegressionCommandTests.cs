@@ -274,6 +274,7 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Equal(1, await InvokeWith(new FakeEditor { FailFirst = true }, "--repeat", "2"));
         var report = Report();
         var run = report.GetProperty("runId").GetString()!;
+        Assert.Equal(JsonValueKind.Null, report.GetProperty("retryFrom").ValueKind);
         var file = Path.Combine(Project, ".cluewren", "runs", run, "results.json");
         var original = File.ReadAllText(file);
         var retry = await Preview("--retry-from", run);
@@ -282,14 +283,43 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.Equal(2, await Invoke("--retry-from", run, "--expect-plan", report.GetProperty("planSha256").GetString()!));
         Assert.Equal(0, _editor.Connections);
         var digest = retry.GetProperty("planSha256").GetString()!;
-        Assert.Equal(0, await Invoke("--retry-from", run, "--expect-plan", digest, "--junit", Xml));
+        Assert.Equal(0, await Invoke("--retry-from", run.ToUpperInvariant(), "--expect-plan", digest, "--junit", Xml));
         Assert.Equal(1, _editor.Connections);
         var second = Report();
         Assert.NotEqual(run, second.GetProperty("runId").GetString());
+        Assert.Equal(run, second.GetProperty("retryFrom").GetString());
+        Assert.DoesNotContainSubstring(run, File.ReadAllText(Xml));
+        Assert.DoesNotContainSubstring(run, _output.ToString());
+        Assert.DoesNotContainSubstring(run, _error.ToString());
         Assert.Equal(digest, second.GetProperty("planSha256").GetString());
         Assert.Single(second.GetProperty("attempts").EnumerateArray());
         Assert.Equal("written", second.GetProperty("junit").GetString());
         Assert.Equal(original, File.ReadAllText(file));
+    }
+
+    [Test, RequiresWindows(windows11X64: true)]
+    public async Task A_retry_records_its_immediate_source_even_if_the_editor_cannot_connect()
+    {
+        Assert.Equal(1, await InvokeWith(new FakeEditor { FailFirst = true }));
+        var first = Report().GetProperty("runId").GetString()!;
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(1, await InvokeWith(new FakeEditor { FailFirst = true }, "--retry-from", first));
+        var second = Report().GetProperty("runId").GetString()!;
+        _output.GetStringBuilder().Clear();
+        JsonElement checkpoint = default;
+        int code = await TestCommand.Run(["--project", Project, "--retry-from", second], _output, _error,
+            default, (_, _, _) =>
+            {
+                checkpoint = Report();
+                throw new TestError(Reason.ConnectionError);
+            });
+
+        Assert.Equal(2, code);
+        Assert.False(checkpoint.GetProperty("complete").GetBoolean());
+        Assert.Equal(second, checkpoint.GetProperty("retryFrom").GetString());
+        var report = Report();
+        Assert.True(report.GetProperty("complete").GetBoolean());
+        Assert.Equal(second, report.GetProperty("retryFrom").GetString());
     }
 
     [Test, RequiresWindows(windows11X64: true)]

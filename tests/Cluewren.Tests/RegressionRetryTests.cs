@@ -66,6 +66,19 @@ public sealed class RegressionRetryTests : IDisposable
     }
 
     [Test, RequiresWindows(windows11X64: true)]
+    public async Task Retry_accepts_older_reports_and_does_not_need_the_source_of_its_source()
+    {
+        await WriteRun(Reason.Mismatch);
+        var report = JsonNode.Parse(File.ReadAllText(Report))!.AsObject();
+        report.Remove("retryFrom");
+        File.WriteAllText(Report, report.ToJsonString());
+        var plan = await Preview(Retry);
+        report["retryFrom"] = Guid.NewGuid();
+        File.WriteAllText(Report, report.ToJsonString());
+        Assert.Equal(plan, await Preview(Retry));
+    }
+
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task A_different_spelling_of_the_same_Windows_folder_can_retry()
     {
         await WriteRun(Reason.Mismatch);
@@ -133,6 +146,9 @@ public sealed class RegressionRetryTests : IDisposable
     }
 
     [Test, RequiresWindows(windows11X64: true)]
+    [Arguments("selfRetry")]
+    [Arguments("emptyRetry")]
+    [Arguments("invalidRetry")]
     [Arguments("passed")]
     [Arguments("error")]
     [Arguments("complete")]
@@ -176,6 +192,9 @@ public sealed class RegressionRetryTests : IDisposable
             case "complete": data[change] = false; break;
             case "interrupted": data[change] = true; break;
             case "runId": data[change] = Guid.NewGuid(); break;
+            case "selfRetry": data["retryFrom"] = _id; break;
+            case "emptyRetry": data["retryFrom"] = Guid.Empty; break;
+            case "invalidRetry": data["retryFrom"] = new JsonArray(_id.ToString()); break;
             case "project": data[change] = _project + "_other"; break;
             case "suiteErrors": data[change]!.AsArray().Add("cleanup_error"); break;
             case "exitCode": data[change] = 0; break;
