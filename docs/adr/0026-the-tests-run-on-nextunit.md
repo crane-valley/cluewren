@@ -8,11 +8,10 @@ Date: 2027-01-01
 The suite ran on xUnit 2 since the first commit, and no reason was recorded. xUnit 2 can't
 skip a test that is already running. Tests that need a symbolic link, an account right or
 enough processors therefore rested on a test case, a discoverer and a message bus of our own.
-Its collections put every test that needs the machine to itself in one class list.
 
-NextUnit is crane-valley's own framework. It had Assert.Skip already. Three things were
-missing for this suite and were added in 4.3.0: a skip decided by a condition before any
-setup, a serial key that holds back only the tests that share it, and a run of one class.
+NextUnit is crane-valley's own framework and can skip a running test. This suite also needed
+a skip decided by a condition before any setup, a serial key that holds back only the tests
+that share it, a run of one class and more of xUnit's assertions. NextUnit 4.3.0 added them.
 
 ## Decision
 
@@ -20,8 +19,9 @@ The test project references NextUnit 4.3.0 and no other test package. global.jso
 Microsoft.Testing.Platform, which NextUnit runs on, for `dotnet test`.
 
 - A test that measures time or processors, or that starts sandboxed children, is
-  `[NotInParallel]` and runs alone. One that only shares a process-wide setting names it as a
-  key, such as `[NotInParallel("TYPESAFE_BASE_URL")]`.
+  `[NotInParallel]` and runs alone. Tests of one class run side by side, which xUnit did not
+  do. Those that share a process-wide setting name it as a key, such as
+  `[NotInParallel("TYPESAFE_BASE_URL")]`.
 - What a machine must offer is an attribute derived from `SkipConditionAttribute`, such as
   `[RequiresSymbolicLinks]`. What shows only during a test is an `Assert.Skip` whose reason
   starts with "inconclusive:".
