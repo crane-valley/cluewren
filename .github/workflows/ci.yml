@@ -19,11 +19,12 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - run: dotnet build Cluewren.slnx -c Release
-      - name: Test the package audit, plugin files and release inventory checks
+      - name: Test package and release checks
         shell: pwsh
         run: |
           ./eng/test-package-audit.ps1
           ./eng/test-plugin-files.ps1
+          ./eng/test-release-notes.ps1
           ./eng/test-release-sbom.ps1
       - name: Check direct and transitive packages for vulnerabilities
         shell: pwsh
