@@ -306,12 +306,15 @@ public sealed class NavMap
         const int TileSize = 1 << TileBits;
         const int Mask = TileSize - 1;
 
-        enum CellState : byte { Unknown, Blocked, Passable, NearObstacle, NoObstacleNearby }
+        enum CellState : byte { Unknown, Blocked, Passable, NearObstacle, NoObstacleNearby, Guessed }
+
+        [Flags]
+        enum Mark : byte { Reached = 1, NoLingerCost = 2 }
 
         struct SearchCell
         {
             public CellState State;
-            public bool Reached;
+            public Mark Marks;
         }
 
         readonly record struct Visit(double Cost, (int, int) Parent);
@@ -356,8 +359,8 @@ public sealed class NavMap
             }
             for (var i = Math.Max(aI, _loI); i <= Math.Min(bI, _hiI); i++)
                 for (var j = Math.Max(aJ, _loJ); j <= Math.Min(bJ, _hiJ); j++)
-                    if (Arrived(i, j) && !IsBlocked(i, j))
-                        Reach((i, j));
+                    if (Arrived(i, j))
+                        Reach(i, j);
         }
 
         ref SearchCell CellAt(int i, int j)
@@ -369,31 +372,41 @@ public sealed class NavMap
                     _tiles[key] = _tile = new SearchCell[TileSize * TileSize];
                 _tileAt = key;
             }
-            return ref _tile[(i & Mask) * TileSize + (j & Mask)];
+            ref var cell = ref _tile[(i & Mask) * TileSize + (j & Mask)];
+            if (cell.State == CellState.Unknown)
+                cell.State = (i, j) != _s && Map.BlockedKey((i, j, _k)) ? CellState.Blocked : CellState.Passable;
+            return ref cell;
         }
 
-        bool IsBlocked(int i, int j)
-        {
-            ref var state = ref CellAt(i, j).State;
-            if (state == CellState.Unknown)
-                state = (i, j) != _s && Map.BlockedKey((i, j, _k)) ? CellState.Blocked : CellState.Passable;
-            return state == CellState.Blocked;
-        }
+        bool IsBlocked(int i, int j) => CellAt(i, j).State == CellState.Blocked;
 
-        bool Near(int i, int j)
+        CellState Terrain(int i, int j)
         {
-            ref var state = ref CellAt(i, j).State;
-            if (state is CellState.NearObstacle or CellState.NoObstacleNearby)
-                return state == CellState.NearObstacle;
+            if (Map.GuessedKey((i, j, _k)))
+                return CellState.Guessed;
             for (var di = -1; di <= 1; di++)
                 for (var dj = -1; dj <= 1; dj++)
                     if ((di != 0 || dj != 0) && IsBlocked(i + di, j + dj))
-                    {
-                        state = CellState.NearObstacle;
-                        return true;
-                    }
-            state = CellState.NoObstacleNearby;
-            return false;
+                        return CellState.NearObstacle;
+            return CellState.NoObstacleNearby;
+        }
+
+        double StepCost(int i, int j, double step, ref SearchCell cell)
+        {
+            if (cell.State == CellState.Passable)
+                cell.State = Terrain(i, j);
+            if (cell.State == CellState.Guessed)
+                step *= GuessCost;
+            else if (cell.State == CellState.NearObstacle)
+                step *= NearCost;
+            if (_lingered && (cell.Marks & Mark.NoLingerCost) == 0)
+            {
+                var factor = Map.LingerCost(i, j, _k, Map.LingerT);
+                if (factor == 1.0)
+                    cell.Marks |= Mark.NoLingerCost;
+                step *= factor;
+            }
+            return step;
         }
 
         double H(int i, int j)
@@ -407,17 +420,27 @@ public sealed class NavMap
 
         bool Inside(int i, int j) => i >= _loI && i <= _hiI && j >= _loJ && j <= _hiJ;
 
-        void Reach((int I, int J) cell)
+        bool CutsCorner(int i, int j, int di, int dj) =>
+            di != 0 && dj != 0 && (IsBlocked(i, j - dj) || IsBlocked(i - di, j));
+
+        void Reach(int i, int j, int di = 0, int dj = 0)
         {
-            if (cell == _s)
+            ref var cell = ref CellAt(i, j);
+            if ((cell.Marks & Mark.Reached) != 0 || cell.State == CellState.Blocked)
+                return;
+            if (!Inside(i, j))
+            {
+                _fillLeftBox = true;
+                return;
+            }
+            if (CutsCorner(i, j, di, dj))
+                return;
+            if ((i, j) == _s)
                 _fill = null;
             else if (_fill is not null)
             {
-                ref var reached = ref CellAt(cell.I, cell.J).Reached;
-                if (reached)
-                    return;
-                reached = true;
-                _fill.Enqueue(cell);
+                cell.Marks |= Mark.Reached;
+                _fill.Enqueue((i, j));
             }
         }
 
@@ -446,17 +469,7 @@ public sealed class NavMap
             var (bi, bj) = cell;
             foreach (var (di, dj) in Neighbours)
             {
-                var (ai, aj) = (bi + di, bj + dj);
-                if (IsBlocked(ai, aj))
-                    continue;
-                if (!Inside(ai, aj))
-                {
-                    _fillLeftBox = true;
-                    continue;
-                }
-                if (di != 0 && dj != 0 && (IsBlocked(bi + di, bj) || IsBlocked(bi, bj + dj)))
-                    continue;
-                Reach((ai, aj));
+                Reach(bi + di, bj + dj, di, dj);
                 if (_fill is null)
                     break;
             }
@@ -479,18 +492,13 @@ public sealed class NavMap
             foreach (var (di, dj) in Neighbours)
             {
                 var (ni, nj) = (ci + di, cj + dj);
-                if (!Inside(ni, nj) || IsBlocked(ni, nj))
+                if (!Inside(ni, nj))
                     continue;
-                if (di != 0 && dj != 0 && (IsBlocked(ci + di, cj) || IsBlocked(ci, cj + dj)))
+                ref var cell = ref CellAt(ni, nj);
+                if (cell.State == CellState.Blocked || CutsCorner(ni, nj, di, dj))
                     continue;
                 var step = c * (di != 0 && dj != 0 ? 1.4142 : 1.0);
-                if (Map.GuessedKey((ni, nj, _k)))
-                    step *= GuessCost;
-                else if (Near(ni, nj))
-                    step *= NearCost;
-                if (_lingered)
-                    step *= Map.LingerCost(ni, nj, _k, Map.LingerT);
-                var ng = order.G + step;
+                var ng = order.G + StepCost(ni, nj, step, ref cell);
                 if (ng < (_visits.TryGetValue((ni, nj), out var previous) ? previous.Cost : 1e18))
                 {
                     _visits[(ni, nj)] = new Visit(ng, current);

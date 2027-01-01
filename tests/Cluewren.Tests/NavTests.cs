@@ -194,6 +194,59 @@ public class NavTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public void A_detour_only_pays_for_guesses_and_lingering_on_its_floor_and_plan(bool linger)
+    {
+        var map = new NavMap();
+        for (var j = -4; j <= 6; j++)
+            map.Hits[(0, j, 0)] = 1;
+        var start = map.Center(-12, 0);
+        var goal = map.Center(12, 0);
+
+        void Mark(int k)
+        {
+            if (linger)
+                map.Linger(map.Center(0, -6, k * NavMap.Storey), 10, 2);
+            else
+                for (var j = -8; j <= -5; j++)
+                    map.Guesses[(0, j, k)] = 2;
+        }
+
+        List<Vec> Detour()
+        {
+            var way = map.Plan(start, goal, 5, 0);
+            Assert.NotNull(way);
+            Assert.False(map.WayBlocked(start, way, 0));
+            return way;
+        }
+
+        Mark(1);
+        Assert.Contains(Detour(), p => p.Y < 0);
+        Mark(0);
+        Assert.Contains(Detour(), p => p.Y > map.Center(0, 6).Y);
+        if (linger)
+            map.LingerT += 60 * NavMap.LingerHalfLife;
+        else
+            foreach (var cell in map.Guesses.Keys)
+                map.Passes[cell] = 3;
+        Assert.Contains(Detour(), p => p.Y < 0);
+    }
+
+    [Test]
+    public void A_diagonal_gap_between_touching_walls_does_not_let_a_plan_escape()
+    {
+        var map = new NavMap();
+        var start = map.Center(-16, 0);
+        var goal = map.Center(-15, -1);
+        foreach (var (i, j) in new[] { (-16, -1), (-15, 0), (-15, -2), (-14, -1) })
+            map.Hits[(i, j, 0)] = 1;
+        Assert.Null(map.Plan(start, goal, 5, 0));
+        map.Hits.Remove((-15, 0, 0));
+        Assert.NotNull(map.Plan(start, goal, 5, 0));
+    }
+
+    [Test]
     public void A_wide_arrival_circle_is_not_gone_through_cell_by_cell()
     {
         var before = GC.GetAllocatedBytesForCurrentThread();
