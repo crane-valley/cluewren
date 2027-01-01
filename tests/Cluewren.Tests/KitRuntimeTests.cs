@@ -373,7 +373,7 @@ public sealed class TurningHarness : Harness
     {
         Goal = "Look around";
         Tempo = 0.0;
-        TickHz = 20.0;
+        TickHz = 60.0;
     }
 
     public override Task Setup(Game game)
@@ -621,24 +621,40 @@ public class KitRuntimeTests : TempTests
         Assert.Equal("wait", rt.RunningOption);
     }
 
-    sealed class DeadLink : FakeLink
+    sealed class TurningLink(int ignoreSeconds) : FakeLink
     {
-        protected override object? Read(string op, JsonElement args) =>
-            op == "key" && Str(args, "key") is "MouseX" or "MouseY" ? D() : base.Read(op, args);
+        protected override void Advance()
+        {
+        }
+
+        protected override object? Read(string op, JsonElement args)
+        {
+            if (op == "key" && Str(args, "key") == "MouseX")
+            {
+                Pass(1.0 / 8);
+                if (GameTime <= ignoreSeconds)
+                    return D();
+            }
+            return base.Read(op, args);
+        }
     }
 
     [Test]
-    public async Task The_summary_says_when_the_player_stops_answering_its_inputs()
+    [Arguments(0, false, false)]
+    [Arguments(4, true, true)]
+    [Arguments(10, true, false)]
+    public async Task The_summary_says_when_the_player_stops_answering_its_inputs(int ignoredSeconds, bool flagged, bool recovered)
     {
-        foreach (var (make, flagged) in new (Func<FakeLink>, bool)[] { (() => new FakeLink(), false), (() => new DeadLink(), true) })
-        {
-            var link = make();
-            var game = Looking(link);
-            var path = Tmp($"{link.GetType().Name}.jsonl");
-            await new Runtime(game, new TurningHarness(), path, maxSeconds: 10).Run();
-            var text = Runtime.Summarize(path);
-            Assert.True(text.Contains("DIDN'T ANSWER ITS INPUTS") == flagged, text[..Math.Min(600, text.Length)]);
-        }
+        var game = Looking(new TurningLink(ignoredSeconds));
+        var path = Tmp("turns.jsonl");
+        var result = await new Runtime(game, new TurningHarness(), path, maxSeconds: 10, deadlineSeconds: 10).Run();
+        Assert.Equal("done", result.Status?.State);
+        Assert.True(game.T > 5 && game.TurnAsked > 0);
+        Assert.Equal(flagged ? 1 : 0, OfKind(path, "unresponsive").Count());
+        Assert.Equal(recovered ? 1 : 0, OfKind(path, "responsive").Count());
+        var text = Runtime.Summarize(path);
+        Assert.True(text.Contains("DIDN'T ANSWER ITS INPUTS") == flagged, text[..Math.Min(600, text.Length)]);
+        Assert.Equal(flagged && !recovered, text.Contains("s to the end"));
     }
 
     [Test]
@@ -665,15 +681,19 @@ public class KitRuntimeTests : TempTests
 
     sealed class Steps : CrateHarness
     {
+        public const int Samples = 40;
+        public int Completed { get; private set; }
+
         public Steps()
         {
             Goal = "Watch the crate";
             Tempo = 0.0;
+            TickHz = 60.0;
         }
 
         Executor Watcher(bool batched) => async (g, _) =>
         {
-            for (var i = 0; i < 40; i++)
+            while (Completed < Samples)
             {
                 var reads = Enumerable.Range(0, 5).Select(_ => (Func<ValueTask<GameValue>>)(() => g.Get(Crate, "bOpened"))).ToList();
                 if (batched)
@@ -685,6 +705,7 @@ public class KitRuntimeTests : TempTests
                     foreach (var read in reads)
                         await read();
                 }
+                Completed++;
                 await g.Tick();
             }
             return null!;
@@ -704,9 +725,12 @@ public class KitRuntimeTests : TempTests
         foreach (var likes in new[] { "read_one_by_one", "read_in_a_batch" })
         {
             var path = Tmp($"{likes}.jsonl");
-            var res = await new Runtime(_game, new Steps(), path, new PickingJev(likes), 3).Run();
-            var mean = res.Steps[likes].WaitsMean;
-            Assert.True(likes == "read_one_by_one" ? mean is >= 4.5 and <= 5 : mean is >= 0.8 and <= 1, $"{mean}");
+            var harness = new Steps();
+            var res = await new Runtime(_game, harness, path, new PickingJev(likes), 10,
+                stop: () => harness.Completed == Steps.Samples).Run();
+            Assert.Equal("stopped", res.Reason);
+            Assert.Equal(Steps.Samples, res.Steps[likes].Steps);
+            Assert.Equal(likes == "read_one_by_one" ? 5.0 : 1.0, res.Steps[likes].WaitsMean);
             var text = Runtime.Summarize(path);
             Assert.Contains("Executor steps", text);
             Assert.Contains($"  {likes}: ", text);
