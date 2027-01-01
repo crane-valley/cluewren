@@ -8,13 +8,14 @@ sealed class HostSelectionOptions
     public string? Project { get; private set; }
     public string? Host { get; private set; }
 
+    public static bool IsProjectFolder(string path) => ProjectScope.IsLocalPath(path) && Directory.Exists(path);
+
     public bool TryRead(string[] args, ref int i)
     {
         switch (args[i])
         {
             case "--project":
-                if (Project is not null || ++i == args.Length
-                    || !ProjectScope.IsLocalPath(args[i]) || !Directory.Exists(args[i]))
+                if (Project is not null || ++i == args.Length || !IsProjectFolder(args[i]))
                     throw new ArgumentException("Specify --project once with the full local path of an existing game project folder.");
                 Project = args[i];
                 return true;

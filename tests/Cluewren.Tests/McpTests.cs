@@ -55,7 +55,7 @@ public class McpServerTests
         Assert.Equal("2025-06-18", byId[1]["result"]!["protocolVersion"]!.GetValue<string>());
         var listed = byId[2]["result"]!["tools"]!.AsArray();
         var tools = listed.Select(tool => tool!["name"]!.GetValue<string>()).ToArray();
-        Assert.Equal(["start_run", "wait", "stop", "probe", "use_harness", "check_harness", "run_harness", "snapshot", "restart_level", "frames", "report"], tools);
+        Assert.Equal(["start_run", "wait", "stop", "probe", "use_harness", "check_harness", "run_harness", "snapshot", "restart_level", "frames", "report", "host_status"], tools);
         var schema = listed[0]!["inputSchema"]!;
         Assert.Equal(["editor", "game"], schema["properties"]!["host"]!["enum"]!.AsArray().Select(v => v!.GetValue<string>()));
         Assert.DoesNotContain("host", schema["required"]!.AsArray().Select(v => v!.GetValue<string>()));
@@ -1441,6 +1441,59 @@ public sealed class McpRunTests : IDisposable
     }
 
     [Test]
+    public async Task Host_status_reads_one_announcement_without_a_key_invite_or_run()
+    {
+        var output = new LineOutput();
+        await using var server = new McpServer(output)
+        {
+            DecisionKey = "", WorkingFolder = _project, RendezvousFolder = _rendezvous,
+        };
+        var calls = new Modern(server, output);
+        var missing = await calls.Invoke("host_status", new JsonObject());
+        Assert.False((bool)missing["result"]!["isError"]!);
+        Assert.Equal("""{"status":"missing"}""", Text(missing));
+        Assert.False(Directory.Exists(_rendezvous));
+
+        var game = Directory.CreateDirectory(Path.Combine(_project, "Private game")).FullName;
+        var file = Advert.Write(_rendezvous, Me, game, "Godot", host: "game");
+        var original = File.ReadAllBytes(file);
+        var args = new JsonObject { ["project"] = game, ["host"] = "game" };
+        var found = await calls.Invoke("host_status", args);
+        Assert.False((bool)found["result"]!["isError"]!);
+        Assert.Null(found["result"]!["structuredContent"]);
+        Assert.Equal("""{"status":"advertised","engine":"godot","host":"game"}""", Text(found));
+        Assert.Equal(Text(found), (await server.CallAsync("host_status", new JsonObject())).Text);
+        Assert.Equal(Text(missing), Text(await calls.Invoke("host_status", new JsonObject { ["project"] = _project })));
+        Assert.Equal(Text(missing), Text(await calls.Invoke("host_status", new JsonObject { ["host"] = "editor" })));
+        Assert.Equal(original, File.ReadAllBytes(file));
+        Assert.False(Directory.Exists(Rendezvous.InvitesFolder(_rendezvous)));
+        Assert.False(Directory.Exists(PlaytestRun.HomeFolder(game)));
+    }
+
+    [Test]
+    public async Task Host_status_rejects_bad_selections_without_echoing_private_input()
+    {
+        var output = new LineOutput();
+        await using var server = Server(output);
+        var calls = new Modern(server, output);
+        JsonObject[] invalid = [
+            new() { ["project"] = "private" }, new() { ["project"] = Path.Combine(_project, "private") },
+            new() { ["project"] = null }, new() { ["host"] = "private" }, new() { ["host"] = 3 },
+            new() { ["run_handle"] = "private" }, new() { ["unknown"] = "private" },
+        ];
+        foreach (var args in invalid)
+        {
+            var legacy = await server.CallAsync("host_status", args);
+            Assert.True(legacy.Error);
+            Assert.DoesNotContainSubstring("private", legacy.Text);
+            var modern = await calls.Invoke("host_status", args);
+            Assert.True((bool)modern["result"]!["isError"]!);
+            Assert.DoesNotContainSubstring("private", Text(modern));
+        }
+        Assert.False(Directory.Exists(_rendezvous));
+    }
+
+    [Test]
     public async Task Only_the_named_run_can_be_controlled_and_frame_describers_need_only_frame_run()
     {
         var output = new LineOutput();
@@ -1455,6 +1508,10 @@ public sealed class McpRunTests : IDisposable
         Assert.NotEmpty(frame);
         Assert.NotEqual(frame, run);
         Assert.DoesNotContainSubstring(run, instructions);
+        var busy = await calls.Invoke("host_status", new JsonObject());
+        Assert.False((bool)busy["result"]!["isError"]!);
+        Assert.Equal("""{"status":"busy"}""", Text(busy));
+        Assert.Null(busy["result"]!["structuredContent"]);
         Assert.True((await server.CallAsync("snapshot", [])).Error);
         Assert.True((await server.CallAsync("frames", [])).Error);
         foreach (var wrong in new[] { "", frame, Guid.NewGuid().ToString("N") })
@@ -1522,6 +1579,10 @@ public sealed class McpRunTests : IDisposable
         var calls = new Modern(server, output);
         var starting = await calls.Invoke("start_run", Request);
         var start = Handle(starting, "call_handle");
+        var status = await calls.Invoke("host_status", new JsonObject());
+        Assert.False((bool)status["result"]!["isError"]!);
+        Assert.Null(status["result"]!["structuredContent"]);
+        Assert.Equal("""{"status":"busy"}""", Text(status));
         Assert.True((await server.CallAsync("wait", [])).Error);
         var waiting = await calls.Invoke("wait", new JsonObject { ["call_handle"] = start });
         Assert.Equal(start, Handle(waiting, "call_handle"));
@@ -1542,6 +1603,9 @@ public sealed class McpRunTests : IDisposable
             Assert.True((bool)denied["result"]!["isError"]!);
             Assert.DoesNotContainSubstring(probe, Text(denied));
         }
+        var checking = await server.CallAsync("host_status", new JsonObject());
+        Assert.False(checking.Error);
+        Assert.Equal("""{"status":"busy"}""", checking.Text);
         var busy = await calls.Invoke("snapshot", new JsonObject { ["run_handle"] = run });
         Assert.True((bool)busy["result"]!["isError"]!);
         Assert.DoesNotContainSubstring(probe, Text(busy));

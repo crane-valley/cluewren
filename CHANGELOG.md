@@ -13,7 +13,7 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 
 - `cluewren mcp` supports the 2026-07-28 stdio protocol alongside clients that use `initialize`. Clients can discover the server, identify a playtest with `run_handle` and wait for or stop a specific call with `call_handle`. Frame describers still use only `frame_run`.
 
-- `cluewren status` prints a JSON snapshot of the matching editor or built game without connecting to it. Use `--project` and `--host` to check the same selection as `run`.
+- `cluewren status` prints a JSON snapshot of the matching editor or built game without connecting to it. Use `--project` and `--host` to check the same selection as `run`. Agents can check with the `host_status` MCP tool using `project` and `host`.
 - `cluewren run --host` and the `host` argument of `start_run` choose the open editor or a running built game for a playtest. Without it the project's most recent compatible one is used, as before.
 - `cluewren test` accepts `--case` more than once and runs the cases in the order given. The Unity worker takes an array in `-Case`.
 - `cluewren test --retry-from <run-id>` selects cases with a failed or inconclusive attempt from a completed run in the same project. Use `--plan` to review the selection without opening Unity. The Unity worker accepts the same run ID with `-RetryFrom`.

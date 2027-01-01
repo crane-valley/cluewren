@@ -106,6 +106,20 @@ public sealed class RendezvousTests : IDisposable
         return (code, output.ToString().Trim(), error.ToString().Trim());
     }
 
+    sealed class BrokenOutput : StringWriter
+    {
+        public override void WriteLine(string? value) => throw new IOException("private");
+    }
+
+    [Test]
+    public void Status_reports_an_output_error_without_including_the_writer_message()
+    {
+        using var output = new BrokenOutput();
+        using var error = new StringWriter();
+        Assert.Equal(2, HostStatus.Run([], _projects, _folder, output, error));
+        Assert.Equal("Could not check local Cluewren hosts.", error.ToString().Trim());
+    }
+
     [Test]
     public void Status_leaves_absent_folders_and_stale_adverts_alone()
     {
