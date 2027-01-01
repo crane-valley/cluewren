@@ -223,6 +223,46 @@ public class NavTests
         Assert.Equal(12, arrived);
     }
 
+    [Theory]
+    [InlineData(800, 3000)]
+    [InlineData(1000, 1000)]
+    public void Walk_to_rounds_the_far_edge_of_a_drop(double left, double right)
+    {
+        var world = new World(new WorldSetup { Pits = [new Box(400, -left, 900, right)] });
+        var game = world.Game();
+        var (res, _) = world.Run(game, ct => Control.WalkTo(game, new Vec(1300, 0, Z), within: 100, timeout: 20, ct: ct), 25);
+        Assert.False(world.Fell);
+        Assert.True(res is { Ok: true }, res?.Why);
+        Assert.True(world.Pos.Dist2d(new Vec(1300, 0, Z)) <= 125);
+    }
+
+    [Fact]
+    public void Walk_to_accounts_for_a_pending_turn_when_the_detour_crosses_half_a_turn()
+    {
+        var world = new World(new WorldSetup { Pits = [new Box(476, -821, 974, 1999)], Yaw = -105, Lag = 2 });
+        var game = world.Game();
+        var (res, _) = world.Run(game, ct => Control.WalkTo(game, new Vec(1300, 0, Z), within: 100, timeout: 20, ct: ct), 25);
+        Assert.False(world.Fell);
+        Assert.True(res is { Ok: true }, res?.Why);
+    }
+
+    [Fact]
+    public void Walk_to_reports_a_drop_when_no_heading_has_room_to_walk()
+    {
+        var world = new World(new WorldSetup
+        {
+            Pits = [new Box(55, -300, 300, 300), new Box(-300, -300, -55, 300),
+                new Box(-55, 55, 55, 300), new Box(-55, -300, 55, -55)],
+        });
+        var game = world.Game();
+        var (res, seconds) = world.Run(game, ct => Control.WalkTo(game, new Vec(1300, 0, Z), within: 100, timeout: 20, ct: ct), 25);
+        Assert.False(world.Fell);
+        Assert.NotNull(res);
+        Assert.False(res.Ok);
+        Assert.Contains("drop", res.Why);
+        Assert.True(seconds < 2);
+    }
+
     [Fact]
     public void Walk_to_never_walks_off_a_deep_drop()
     {
