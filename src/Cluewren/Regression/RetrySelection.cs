@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Cluewren.Bridge;
 
 namespace Cluewren.Regression;
 
@@ -45,10 +46,18 @@ internal static class RetrySelection
         }
     }
 
+    static bool SameProject(LocalFolder project, string recorded)
+    {
+        if (project.Root == recorded) return true;
+        if (!project.Root.Equals(recorded, StringComparison.OrdinalIgnoreCase)) return false;
+        using var original = new LocalFolder(recorded);
+        return ProjectScope.KeyOf(original.Root) is { } key && key == ProjectScope.KeyOf(project.Root);
+    }
+
     internal static string[] Read(LocalFolder project, Guid runId, SuiteFiles files)
     {
         var report = TestJson.Read<Source>(ReadReport(project, runId));
-        TestError.Require(report.SchemaVersion == 1 && report.RunId == runId && report.Project == project.Root &&
+        TestError.Require(report.SchemaVersion == 1 && report.RunId == runId && SameProject(project, report.Project) &&
             report.Mode == "stateless" && report.Complete && !report.Interrupted && report.SuiteErrors.Length == 0 &&
             report.ExitCode is 0 or 1 or 3, Reason.InvalidResult,
             "Choose a complete run in this project without interruptions or execution errors.");

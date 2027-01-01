@@ -66,6 +66,21 @@ public sealed class RegressionRetryTests : IDisposable
     }
 
     [Test, RequiresWindows(windows11X64: true)]
+    public async Task A_different_spelling_of_the_same_Windows_folder_can_retry()
+    {
+        await WriteRun(Reason.Mismatch);
+        var alternate = Path.Combine(Path.GetDirectoryName(_project)!, Path.GetFileName(_project).ToUpperInvariant());
+        if (!Directory.Exists(alternate))
+            alternate = (char.IsUpper(_project[0]) ? char.ToLowerInvariant(_project[0]) : char.ToUpperInvariant(_project[0])) + _project[1..];
+        Assert.NotEqual(_project, alternate);
+        var output = new StringWriter();
+        var error = new StringWriter();
+        int code = await TestCommand.Run(["--project", alternate, "--plan", .. Retry], output, error, default);
+        Assert.True(code == 0, error.ToString());
+        Assert.Equal(await Preview("--case", "bridge"), output.ToString());
+    }
+
+    [Test, RequiresWindows(windows11X64: true)]
     public async Task Retry_keeps_the_original_selection_order_and_each_case_once()
     {
         await WriteRun(Reason.Satisfied, Reason.Satisfied, Reason.Mismatch, Reason.Blocked, Reason.Satisfied, Reason.Mismatch);
