@@ -246,6 +246,35 @@ public class NavTests
         Assert.True(res is { Ok: true }, res?.Why);
     }
 
+    [Theory]
+    [InlineData(140, 140, -40, 0, 40, 0)]
+    [InlineData(140, 140, -40, -40, 40, -40)]
+    [InlineData(220, 220, -80, -80, 80, 80)]
+    [InlineData(400, 400, -170, -170, 170, 170)]
+    [InlineData(2000, 120, -900, 0, 950, 0)]
+    public void Walk_to_reaches_a_goal_before_a_drop(double length, double width, double x0, double y0, double x1, double y1)
+    {
+        var (x, y) = (length / 2, width / 2);
+        foreach (var speed in new double[] { 200, 350, 500 })
+            foreach (var yaw in new double[] { 0, 90, 180, 270 })
+            {
+                var world = new World(new WorldSetup
+                {
+                    Pits = [new Box(-4000, -4000, -x, 4000), new Box(x, -4000, 4000, 4000),
+                        new Box(-x, -4000, x, -y), new Box(-x, y, x, 4000)],
+                    StartX = x0,
+                    StartY = y0,
+                    Yaw = yaw,
+                    Speed = speed,
+                });
+                var game = world.Game();
+                var (res, _) = world.Run(game,
+                    ct => Control.WalkTo(game, new Vec(x1, y1, Z), within: 40, timeout: 20, ct: ct), 25);
+                Assert.False(world.Fell);
+                Assert.True(res is { Ok: true }, $"speed {speed}, yaw {yaw}: {res?.Why}");
+            }
+    }
+
     [Fact]
     public void Walk_to_reports_a_drop_when_no_heading_has_room_to_walk()
     {
