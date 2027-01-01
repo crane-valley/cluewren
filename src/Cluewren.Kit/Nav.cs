@@ -302,18 +302,31 @@ public sealed class NavMap
     sealed class Search
     {
         public const int FillLimit = 4096;
+        const int TileBits = 4;
+        const int TileSize = 1 << TileBits;
+        const int Mask = TileSize - 1;
+
+        enum CellState : byte { Unknown, Blocked, Passable, NearObstacle, NoObstacleNearby }
+
+        struct SearchCell
+        {
+            public CellState State;
+            public bool Reached;
+        }
+
+        readonly record struct Visit(double Cost, (int, int) Parent);
 
         readonly Vec _start, _goal;
         readonly double _z, _reach;
         readonly int _k, _loI, _loJ, _hiI, _hiJ;
         readonly (int, int) _s;
         readonly bool _lingered, _arrivalsInside;
-        readonly Dictionary<(int, int), bool> _blocked = [];
+        readonly Dictionary<(int, int), SearchCell[]> _tiles = [];
+        (int, int) _tileAt;
+        SearchCell[]? _tile;
         readonly PriorityQueue<(int, int), QueueOrder> _frontier = new();
-        readonly Dictionary<(int, int), (int, int)?> _came;
-        readonly Dictionary<(int, int), double> _cost;
+        readonly Dictionary<(int, int), Visit> _visits;
         Queue<(int, int)>? _fill = new();
-        readonly HashSet<(int, int)> _filled = [];
         int _expansions, _fillPops;
         bool _fillLeftBox;
 
@@ -330,8 +343,7 @@ public sealed class NavMap
             _reach = Math.Max(within * 0.9, c * 0.75);
             _lingered = map.Lingered.Count > 0;
             _frontier.Enqueue(_s, new QueueOrder(H(_s.Item1, _s.Item2), 0, _s.Item1, _s.Item2));
-            _came = new() { [_s] = null };
-            _cost = new() { [_s] = 0 };
+            _visits = new() { [_s] = new Visit(0, _s) };
             var (aI, aJ) = Ij(goal.X - _reach, goal.Y - _reach, c);
             var (bI, bJ) = Ij(goal.X + _reach, goal.Y + _reach, c);
             (aI, aJ, bI, bJ) = (aI - 1, aJ - 1, bI + 1, bJ + 1);
@@ -348,19 +360,40 @@ public sealed class NavMap
                         Reach((i, j));
         }
 
+        // Both searches visit neighbours repeatedly. Allocate only the tiles they reach, even for distant goals.
+        ref SearchCell CellAt(int i, int j)
+        {
+            var key = (i >> TileBits, j >> TileBits);
+            if (_tile is null || key != _tileAt)
+            {
+                if (!_tiles.TryGetValue(key, out _tile))
+                    _tiles[key] = _tile = new SearchCell[TileSize * TileSize];
+                _tileAt = key;
+            }
+            return ref _tile[(i & Mask) * TileSize + (j & Mask)];
+        }
+
         bool IsBlocked(int i, int j)
         {
-            if (!_blocked.TryGetValue((i, j), out var v))
-                _blocked[(i, j)] = v = (i, j) != _s && Map.BlockedKey((i, j, _k));
-            return v;
+            ref var state = ref CellAt(i, j).State;
+            if (state == CellState.Unknown)
+                state = (i, j) != _s && Map.BlockedKey((i, j, _k)) ? CellState.Blocked : CellState.Passable;
+            return state == CellState.Blocked;
         }
 
         bool Near(int i, int j)
         {
+            ref var state = ref CellAt(i, j).State;
+            if (state is CellState.NearObstacle or CellState.NoObstacleNearby)
+                return state == CellState.NearObstacle;
             for (var di = -1; di <= 1; di++)
                 for (var dj = -1; dj <= 1; dj++)
                     if ((di != 0 || dj != 0) && IsBlocked(i + di, j + dj))
+                    {
+                        state = CellState.NearObstacle;
                         return true;
+                    }
+            state = CellState.NoObstacleNearby;
             return false;
         }
 
@@ -375,12 +408,18 @@ public sealed class NavMap
 
         bool Inside(int i, int j) => i >= _loI && i <= _hiI && j >= _loJ && j <= _hiJ;
 
-        void Reach((int, int) cell)
+        void Reach((int I, int J) cell)
         {
             if (cell == _s)
                 _fill = null;
-            else if (_fill is not null && _filled.Add(cell))
+            else if (_fill is not null)
+            {
+                ref var reached = ref CellAt(cell.I, cell.J).Reached;
+                if (reached)
+                    return;
+                reached = true;
                 _fill.Enqueue(cell);
+            }
         }
 
         public (List<Vec>? Way, bool Enclosed)? Step(ref int steps)
@@ -429,7 +468,7 @@ public sealed class NavMap
         {
             if (!_frontier.TryDequeue(out var current, out var order))
                 return (null, false);
-            if (order.G > _cost.GetValueOrDefault(current, 1e18))
+            if (order.G > _visits[current].Cost)
                 return null;
             var (ci, cj) = current;
             if (Arrived(ci, cj))
@@ -453,10 +492,9 @@ public sealed class NavMap
                 if (_lingered)
                     step *= Map.LingerCost(ni, nj, _k, Map.LingerT);
                 var ng = order.G + step;
-                if (ng < _cost.GetValueOrDefault((ni, nj), 1e18))
+                if (ng < (_visits.TryGetValue((ni, nj), out var previous) ? previous.Cost : 1e18))
                 {
-                    _cost[(ni, nj)] = ng;
-                    _came[(ni, nj)] = current;
+                    _visits[(ni, nj)] = new Visit(ng, current);
                     _frontier.Enqueue((ni, nj), new QueueOrder(ng + H(ni, nj), ng, ni, nj));
                 }
             }
@@ -465,11 +503,10 @@ public sealed class NavMap
 
         List<Vec> Way((int, int) end)
         {
-            var cells = new List<(int, int)>();
-            for (var cell = ((int, int)?)end; cell is { } at; cell = _came[at])
-                cells.Add(at);
-            cells.Reverse();
-            var points = cells.Skip(1).Select(cell => Map.Center(cell.Item1, cell.Item2, _z)).ToList();
+            var points = new List<Vec>();
+            for (var cell = end; cell != _s; cell = _visits[cell].Parent)
+                points.Add(Map.Center(cell.Item1, cell.Item2, _z));
+            points.Reverse();
             if (points.Count == 0)
                 points.Add(new Vec(_goal.X, _goal.Y, _z));
             return Map.Smooth(_start, points, _z);

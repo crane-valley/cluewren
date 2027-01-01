@@ -137,6 +137,43 @@ public class NavTests
     }
 
     [Fact]
+    public void Searching_to_the_edges_of_a_blocked_box_stays_below_three_megabytes()
+    {
+        var map = new NavMap();
+        for (var j = -100; j <= 100; j++)
+            map.Hits[(20, j, 0)] = 1;
+        var start = map.Center(0, 0);
+        var goal = map.Center(140, 0);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var way = map.Plan(start, goal, 70, 0, 1500);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Null(way);
+        Assert.True(allocated < 3_000_000, $"{allocated} bytes");
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(-16, -32)]
+    [InlineData(32, -1)]
+    [InlineData(-1, 15)]
+    public void The_shorter_detour_and_the_reopened_gap_work_across_grid_boundaries(int x, int y)
+    {
+        var map = new NavMap();
+        for (var j = -7; j <= 8; j++)
+            map.Hits[(x, y + j, 0)] = 1;
+        var start = map.Center(x - 18, y);
+        var goal = map.Center(x + 18, y);
+        var way = map.Plan(start, goal, 5, 0);
+        Assert.NotNull(way);
+        Assert.False(map.WayBlocked(start, way, 0));
+        Assert.Contains(way, p => p.Y < map.Center(x, y - 7).Y);
+        map.Hits.Remove((x, y, 0));
+        var through = map.Plan(start, goal, 5, 0);
+        Assert.NotNull(through);
+        Assert.Equal(goal, Assert.Single(through));
+    }
+
+    [Fact]
     public void A_wide_arrival_circle_is_not_gone_through_cell_by_cell()
     {
         var before = GC.GetAllocatedBytesForCurrentThread();
