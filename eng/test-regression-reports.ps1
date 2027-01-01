@@ -75,7 +75,8 @@ function New-Report([bool] $Failed) {
         cliVersion = '1'; kitVersion = '1'; project = $folder; suiteErrors = @()
         counts = @{ notRun = 0; running = 0; failed = [int]$Failed; passed = [int](!$Failed)
             inconclusive = 0; cancelled = 0; error = 0 }
-        attempts = @(@{ caseId = 'door'; number = 1; status = $status; reason = $reason; seconds = 0.5
+        attempts = @(@{ trialId = [guid]::NewGuid().ToString('D')
+            caseId = 'door'; number = 1; status = $status; reason = $reason; seconds = 0.5
             items = @(@{ id = 'locked'; state = 'met' }, @{ id = 'open'; state = $last }) })
         inputHashes = @{ 'suite.json' = 'a' * 64; 'door/harness.cs.txt' = 'b' * 64; 'door/lib.cs.txt' = $null }
         baseline = @{ engineVersion = '6000'; pluginVersion = '1'; hookHash = 'c' * 64; getterHash = 'd' * 64
@@ -106,6 +107,68 @@ function New-GroupReport([bool] $Failed) {
     $run.counts.failed = 2 * [int]$Failed
     $run.counts.passed = 4 - $run.counts.failed
     return $run
+}
+
+function Test-RepeatEvidence {
+    $run = New-GroupReport $false
+    $entries = foreach ($row in $run.attempts) {
+        '<testcase name="' + $row.caseId + '#' + $row.number + '" classname="Cluewren" time="0.500000" />'
+    }
+    $body = '<testsuite name="Cluewren" tests="4" failures="0" errors="0" skipped="0">' +
+        ($entries -join '') + '</testsuite>'
+    [IO.File]::WriteAllText($xml, $body)
+    $run.junitSha256 = (Get-FileHash -LiteralPath $xml).Hash.ToLowerInvariant()
+    $job = @{ Report = $after; Xml = $xml; RunId = $run.runId; ExitCode = 0 }
+    $check = { & $validate @job -ExpectedCases map,door -Repeat 2 }
+    $json = $run | ConvertTo-Json -Depth 10 -Compress
+    [IO.File]::WriteAllText($after, $json)
+    & $check
+    & $validate @job -Repeat 2
+    Assert-Rejected 'wrong number of passes without a case filter' { & $validate @job -Repeat 4 }
+    $read = { & (Join-Path $worker 'read-regression-results.ps1') -Report $after -ExitCode 0 }
+    & $read | Out-Null
+    foreach ($edit in @(
+        { $copy.attempts = $copy.attempts[0,1,3,2] }
+        { $copy.attempts = $copy.attempts[0,1,2]; $copy.counts.passed-- }
+        { $copy.attempts[2].number = 3 }
+        { $copy.attempts[0].number = 3 }
+        { $copy.runId = [guid]::Empty.ToString() }
+    )) {
+        $copy = $json | ConvertFrom-Json -AsHashtable
+        & $edit
+        $copy | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
+        Assert-Rejected "$edit" $read
+    }
+    foreach ($edit in @(
+        { $trial.items[1].id = 'other' }
+        { $trial.items = $trial.items[1,0] }
+        { $trial.items += @{ id = 'extra'; state = 'met' } }
+        { $trial.trialId = $copy.attempts[0].trialId.ToUpperInvariant() }
+        { $trial.trialId = $run.runId }
+        { $trial.trialId = [guid]::Empty.ToString() }
+        { $trial.trialId = 'not-a-guid' }
+        { $trial.Remove('trialId') }
+    )) {
+        $copy = $json | ConvertFrom-Json -AsHashtable
+        $trial = $copy.attempts[3]
+        & $edit
+        $copy | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
+        Assert-Rejected "$edit" $check
+    }
+    foreach ($changed in @(
+        $json.Replace('"attempts":[', '"attempts":[],"attempts":[')
+        $json.Replace('"passed":4', '"passed":3,"passed":4')
+        $json.Replace('"status":"passed"', '"status":"failed","status":"passed"')
+        $json.Replace('"state":"met"', '"state":"mismatch","st\u0061te":"met"')
+    )) {
+        if ($changed -ceq $json) { throw 'Expected a duplicate field in the fixture.' }
+        [IO.File]::WriteAllText($after, $changed)
+        Assert-Rejected 'duplicate field' $check
+    }
+    $bytes = [Text.Encoding]::UTF8.GetBytes($json.Insert(1, '"extra":"?",'))
+    $bytes[[array]::IndexOf($bytes, [byte][char]'?')] = 0xff
+    [IO.File]::WriteAllBytes($after, $bytes)
+    Assert-Rejected 'invalid UTF-8' $check
 }
 
 function Test-GroupComparison {
@@ -177,9 +240,11 @@ function Test-OtherVerdicts {
     $partial.counts.cancelled = 1
     $partial.counts.notRun = 1
     $partial.attempts += @(
-        @{ caseId = 'door'; number = 2; status = 'cancelled'; reason = 'cancelled'; seconds = 0.5
+        @{ trialId = [guid]::NewGuid().ToString('D')
+            caseId = 'door'; number = 2; status = 'cancelled'; reason = 'cancelled'; seconds = 0.5
             items = @(@{ id = 'locked'; state = 'met' }, @{ id = 'open'; state = 'notEvaluated' }) }
-        @{ caseId = 'door'; number = 3; status = 'notRun'; reason = 'cancelled'; seconds = $null
+        @{ trialId = [guid]::NewGuid().ToString('D')
+            caseId = 'door'; number = 3; status = 'notRun'; reason = 'cancelled'; seconds = $null
             items = @(@{ id = 'locked'; state = 'notEvaluated' }, @{ id = 'open'; state = 'notEvaluated' }) }
     )
     $summary = '<testcase name="__suite__" classname="Cluewren" time="0.000000"><error type="cancelled" message="cancelled"/></testcase>'
@@ -420,6 +485,7 @@ Assert-Rejected 'same run' $pair
 $fixed | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $after
 & $success
 & $pair | Out-Null
+Test-RepeatEvidence
 Test-OtherVerdicts
 Test-GroupComparison
 Write-Output 'Checked report consistency and before/after comparison.'

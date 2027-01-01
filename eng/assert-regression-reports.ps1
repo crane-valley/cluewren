@@ -27,7 +27,7 @@ if ($ExpectedProject -and ![string]::Equals($json.project, [IO.Path]::TrimEnding
         [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Unexpected project in results.json.'
 }
-if ($json.attempts.Count % $Repeat -ne 0 -or
+if ($json.attempts[-1].number -ne $Repeat -or
     ($PSBoundParameters.ContainsKey('ExpectedCases') -and
         (!$ExpectedCases.Count -or $json.attempts.Count -ne $Repeat * $ExpectedCases.Count))) {
     throw 'Unexpected attempt count in results.json.'
@@ -76,8 +76,7 @@ for ($i = 0; $i -lt $entries.Count; $i++) {
     $node = $entries[$i]
     if ($i -lt $json.attempts.Count) {
         $attempt = $json.attempts[$i]
-        if ($ExpectedCases -and ($attempt.caseId -cne $ExpectedCases[$i % $ExpectedCases.Count] -or
-            $attempt.number -ne 1 + [Math]::Floor($i / $ExpectedCases.Count))) {
+        if ($ExpectedCases -and $i -lt $ExpectedCases.Count -and $attempt.caseId -cne $ExpectedCases[$i]) {
             throw 'Results do not match the selected cases and repeat order.'
         }
         $name = "$($attempt.caseId)#$($attempt.number)"

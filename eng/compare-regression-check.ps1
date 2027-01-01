@@ -17,19 +17,13 @@ function Read-Check([string] $Path, [int] $Code, [string] $Status) {
         if ($run[$key] -isnot [string] -or [string]::IsNullOrWhiteSpace($run[$key])) { throw "Missing $key." }
     }
     $first = @($run.attempts | Where-Object number -eq 1)
-    if (!$first.Count -or !($first | Where-Object { $_.caseId.Equals($Case) }) -or $run.attempts.Count % $first.Count) {
+    if (!($first | Where-Object { $_.caseId.Equals($Case) })) {
         throw "Expected complete passes that include $Case."
     }
     if (!$WithPassingCases -and $first.Count -ne 1) {
         throw "Run just $Case or pass -WithPassingCases to check the other cases too."
     }
-    for ($i = 0; $i -lt $run.attempts.Count; $i++) {
-        $attempt = $run.attempts[$i]
-        $start = $first[$i % $first.Count]
-        if ($attempt.caseId -cne $start.caseId -or $attempt.number -ne 1 + [Math]::Floor($i / $first.Count) -or
-            ($attempt.items.id -join '/') -cne ($start.items.id -join '/')) {
-            throw 'Expected the same ordered cases and checks on every pass.'
-        }
+    foreach ($attempt in $run.attempts) {
         $expected = if ($attempt.caseId -ceq $Case) { $Status } else { 'passed' }
         if ($attempt.status -cne $expected) {
             throw "Expected every attempt at $($attempt.caseId) to be $expected after meeting all prerequisites."
