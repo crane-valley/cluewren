@@ -1127,6 +1127,8 @@ public sealed class McpRunTests : IDisposable
 
     string InvitePath => Rendezvous.InvitePath(_rendezvous, Me);
 
+    const string ServerBusy = """{"status":"busy","next":"This server has a playtest or a call in progress. Finish it first."}""";
+
     [Test]
     public async Task Start_run_invites_the_editor_that_adverts_the_project_and_the_run_lasts_until_that_editor_closes()
     {
@@ -1421,23 +1423,27 @@ public sealed class McpRunTests : IDisposable
         public async Task<JsonObject> Finish(JsonObject answer)
         {
             var deadline = DateTime.UtcNow + Patience;
-            while (answer["result"]!["structuredContent"]?["call_handle"] is { } handle)
+            while (Find(answer, "call_handle") is { } handle)
             {
                 Assert.True(DateTime.UtcNow < deadline, "the call never ended");
-                answer = await Invoke("wait", new JsonObject { ["call_handle"] = (string)handle! });
+                answer = await Invoke("wait", new JsonObject { ["call_handle"] = handle });
             }
             return answer;
         }
     }
 
+    static string? Find(JsonObject answer, string field) =>
+        answer["result"]!["content"] is JsonArray { Count: 2 } content
+            ? (string?)JsonNode.Parse((string)content[1]!["text"]!)![field] : null;
+
     static string Handle(JsonObject answer, string field)
     {
         Assert.False((bool)answer["result"]!["isError"]!, Text(answer));
-        var handle = (string)answer["result"]!["structuredContent"]![field]!;
-        Assert.NotEmpty(handle);
-        var json = (string)answer["result"]!["content"]![1]!["text"]!;
-        Assert.True(JsonNode.DeepEquals(answer["result"]!["structuredContent"], JsonNode.Parse(json)));
-        return handle;
+        Assert.Null(answer["result"]!["structuredContent"]);
+        Assert.NotEmpty(Text(answer));
+        var handle = Find(answer, field);
+        Assert.False(string.IsNullOrEmpty(handle));
+        return handle!;
     }
 
     [Test]
@@ -1451,7 +1457,8 @@ public sealed class McpRunTests : IDisposable
         var calls = new Modern(server, output);
         var missing = await calls.Invoke("host_status", new JsonObject());
         Assert.False((bool)missing["result"]!["isError"]!);
-        Assert.Equal("""{"status":"missing"}""", Text(missing));
+        Assert.Equal("missing", (string?)JsonNode.Parse(Text(missing))!["status"]);
+        Assert.Contains("plugin", (string?)JsonNode.Parse(Text(missing))!["next"]);
         Assert.False(Directory.Exists(_rendezvous));
 
         var game = Directory.CreateDirectory(Path.Combine(_project, "Private game")).FullName;
@@ -1510,7 +1517,7 @@ public sealed class McpRunTests : IDisposable
         Assert.DoesNotContainSubstring(run, instructions);
         var busy = await calls.Invoke("host_status", new JsonObject());
         Assert.False((bool)busy["result"]!["isError"]!);
-        Assert.Equal("""{"status":"busy"}""", Text(busy));
+        Assert.Equal(ServerBusy, Text(busy));
         Assert.Null(busy["result"]!["structuredContent"]);
         Assert.True((await server.CallAsync("snapshot", [])).Error);
         Assert.True((await server.CallAsync("frames", [])).Error);
@@ -1582,7 +1589,7 @@ public sealed class McpRunTests : IDisposable
         var status = await calls.Invoke("host_status", new JsonObject());
         Assert.False((bool)status["result"]!["isError"]!);
         Assert.Null(status["result"]!["structuredContent"]);
-        Assert.Equal("""{"status":"busy"}""", Text(status));
+        Assert.Equal(ServerBusy, Text(status));
         Assert.True((await server.CallAsync("wait", [])).Error);
         var waiting = await calls.Invoke("wait", new JsonObject { ["call_handle"] = start });
         Assert.Equal(start, Handle(waiting, "call_handle"));
@@ -1605,7 +1612,7 @@ public sealed class McpRunTests : IDisposable
         }
         var checking = await server.CallAsync("host_status", new JsonObject());
         Assert.False(checking.Error);
-        Assert.Equal("""{"status":"busy"}""", checking.Text);
+        Assert.Equal(ServerBusy, checking.Text);
         var busy = await calls.Invoke("snapshot", new JsonObject { ["run_handle"] = run });
         Assert.True((bool)busy["result"]!["isError"]!);
         Assert.DoesNotContainSubstring(probe, Text(busy));
@@ -1615,6 +1622,82 @@ public sealed class McpRunTests : IDisposable
         Assert.Contains("before the stop", Text(result));
         Assert.Contains("THE PROBE WAS STOPPED HERE", Text(result));
         Assert.True((bool)(await calls.Invoke("wait", new JsonObject { ["call_handle"] = probe }))["result"]!["isError"]!);
+    }
+
+    static string Inline(int id, string tool, JsonObject args)
+    {
+        var message = JsonNode.Parse(Call(id, tool, args))!;
+        message["params"]!["_meta"] = McpProtocolTests.Meta;
+        return message.ToJsonString();
+    }
+
+    [Test]
+    public async Task A_start_cancelled_before_its_handle_was_sent_makes_way_for_the_next_one()
+    {
+        var (input, output) = (new LineInput(), new LineOutput());
+        await using var server = Server(output);
+        var serving = server.ServeAsync(input);
+        input.Send(Inline(1, "start_run", Request));
+        input.Send(Cancelled(1));
+        input.Send(Inline(2, "start_run", Request));
+        await using var editor = await FakeEditor.InvitedAsync(_rendezvous, _project);
+        var run = Handle(await output.Answer(2), "run_handle");
+        input.Send(Inline(3, "snapshot", new JsonObject { ["run_handle"] = run }));
+        Assert.False((bool)(await output.Answer(3))["result"]!["isError"]!);
+        Assert.False(output.Answered(1), "a cancelled request was answered");
+        input.End();
+        await serving.WaitAsync(Patience);
+    }
+
+    [Test]
+    public async Task A_run_that_opens_after_its_start_was_cancelled_is_closed()
+    {
+        var (input, output) = (new LineInput(), new LineOutput());
+        await using var server = Server(output);
+        var serving = server.ServeAsync(input);
+        input.Send(Inline(1, "start_run", Request));
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using (var first = await FakeEditor.InvitedAsync(_rendezvous, _project, gate: gate.Task))
+        {
+            await first.Saw("asked:context").WaitAsync(Patience);
+            input.Send(Cancelled(1));
+            input.Send("""{"jsonrpc":"2.0","id":2,"method":"ping"}""");
+            await output.Answer(2);
+            gate.SetResult();
+            var deadline = DateTime.UtcNow + Patience;
+            while (File.Exists(InvitePath))
+            {
+                Assert.True(DateTime.UtcNow < deadline, "the cancelled start left its run open");
+                await Task.Delay(20);
+            }
+        }
+        input.Send(Inline(3, "start_run", Request));
+        await using var second = await FakeEditor.InvitedAsync(_rendezvous, _project);
+        Handle(await output.Answer(3), "run_handle");
+        Assert.False(output.Answered(1), "a cancelled request was answered");
+        input.End();
+        await serving.WaitAsync(Patience);
+    }
+
+    [Test]
+    public async Task A_probe_cancelled_before_its_handle_was_sent_stops_and_the_run_goes_on()
+    {
+        var (input, output) = (new LineInput(), new LineOutput());
+        await using var server = Server(output);
+        var serving = server.ServeAsync(input);
+        input.Send(Inline(1, "start_run", Request));
+        await using var editor = await FakeEditor.InvitedAsync(_rendezvous, _project);
+        var run = Handle(await output.Answer(1), "run_handle");
+        input.Send(Inline(2, "probe", new JsonObject { ["run_handle"] = run, ["code"] = Endless }));
+        await editor.Saw("find").WaitAsync(Patience);
+        input.Send(Cancelled(2));
+        input.Send(Inline(3, "probe", new JsonObject { ["run_handle"] = run, ["code"] = "\"played\"" }));
+        var probed = Text(await output.Answer(3));
+        Assert.Contains("played", probed);
+        Assert.DoesNotContainSubstring("Stopped before it began.", probed);
+        Assert.False(output.Answered(2), "a cancelled request was answered");
+        input.End();
+        await serving.WaitAsync(Patience);
     }
 
     [Test]

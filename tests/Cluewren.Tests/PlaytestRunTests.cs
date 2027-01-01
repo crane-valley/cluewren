@@ -32,9 +32,11 @@ sealed class FakeEditor : IAsyncDisposable
 
     public BridgeLink Link => _link ?? throw new InvalidOperationException("the brain this editor connected to is not the test's");
 
-    FakeEditor(BridgeServer? server, FakePlugin plugin, BridgeLink? link, string project, Func<string?, string?>? exportState = null)
+    FakeEditor(BridgeServer? server, FakePlugin plugin, BridgeLink? link, string project, Func<string?, string?>? exportState = null,
+        Task? gate = null)
     {
         (_server, _plugin, _link, Project) = (server, plugin, link, project);
+        _gate = gate ?? Task.CompletedTask;
         _exportState = exportState;
         _answering = AnswerAsync();
     }
@@ -65,7 +67,7 @@ sealed class FakeEditor : IAsyncDisposable
 
     // The advert's pid is the test process's: the brain takes only an advert whose process is running.
     public static async Task<FakeEditor> InvitedAsync(string rendezvous, string project, string engine = "unity",
-        string host = "editor")
+        string host = "editor", Task? gate = null)
     {
         var id = Guid.NewGuid().ToString("N");
         Advert.Write(rendezvous, Environment.ProcessId, project, engine, id, host: host);
@@ -79,7 +81,7 @@ sealed class FakeEditor : IAsyncDisposable
         }
         var plugin = await FakePlugin.ConnectAsync(invite.Url, Convert.FromBase64String(invite.Secret), project, engine: engine, host: host);
         Export(project);
-        return new FakeEditor(null, plugin, null, project);
+        return new FakeEditor(null, plugin, null, project, gate: gate);
     }
 
     async Task AnswerAsync()
@@ -95,8 +97,9 @@ sealed class FakeEditor : IAsyncDisposable
                 var frame = JsonNode.Parse(buffer.AsSpan(0, received.Count))!;
                 if (frame["type"]?.GetValue<string>() != "request")
                     continue;
-                await _gate.WaitAsync(_closing.Token);
                 var op = frame["op"]!.GetValue<string>();
+                _seen.GetOrAdd($"asked:{op}", _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
+                await _gate.WaitAsync(_closing.Token);
                 var result = op == "context"
                     ? new JsonObject { ["project_dir"] = Project, ["world"] = "Main", ["character"] = "" }
                     : new JsonObject();
