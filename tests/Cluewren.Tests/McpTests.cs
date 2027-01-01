@@ -298,6 +298,46 @@ public class WordHitsTests
         }
     }
 
+    [Fact]
+    public void Counts_non_overlapping_hits_in_each_file_after_decoding_its_own_preamble()
+    {
+        var project = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var scripts = Directory.CreateDirectory(Path.Combine(project, "Assets")).FullName;
+            File.WriteAllText(Path.Combine(scripts, "A.cs"), new string(' ', 4094) + "ToTotoT 雪 RiVer", Encoding.Unicode);
+            File.WriteAllText(Path.Combine(scripts, "B.cs"), "TOTO", Encoding.UTF32);
+            File.WriteAllText(Path.Combine(scripts, "C.cs"), "RiVer River", Encoding.BigEndianUnicode);
+            File.WriteAllText(Path.Combine(scripts, "D.cs"), "");
+            var hits = PlaytestRun.WordHits(project, "unity", "toto river")!;
+            Assert.Equal(["- Assets/A.cs (toto: 1, river: 1)", "- Assets/C.cs (river: 2)", "- Assets/B.cs (toto: 1)"], hits);
+        }
+        finally
+        {
+            Directory.Delete(project, true);
+        }
+    }
+
+    [Fact]
+    public void Keeps_the_last_hit_at_the_byte_limit_and_skips_a_file_one_byte_over_it()
+    {
+        var project = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var scripts = Directory.CreateDirectory(Path.Combine(project, "Assets")).FullName;
+            var spaces = new string(' ', 2_000_000 - 4);
+            File.WriteAllText(Path.Combine(scripts, "A.txt"), spaces + "GATE");
+            File.WriteAllText(Path.Combine(scripts, "B.txt"), spaces + "tower");
+            var hits = PlaytestRun.WordHits(project, "unity", "gate tower")!;
+            Assert.Equal("- Assets/A.txt (gate: 1)", hits[0]);
+            Assert.StartsWith("(not in the files searched: tower;", hits[1]);
+        }
+        finally
+        {
+            Directory.Delete(project, true);
+        }
+    }
+
     static string[] Searched(string project, string engine) =>
         [.. PlaytestRun.SearchedFiles(project, engine).Select(file => Path.GetRelativePath(project, file).Replace('\\', '/'))
             .Order(StringComparer.Ordinal)];
