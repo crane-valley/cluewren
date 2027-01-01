@@ -264,6 +264,13 @@ $job = Join-Path 'D:\Jobs' ([guid]::NewGuid().ToString('N'))
 & "$install\worker\test-regression.ps1" -Project $game -Results $job -Unity $unity -Cli "$install\cluewren.exe" -Case chest-exit -Repeat 2 -ExpectPlan $plan.planSha256
 ```
 
+For a [retry](#retry-failed-or-inconclusive-cases), use the original run ID with `-RetryFrom` and omit `-Case`. Keep the trusted report in the same game copy. Use the digest of the retry plan and a new job directory. This example uses `$runId` and `$plan` from the retry example and runs each selected case once.
+
+```powershell
+$job = Join-Path 'D:\Jobs' ([guid]::NewGuid().ToString('N'))
+pwsh -NoProfile -File "$install\worker\test-regression.ps1" -Project "$game" -Results "$job" -Unity "$unity" -Cli "$install\cluewren.exe" -RetryFrom "$runId" -ExpectPlan $plan.planSha256
+```
+
 If the plan differs, the worker returns 2 without opening Unity or creating the results directory. With or without `-ExpectPlan`, the CLI checks the worker's plan again after editor startup. The worker checks the digest in `results.json` before publishing JUnit. If the inputs change during import, check `cli.log` and repeat with a stable copy.
 
 Use a new job path each time. Publish only `junit.xml`. The script gives it that name after report validation and a clean shutdown. Discard any `junit.unverified` file. Keep the editor log and CLI log on the worker. The job console prints the run ID. Check `cli.log` in the results directory for detailed diagnostics. If the editor or runner is killed, discard this run and inspect the local partial result. Configure the CI worker to reap any leftover processes if it forcibly stops PowerShell. Repeat from a fresh copy. The script leaves any scene backups in place for manual recovery.
