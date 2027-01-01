@@ -38,30 +38,6 @@ function Get-Version {
     $version
 }
 
-# The files git would commit: on a clean clone the tracked ones, locally also untracked ones that are not ignored, so a
-# build's leftovers in a plugin folder are never packaged by accident.
-function Get-SourceFiles([string] $folder, [string[]] $forbidden = @()) {
-    $relative = [System.IO.Path]::GetRelativePath($root, $folder).Replace('\', '/')
-    $listed = (git -C $root ls-files -z --cached --others --exclude-standard -- $relative) -join ''
-    $files = @($listed.Split([char] 0, [System.StringSplitOptions]::RemoveEmptyEntries) |
-        Sort-Object -Unique |
-        Where-Object { Test-Path -LiteralPath (Join-Path $root $_) -PathType Leaf })
-    if ($files.Count -eq 0) {
-        throw "no files under $relative"
-    }
-    foreach ($file in $files) {
-        $inside = $file.Substring($relative.Length + 1)
-        foreach ($segment in $inside.Split('/')) {
-            if ($forbidden -contains $segment) {
-                throw "$file would be packaged: $relative must hold source only ($($forbidden -join ', ') are built output)"
-            }
-        }
-    }
-    foreach ($file in $files) {
-        [pscustomobject] @{ Name = $file.Substring($relative.Length + 1); Source = Join-Path $root $file }
-    }
-}
-
 function New-Zip([string] $path, [object[]] $entries, [DateTimeOffset] $stamp) {
     $sorted = [System.Collections.Generic.List[object]]::new()
     $entries | ForEach-Object { $sorted.Add($_) }
@@ -146,7 +122,6 @@ try {
     [IO.Compression.ZipFile]::ExtractToDirectory($windows, $install)
     & (Join-Path $PSScriptRoot 'test-regression-reports.ps1') -InstallDirectory $install `
         -OutputDirectory (Join-Path $stage 'regression-reports')
-    Copy-Item -LiteralPath $windows -Destination $out
 
     $plugins = @(
         @{ Zip = "cluewren-unity-$version.zip"; Folder = 'plugin/unity/com.cranevalley.cluewren'; Prefix = 'com.cranevalley.cluewren/'; Forbidden = @() },
@@ -154,10 +129,12 @@ try {
         @{ Zip = "cluewren-unreal-$version.zip"; Folder = 'plugin/unreal/Cluewren'; Prefix = 'Cluewren/'; Forbidden = @('Binaries', 'Intermediate') }
     )
     foreach ($plugin in $plugins) {
-        $entries = Get-SourceFiles (Join-Path $root $plugin.Folder) $plugin.Forbidden | ForEach-Object {
+        $files = & (Join-Path $PSScriptRoot 'get-plugin-files.ps1') -Folder $plugin.Folder `
+            -Excluded $plugin.Forbidden -RejectExcluded
+        $entries = $files | ForEach-Object {
             [pscustomobject] @{ Name = $plugin.Prefix + $_.Name; Source = $_.Source }
         }
-        New-Zip (Join-Path $out $plugin.Zip) @($entries) $stamp
+        New-Zip (Join-Path $stage $plugin.Zip) @($entries) $stamp
     }
 
     Push-Location $root
@@ -180,6 +157,10 @@ try {
             ConvertFrom-Json -AsHashtable -NoEnumerate
     }
     & (Join-Path $PSScriptRoot 'assert-release-sbom.ps1') -Version $version -Sbom $sbom -Manifests $manifests
+    Copy-Item -LiteralPath $windows -Destination $out
+    foreach ($plugin in $plugins) {
+        Copy-Item -LiteralPath (Join-Path $stage $plugin.Zip) -Destination $out
+    }
     Copy-Item -LiteralPath $inventory -Destination $out
 
     $assets = [System.Collections.Generic.List[string]]::new()
