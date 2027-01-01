@@ -114,11 +114,19 @@ public class EpisodeBehaviorTests : TempTests
     }
 
     const double Limit = 10;
-    // Long enough for a second decision on a loaded machine: the tests that use it count decisions, not time.
-    const double Short = 2.0;
 
     Task<EpisodeResult> Play(Harness harness, IGameLink link, double seconds, IDecider? client = null) =>
         new Runtime(new Game(link), harness, Tmp("t.jsonl"), client, seconds).Run();
+
+    async Task<EpisodeResult> PlayChoices(Harness harness, FakeDecider decider)
+    {
+        harness.Tempo = 50;
+        var result = await new Runtime(new Game(new FakeGame()), harness, Tmp("t.jsonl"), decider,
+            Limit, maxDecisions: 4).Run();
+        Assert.Equal(Runtime.DecisionLimit, result.Reason);
+        Assert.Equal(4, result.Stats!.Decisions.Answered);
+        return result;
+    }
 
     static List<Option> OnePress() => [new("press", "press E", (g, _) => Control.Press(g, "E"))];
 
@@ -218,10 +226,9 @@ public class EpisodeBehaviorTests : TempTests
         var started = new List<string>();
         var harness = new ScriptedHarness(_ => new Status(), () => [Runs("a", () => started.Add("a")), Runs("b", () => started.Add("b"))]);
         var decider = new FakeDecider(_ => Picks(0.2, 0.8));
-        var result = await Play(harness, new FakeGame(), Short, decider);
+        var result = await PlayChoices(harness, decider);
         Assert.Equal("b", Assert.Single(started));
-        Assert.True(result.Stats!.Decisions.Answered >= 1);
-        Assert.Equal(100 * result.Stats.Decisions.Answered, result.Stats.Decisions.InputTokens);
+        Assert.Equal(100 * result.Stats!.Decisions.Answered, result.Stats.Decisions.InputTokens);
     }
 
     [Fact]
@@ -231,7 +238,7 @@ public class EpisodeBehaviorTests : TempTests
         var harness = new TempoHarness(() => [Runs("a", () => starts++), Runs("b", () => starts += 100)]);
         var calls = 0;
         var decider = new FakeDecider(_ => Interlocked.Increment(ref calls) == 1 ? Picks(0.9, 0.1) : Picks(0.45, 0.55));
-        var result = await Play(harness, new FakeGame(), Short, decider);
+        var result = await PlayChoices(harness, decider);
         Assert.Equal(1, starts);
         Assert.True(result.Stats!.Decisions.Held > 0);
     }
@@ -242,7 +249,7 @@ public class EpisodeBehaviorTests : TempTests
         var harness = new TempoHarness(() => [Runs("a"), Runs("b")]);
         var calls = 0;
         var decider = new FakeDecider(_ => Interlocked.Increment(ref calls) == 1 ? Picks(0.9, 0.1) : Picks(0.1, 0.9));
-        var result = await Play(harness, new FakeGame(), Short, decider);
+        var result = await PlayChoices(harness, decider);
         Assert.True(result.Stats!.Decisions.Switched >= 1);
         var stopped = Assert.Single(decider.Requests.Last(r => r.Recent.Count > 0).Recent);
         Assert.Equal("a", stopped.Option);
@@ -255,7 +262,7 @@ public class EpisodeBehaviorTests : TempTests
         var harness = new TempoHarness(() => [Runs("a"), Runs("b", urgent: true)]);
         var calls = 0;
         var decider = new FakeDecider(_ => Interlocked.Increment(ref calls) == 1 ? Picks(0.9, 0.1) : Picks(0.49, 0.51));
-        var result = await Play(harness, new FakeGame(), Short, decider);
+        var result = await PlayChoices(harness, decider);
         Assert.Equal(1, result.Stats!.Decisions.Switched);
     }
 
@@ -265,8 +272,9 @@ public class EpisodeBehaviorTests : TempTests
         var harness = new TempoHarness(() => [Runs("a", interruptible: false), Runs("b", urgent: true)]);
         var calls = 0;
         var decider = new FakeDecider(_ => Interlocked.Increment(ref calls) == 1 ? Picks(0.9, 0.1) : Picks(0.0, 1.0));
-        var result = await Play(harness, new FakeGame(), Short, decider);
+        var result = await PlayChoices(harness, decider);
         Assert.Equal(0, result.Stats!.Decisions.Switched);
+        Assert.True(result.Stats.Decisions.Held > 0);
     }
 
     [Fact]
@@ -303,7 +311,7 @@ public class EpisodeBehaviorTests : TempTests
     {
         var harness = new ScriptedHarness(_ => new Status(), () => [Fails("a") with { Effect = (_, _) => true }, Runs("b")]);
         var decider = new FakeDecider(_ => Picks(0.9, 0.1));
-        await Play(harness, new FakeGame(), Short, decider);
+        await PlayChoices(harness, decider);
         var later = decider.Requests.First(r => r.Recent.Count > 0);
         Assert.True(later.Recent[0].Worked);
     }
