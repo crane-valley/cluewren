@@ -101,6 +101,29 @@ public sealed class ChildFolderTests : IDisposable
         Assert.Equal(folder, output);
     }
 
+    [InconclusiveFact]
+    public async Task Regression_child_keeps_the_same_folder_without_allocating_the_compiler_on_every_attempt()
+    {
+        string[] files = ["Cluewren.TestChild.dll", "Cluewren.TestChild.runtimeconfig.json", "Cluewren.TestChild.deps.json",
+            "Cluewren.Kit.dll", "Microsoft.CodeAnalysis.dll", "Microsoft.CodeAnalysis.CSharp.dll"];
+        using var hash = SHA256.Create();
+        using (var sink = new CryptoStream(Stream.Null, hash, CryptoStreamMode.Write))
+        {
+            foreach (var name in files)
+            {
+                using var file = File.OpenRead(Path.Combine(AppContext.BaseDirectory, name));
+                file.CopyTo(sink);
+            }
+        }
+        var expected = Path.Combine(Legacy, "tests-v1", Convert.ToHexStringLower(hash.Hash!)[..16]);
+        var (code, output, error) = await Finish(Brain(null, "regression"));
+        Assert.True(code == 0, error);
+        var lines = output.Split(Environment.NewLine);
+        Assert.Equal(expected, lines[0]);
+        var allocated = long.Parse(lines[1]);
+        Assert.True(allocated < 1_000_000, $"{allocated} bytes");
+    }
+
     // Catches brains copying into the same folder at once: the lock that guarded it held within one process only.
     [InconclusiveFact]
     public async Task Brains_building_the_same_missing_version_at_once_all_get_one_complete_folder()

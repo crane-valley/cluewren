@@ -16,6 +16,14 @@ static class Materialize
         }
         try
         {
+            if (args is [_, _, "regression"])
+            {
+                Console.WriteLine(ChildRuntime.MaterializeForTest());
+                var before = GC.GetAllocatedBytesForCurrentThread();
+                ChildRuntime.MaterializeForTest();
+                Console.WriteLine(GC.GetAllocatedBytesForCurrentThread() - before);
+                return 0;
+            }
             Console.WriteLine(ChildRuntime.Materialize());
         }
         catch (SandboxException e)

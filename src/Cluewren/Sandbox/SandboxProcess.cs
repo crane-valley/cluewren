@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
@@ -101,14 +102,29 @@ sealed class ChildImage(string cache, bool compiler)
     string? _leased;
     bool _pruned;
 
+    string VersionOf(string source)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        try
+        {
+            foreach (var name in Files)
+            {
+                using var file = File.OpenRead(Path.Combine(source, name));
+                int read;
+                while ((read = file.Read(buffer)) != 0)
+                    hash.AppendData(buffer, 0, read);
+            }
+            return Convert.ToHexStringLower(hash.GetHashAndReset())[..16];
+        }
+        finally { ArrayPool<byte>.Shared.Return(buffer); }
+    }
+
     // The container grant covers only the child and the files it needs for this mode.
     public string Materialize()
     {
         var source = AppContext.BaseDirectory;
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        foreach (var name in Files)
-            hash.AppendData(File.ReadAllBytes(Path.Combine(source, name)));
-        var version = Convert.ToHexStringLower(hash.GetHashAndReset())[..16];
+        var version = VersionOf(source);
         // Apart from Cluewren-child\<hash>, where a 0.1.0 brain copies in place and holds nothing: it is never read,
         // written or pruned from here.
         var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cluewren-child", cache);
