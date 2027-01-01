@@ -15,6 +15,26 @@ public class NavTests
                 ? new Vec(Convert.ToDouble(n["X"]), Convert.ToDouble(n["Y"])) : null)).ToList();
 
     [Test]
+    public void Simulated_sonar_checks_wall_and_drop_edges_without_allocating_at_each_step()
+    {
+        var world = new World(new WorldSetup
+        {
+            Radius = 36,
+            Walls = [new Box(500, -100, 560, 100)],
+            Pits = [new Box(-100, 800, 100, 900)],
+        });
+        double[] turns = [0, 90, 180];
+        Look(world, turns);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var ways = Look(world, turns);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(new SonarWay(0, 464, "wall", Normal: new Vec(-1)), ways[0]);
+        Assert.Equal(new SonarWay(90, 796, "drop", 1000), ways[1]);
+        Assert.Equal(new SonarWay(180, 1500, "reach"), ways[2]);
+        Assert.True(allocated < 10_000, $"{allocated} bytes");
+    }
+
+    [Test]
     public void Map_marks_a_wall_and_plans_round_it()
     {
         var world = new World(new WorldSetup { Walls = [new Box(500, -1500, 560, 1500)] });
