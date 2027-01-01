@@ -252,6 +252,24 @@ public sealed class BridgeServerTests : IDisposable
     }
 
     [Fact]
+    public async Task A_selected_host_is_required_again_after_reload()
+    {
+        await using var server = await BridgeServer.StartAsync(Secret, ProjectScope.Related(_project), requiredHost: "editor");
+        var first = await FakePlugin.ConnectAsync(server.Url, Secret, _project);
+        await server.NextLinkAsync();
+        await first.Socket.CloseOutputAsync((WebSocketCloseStatus)1012, "reload", default);
+        await ProjectBindingTests.DrainAsync(first.Socket);
+        await first.DisposeAsync();
+
+        var refusal = await FakePlugin.RefusedAsync(server.Url,
+            FakePlugin.Hello(Secret, Handshake.NewNonce(), _project, first.Session, host: "game"));
+        Assert.Equal("host", refusal.Code);
+        Assert.Equal(WebSocketCloseStatus.PolicyViolation, refusal.Close);
+        await using var second = await FakePlugin.ConnectAsync(server.Url, Secret, _project, first.Session);
+        Assert.Equal(first.Session, second.Session);
+    }
+
+    [Fact]
     public async Task A_resume_of_a_session_of_another_engine_is_refused_as_resume()
     {
         await using var server = await StartAsync();

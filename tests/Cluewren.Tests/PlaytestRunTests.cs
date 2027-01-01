@@ -64,10 +64,11 @@ sealed class FakeEditor : IAsyncDisposable
     }
 
     // The advert's pid is the test process's: the brain takes only an advert whose process is running.
-    public static async Task<FakeEditor> InvitedAsync(string rendezvous, string project, string engine = "unity")
+    public static async Task<FakeEditor> InvitedAsync(string rendezvous, string project, string engine = "unity",
+        string host = "editor")
     {
         var id = Guid.NewGuid().ToString("N");
-        Advert.Write(rendezvous, Environment.ProcessId, project, engine, id);
+        Advert.Write(rendezvous, Environment.ProcessId, project, engine, id, host: host);
         var path = Rendezvous.InvitePath(rendezvous, Environment.ProcessId);
         var deadline = DateTime.UtcNow.AddSeconds(60);
         Invite? invite;
@@ -76,7 +77,7 @@ sealed class FakeEditor : IAsyncDisposable
             Assert.True(DateTime.UtcNow < deadline, "no brain invited the editor");
             await Task.Delay(20);
         }
-        var plugin = await FakePlugin.ConnectAsync(invite.Url, Convert.FromBase64String(invite.Secret), project, engine: engine);
+        var plugin = await FakePlugin.ConnectAsync(invite.Url, Convert.FromBase64String(invite.Secret), project, engine: engine, host: host);
         Export(project);
         return new FakeEditor(null, plugin, null, project);
     }

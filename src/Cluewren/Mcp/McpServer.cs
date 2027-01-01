@@ -39,15 +39,15 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
     static readonly (string Name, string Description, string Schema)[] Tools =
     [
         ("start_run",
-            "Start a playtest run on the game open in the user's editor: the decision model plays it, in a harness you write. request: "
+            "Start a playtest in the user's editor or a built game. The decision model plays it in a harness you write. request: "
             + "what the user asks for, in their words (\"Verify that the door opens with the key\"). kind: verify for a claim to check "
             + "(CONFIRMED, DENIED or INCONCLUSIVE), goal for something to make happen in play, explore to look for bugs or to test the "
             + "game. minutes: an exploration's minutes of play (default 10). time_limit_minutes: the run's time limit (default 30). "
             + "level: the level to play, when you know its path or name (default: the one open in the editor). project: the game "
-            + "project's folder as a full path, when it is not the folder you work in, inside it or around it; only an editor of "
-            + "exactly that project is then taken. Answers with the briefing and the instructions to follow; the game is paused "
-            + "between calls.",
-            """{"type":"object","properties":{"request":{"type":"string"},"kind":{"type":"string","enum":["verify","goal","explore"]},"minutes":{"type":"number"},"time_limit_minutes":{"type":"number"},"level":{"type":"string"},"project":{"type":"string"}},"required":["request","kind"]}"""),
+            + "project's folder as a full path to select exactly that project. host: editor for the editor only, game for "
+            + "a built game only. Omit host to take whichever announced itself last. Answers with the briefing and the "
+            + "instructions to follow. The game is paused between calls.",
+            """{"type":"object","properties":{"request":{"type":"string"},"kind":{"type":"string","enum":["verify","goal","explore"]},"minutes":{"type":"number"},"time_limit_minutes":{"type":"number"},"level":{"type":"string"},"project":{"type":"string"},"host":{"type":"string","enum":["editor","game"]}},"required":["request","kind"]}"""),
         ("wait",
             "Wait for the call still going (an episode, the game starting) and give its result. If it is still going after about 40 s, it "
             + "says so: call wait again.",
@@ -403,17 +403,21 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
         if (project is not null && (!ProjectScope.IsLocalPath(project) || !Directory.Exists(project)))
             return ToolResult.Say($"project must be the game project's folder as a full local path (like C:\\Games\\Foo): {project} "
                 + "isn't one.", true);
+        string? host = null;
+        if (args.TryGetPropertyValue("host", out var node)
+            && (node is not JsonValue value || !value.TryGetValue(out host) || !EditorAdvert.IsHost(host)))
+            return ToolResult.Say("Use editor or game for host, or omit host to allow either.", true);
         var scope = project is null ? ProjectScope.Related(WorkingFolder) : ProjectScope.ExactlyAt(project);
         _ = Task.Run(HarnessCompiler.Warm);
         var secret = Handshake.NewSecret();
-        var bridge = await BridgeServer.StartAsync(secret, scope).ConfigureAwait(false);
+        var bridge = await BridgeServer.StartAsync(secret, scope, requiredHost: host).ConfigureAwait(false);
         _bridge = bridge;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token);
         deadline.CancelAfter(TimeSpan.FromSeconds(connectSeconds));
         EditorAdvert? invited = null;
         try
         {
-            var chosen = await Rendezvous.ChooseAsync(RendezvousFolder, scope, BridgeServer.Protocol, ct: deadline.Token)
+            var chosen = await Rendezvous.ChooseAsync(RendezvousFolder, scope, BridgeServer.Protocol, ct: deadline.Token, host: host)
                 .ConfigureAwait(false);
             bridge.Expect(ProjectScope.ExactlyThe(chosen.Folder));
             var editor = chosen.Editor;
@@ -430,7 +434,7 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
         }
         catch (RendezvousException e)
         {
-            var text = NoEditorText(bridge.Scope, e.Message);
+            var text = NoEditorText(bridge.Scope, e.Message, host);
             await CloseRunAsync().ConfigureAwait(false);
             return ToolResult.Say(text, true);
         }
@@ -447,13 +451,17 @@ public sealed class McpServer(TextWriter output, double waitSeconds = 40, double
         }
     }
 
-    public static string NoEditorText(ProjectScope scope, string why) =>
-        $"The run didn't start: {why.TrimEnd('.')}. This run takes an editor or a built game whose project is {scope.Described}"
-        + (scope.Exact ? ". " : " (start_run's project names one exactly). ")
-        + "Tell the user to open the game's project in its editor with the Cluewren plugin, or to start a built game: a Unity "
-        + "build made with the scripting define CLUEWREN_PLAYTEST with the flag -CluewrenConnect (and "
-        + "-CluewrenProject=<project folder> if the project has moved since the build), or a debug export of a Godot game with the "
-        + "flags -- --cluewren-connect --cluewren-project=<project folder>. Then call start_run again.";
+    public static string NoEditorText(ProjectScope scope, string why, string? host = null)
+    {
+        const string editor = "open the game's project in its editor with the Cluewren plugin";
+        const string game = "start a built game: a Unity build made with the scripting define CLUEWREN_PLAYTEST with the flag "
+            + "-CluewrenConnect (and -CluewrenProject=<project folder> if the project has moved since the build), or a debug "
+            + "export of a Godot game with the flags -- --cluewren-connect --cluewren-project=<project folder>";
+        var action = host switch { "editor" => editor, "game" => game, _ => $"{editor}, or to {game}" };
+        return $"The run didn't start: {why.TrimEnd('.')}. This run takes {EditorAdvert.Target(host)} whose project is {scope.Described}"
+            + (scope.Exact ? ". " : " (start_run's project names one exactly). ")
+            + $"Tell the user to {action}. Then call start_run again.";
+    }
 
     public static string NotConnectedText(BridgeServer bridge, EditorAdvert editor, double seconds)
     {

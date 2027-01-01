@@ -124,12 +124,14 @@ The brain reads adverts (Rendezvous.Editors, Rendezvous.Choose; polled every 500
 - Project match: project_dir must be a full local path (drive letter, colon, slash) and name the same folder as the
   run's project by file identity (volume serial number plus file id of opened folder, not by path text). The folder is
   opened and the handle kept, binding the run to that identity.
-- No match: brain keeps waiting, reporting "No editor with the Cluewren plugin is open" or "No open editor has that
+- With no host preference and no matching project the brain waits, reporting "No editor with the Cluewren plugin is open" or "No open editor has that
   project. Open: <engine> <project_dir>; ...".
-- Protocol range: matching adverts must have protocol_min <= 2 <= protocol_max. If none, the run fails with a message
-  telling the user to install matching releases.
-- Several editors: if remaining ones belong to more than one project folder, the run fails and asks for `project` to
-  name the one to play. For the same project, the one whose advert was written last is chosen.
+- Matching adverts need protocol_min <= 2 <= protocol_max. If compatible adverts belong to more than one project folder,
+  the run asks for `project` even when only one of them advertises the requested host.
+- Within a project, `start_run` accepts `host` and `cluewren run` accepts `--host`. When set, the advert must say
+  exactly `editor` or `game`, as requested. The brain waits if none advertise that kind. If the requested kind is
+  present but incompatible, the run asks for matching releases. The newest compatible matching advert wins.
+  Omitting the option keeps both kinds eligible, including adverts without a host.
 - Already invited: if its invite file holds an invite from another alive brain, the run fails with "The editor of
   <project_dir> is already in a run of another agent session (cluewren process <pid>)".
 - The brain retries deleting an invite file that an editor has open for a moment (up to 20 tries 10 ms apart).
@@ -198,10 +200,12 @@ Brain checks, in order (BridgeServer.HandleAsync and AuthenticateAsync):
    peer may be another user's process (cannot read invite): nothing sent touches files or messages before this.
 8. project_dir is a full local path, else refusal "project".
 9. project_dir is the run's project folder by file identity, else refusal "project".
-10. If resume names a suspended session of this brain: hello's engine and project folder (by identity) must match that
+10. If the run specifies a host, every hello must carry that exact host, including on resume. Otherwise the brain
+    refuses it with code "host". This selects how to play and does not authenticate the type of process.
+11. If resume names a suspended session of this brain: hello's engine and project folder (by identity) must match that
     session, else refusal "resume". A resume naming no suspended session is a new session.
-11. Send welcome; receive plugin's proof and verify it, else refusal "proof".
-12. For resume, check replay window (see Resume); a gap ends the link with a plain close.
+12. Send welcome and verify the plugin's proof, else refusal "proof".
+13. For resume, check the replay window (see Resume). A gap ends the link with a plain close.
 
 ## Refusals
 
@@ -227,7 +231,7 @@ protocol           The cluewren command and this plugin are of different release
 not_authenticated  The brain did not accept this editor's proof of the invite
 project            The run is for another project than this editor's
 resume             The session this editor tried to resume belongs to another project or engine
-hello, proof, any other code
+host, hello, proof, any other code
                    The brain refused the connection (<code>)
 ```
 

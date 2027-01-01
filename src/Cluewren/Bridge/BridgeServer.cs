@@ -31,6 +31,7 @@ public sealed class BridgeServer : IAsyncDisposable
 
     readonly byte[] _secret;
     readonly TimeSpan _resumeWindow;
+    readonly string? _requiredHost;
     readonly WebApplication _app;
     readonly Dictionary<string, BridgeLink> _sessions = new();
     readonly Channel<BridgeLink> _connected = Channel.CreateUnbounded<BridgeLink>();
@@ -38,11 +39,12 @@ public sealed class BridgeServer : IAsyncDisposable
     readonly List<string> _refused = [];
     int _handshakes;
 
-    BridgeServer(byte[] secret, ProjectScope scope, TimeSpan resumeWindow, WebApplication app)
+    BridgeServer(byte[] secret, ProjectScope scope, TimeSpan resumeWindow, WebApplication app, string? requiredHost)
     {
         _secret = secret;
         _scope = scope;
         _resumeWindow = resumeWindow;
+        _requiredHost = requiredHost;
         _app = app;
     }
 
@@ -68,7 +70,8 @@ public sealed class BridgeServer : IAsyncDisposable
     public event Action<string>? Refusing;
 
     // The server owns the scope from this call on, also when it fails to start: the caller gets nothing to dispose.
-    public static async Task<BridgeServer> StartAsync(byte[] secret, ProjectScope scope, TimeSpan? resumeWindow = null)
+    public static async Task<BridgeServer> StartAsync(byte[] secret, ProjectScope scope, TimeSpan? resumeWindow = null,
+        string? requiredHost = null)
     {
         WebApplication? app = null;
         try
@@ -77,7 +80,7 @@ public sealed class BridgeServer : IAsyncDisposable
             builder.Logging.ClearProviders();
             builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
             app = builder.Build();
-            var server = new BridgeServer(secret, scope, resumeWindow ?? TimeSpan.FromSeconds(90), app);
+            var server = new BridgeServer(secret, scope, resumeWindow ?? TimeSpan.FromSeconds(90), app, requiredHost);
             app.UseWebSockets();
             app.Map("/v1/bridge", server.HandleAsync);
             await app.StartAsync().ConfigureAwait(false);
@@ -254,6 +257,14 @@ public sealed class BridgeServer : IAsyncDisposable
             {
                 await RefuseAsync(socket, "project", $"this agent's run is for another project: {Scope.Described}", deadline.Token,
                     $"{Shown(project)}: another project").ConfigureAwait(false);
+                hello.Dispose();
+                return null;
+            }
+
+            if (_requiredHost is not null && (!TryText(root, "host", out var host) || host != _requiredHost))
+            {
+                var reason = $"this run needs {EditorAdvert.Target(_requiredHost)}";
+                await RefuseAsync(socket, "host", reason, deadline.Token, reason).ConfigureAwait(false);
                 hello.Dispose();
                 return null;
             }

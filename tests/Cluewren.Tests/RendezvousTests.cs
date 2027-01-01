@@ -11,13 +11,13 @@ namespace Cluewren.Tests;
 static class Advert
 {
     public static string Write(string folder, int pid, string project, string engine = "unity", string id = "editor-1",
-        int min = BridgeServer.Protocol, int max = BridgeServer.Protocol, string? pluginVersion = null)
+        int min = BridgeServer.Protocol, int max = BridgeServer.Protocol, string? pluginVersion = null, string? host = null)
     {
         var path = Path.Combine(Directory.CreateDirectory(Rendezvous.EditorsFolder(folder)).FullName, $"{pid}.json");
         File.WriteAllText(path, JsonSerializer.Serialize(new Dictionary<string, object?>
         {
             ["pid"] = pid, ["id"] = id, ["engine"] = engine, ["project_dir"] = project, ["protocol_min"] = min,
-            ["protocol_max"] = max, ["plugin_version"] = pluginVersion,
+            ["protocol_max"] = max, ["plugin_version"] = pluginVersion, ["host"] = host,
         }));
         return path;
     }
@@ -224,6 +224,41 @@ public sealed class RendezvousTests : IDisposable
         using var folder = named.Chosen!.Folder;
         Assert.Equal(8, named.Chosen.Editor.Pid);
         Assert.True(folder.Holds(bar));
+    }
+
+    [Fact]
+    public void A_host_does_not_resolve_ambiguous_projects_or_accept_unlabelled_adverts()
+    {
+        var games = Project("Games");
+        var foo = Project(@"Games\Foo");
+        var bar = Project(@"Games\Bar");
+        using var scope = ProjectScope.Related(games);
+        var game = Editor(4, foo) with { Host = "game" };
+        var editor = Editor(8, bar) with { Host = "editor" };
+        var choice = Rendezvous.Choose(scope, [game, editor], _folder, Protocol, "game");
+        Assert.Null(choice.Chosen);
+        Assert.True(choice.Final);
+        Assert.Contains("more than one project", choice.Problem);
+        foreach (var host in new string?[] { null, "", "unknown", "Editor" })
+        {
+            var missing = Rendezvous.Choose(scope, [editor with { Host = host }], _folder, Protocol, "editor");
+            Assert.Null(missing.Chosen);
+            Assert.False(missing.Final);
+        }
+    }
+
+    [Fact]
+    public void Only_a_matching_host_can_cause_a_protocol_error()
+    {
+        var foo = Project("Foo");
+        using var scope = ProjectScope.ExactlyAt(foo);
+        var game = Editor(4, foo, min: 1, max: 1, pluginVersion: "old-game") with { Host = "game" };
+        var editor = Editor(8, foo) with { Host = "editor" };
+        var choice = Rendezvous.Choose(scope, [editor, game], _folder, Protocol, "game");
+        Assert.Null(choice.Chosen);
+        Assert.True(choice.Final);
+        Assert.Contains("old-game", choice.Problem);
+        Assert.False(Rendezvous.Choose(scope, [game], _folder, Protocol, "editor").Final);
     }
 
     [Fact]
