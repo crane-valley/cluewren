@@ -1552,6 +1552,25 @@ public sealed class McpRunTests : IDisposable
     }
 
     [Test]
+    public async Task Closing_the_stdio_session_during_play_stops_the_probe_and_drains_its_reply()
+    {
+        var (input, output) = (new LineInput(), new LineOutput());
+        await using var server = Server(output);
+        var serving = server.ServeAsync(input, stopOnEnd: true);
+        input.Send(Call(1, "start_run", Request));
+        await using var editor = await FakeEditor.InvitedAsync(_rendezvous, _project);
+        Assert.False((bool)(await output.Answer(1))["result"]!["isError"]!);
+
+        input.Send(Call(2, "probe", new JsonObject { ["code"] = Endless }));
+        await editor.Saw("find").WaitAsync(Patience);
+        input.End();
+        await serving.WaitAsync(Patience);
+        var reply = Text(await output.Answer(2));
+        Assert.Contains("before the stop", reply);
+        Assert.Contains("THE PROBE WAS STOPPED HERE", reply);
+    }
+
+    [Test]
     public async Task A_client_that_cancels_the_request_of_the_call_in_progress_stops_it()
     {
         var (input, output) = (new LineInput(), new LineOutput());
