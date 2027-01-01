@@ -232,7 +232,6 @@ public sealed class RegressionLeaseTests : IDisposable
             }
             else if (phase is "reloading" or "cancelled-failure")
             {
-                // The old domain handled finish, but reloaded before its reply reached the socket.
                 await first.Socket.CloseOutputAsync((WebSocketCloseStatus)1012, "reload", timeout.Token);
                 resumed = await Join(first.Session, finish.GetProperty("id").GetInt64());
                 var retry = await Read(resumed, "finish");

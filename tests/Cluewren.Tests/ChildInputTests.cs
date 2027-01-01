@@ -312,8 +312,6 @@ public sealed class ChildInputTests : IDisposable
         return (await call.WaitAsync(Patience)).GetString()!;
     }
 
-    // Before, the log belonged to the thread draining the child's stderr and stayed open until the child closed it, so
-    // a session disposed while the child still held its stderr left the log open after Dispose had returned.
     [Test]
     public async Task Once_dispose_returns_the_log_is_closed_even_while_the_child_holds_its_stderr()
     {
@@ -340,7 +338,6 @@ public sealed class ChildInputTests : IDisposable
         }
     }
 
-    // A reply with neither field used to reach the caller as a KeyNotFoundException and leave the child running.
     [Test]
     public async Task A_reply_without_value_or_error_ends_the_session_and_kills_the_child()
     {
@@ -417,7 +414,6 @@ public sealed class ChildInputTests : IDisposable
         Assert.Equal("pong", await Ping(session, child));
     }
 
-    // Before: a call made while the session was failing waited for the failure to finish, and a waiter could wake before Kill.
     [Test]
     public async Task While_a_failing_session_kills_its_child_calls_are_refused_and_waiters_wait_for_the_kill()
     {
@@ -443,7 +439,6 @@ public sealed class ChildInputTests : IDisposable
         Assert.Equal(["kill", "killed", "dispose"], child.Events);
     }
 
-    // Before: a failure left the requests the child had asked for running until the session was disposed.
     [Test]
     public async Task A_failure_while_a_request_is_served_cancels_the_request()
     {
@@ -458,8 +453,6 @@ public sealed class ChildInputTests : IDisposable
         Assert.Contains("kill", child.Events);
     }
 
-    // The reader is held in the episode mark while a Jev answer fails the session on another thread: the post read in
-    // the same chunk must not reach the game. Before, it did.
     [Test]
     public async Task A_post_buffered_when_the_session_fails_elsewhere_is_not_forwarded()
     {
@@ -486,7 +479,6 @@ public sealed class ChildInputTests : IDisposable
         Assert.Empty(link.Posts);
     }
 
-    // Before: every request was served at once whatever their number, each holding its line.
     [Test]
     public async Task A_flood_of_jev_requests_ends_the_session_at_the_budget()
     {
@@ -505,7 +497,6 @@ public sealed class ChildInputTests : IDisposable
         await Until(() => jev.Cancelled == jev.Asked);
     }
 
-    // Before: requests were served at once whatever their number, each holding its line and its game request.
     [Test]
     public async Task A_flood_of_requests_ends_the_session_at_the_budget_and_cancels_what_it_asked()
     {
@@ -523,8 +514,6 @@ public sealed class ChildInputTests : IDisposable
         await link.Abandoned.Task.WaitAsync(Patience);
     }
 
-    // Before: statuses were shown one by one on the reader, and a host that showed them slowly held up everything else;
-    // now they wait in the session's queue, which counts on the budget.
     [Test]
     public async Task A_flood_of_statuses_behind_a_slow_host_ends_the_session_at_the_budget()
     {
@@ -549,7 +538,6 @@ public sealed class ChildInputTests : IDisposable
         }
     }
 
-    // Before: an episode mark was taken with any number, so a child could add spans to the recorder without end.
     [Test]
     public async Task A_mark_for_another_episode_than_the_one_played_ends_the_session()
     {
@@ -563,8 +551,6 @@ public sealed class ChildInputTests : IDisposable
         Assert.Contains("another episode", failed.Message);
     }
 
-    // Before: the child of a probe, which plays no episode, could mark episode 0 and have what it filmed looked at as
-    // an episode's pictures.
     [Test]
     public async Task A_mark_from_a_child_that_plays_no_episode_ends_the_session()
     {
@@ -577,8 +563,6 @@ public sealed class ChildInputTests : IDisposable
         Assert.Contains("another episode", failed.Message);
     }
 
-    // Before: a raw frame reached the plugin as the child wrote it; typed "REQUEST" it passed the case-sensitive check,
-    // and a plugin that reads the type without case took it as a request with an id the child chose.
     [Test]
     [Arguments("""{"type":"request","id":1,"op":"key","args":{}}""")]
     [Arguments("""{"type":"REQUEST","id":1,"op":"key","args":{}}""")]
@@ -596,8 +580,6 @@ public sealed class ChildInputTests : IDisposable
         Assert.Empty(link.Posts);
     }
 
-    // Before, the status callback ran under the gate on the reader: a callback that blocked kept the failure from ever
-    // reaching Kill, and Dispose waited on the same gate.
     [Test]
     public async Task A_status_callback_that_blocks_keeps_neither_a_failure_nor_dispose_from_ending_the_child()
     {
@@ -628,8 +610,6 @@ public sealed class ChildInputTests : IDisposable
         }
     }
 
-    // Before, a timeout no TimeSpan or WaitAsync takes threw only after the call was registered and written: the child
-    // answered a call nobody waits for, and that reply was handed to the abandoned waiter instead of being freed.
     [Test]
     [Arguments(double.NaN)]
     [Arguments(-1.0)]
@@ -940,8 +920,6 @@ public sealed class ChildInputTests : IDisposable
         Assert.Equal(["dispose"], child.Events);
     }
 
-    // Before, the stop line was written first and on the caller's thread: a child that read nothing more held the caller
-    // in the write, and the end after the grace was never set.
     [Test]
     public async Task A_child_that_reads_nothing_more_is_ended_after_the_grace_and_the_stop_does_not_wait_for_it()
     {
@@ -974,7 +952,7 @@ public sealed class ChildInputTests : IDisposable
 public class LineReaderFaultTests
 {
     // The shared pool hands a thread back the array that thread returned last: a line given back on the throw comes
-    // back here with its bytes. Before, the array was lost to the pool.
+    // back here with its bytes.
     [Test]
     public void A_stream_that_throws_mid_line_gives_the_rented_line_back()
     {

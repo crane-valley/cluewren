@@ -175,7 +175,6 @@ public class JevClientTests
         Assert.Single(fake.Bodies);
     }
 
-    // The key goes with every request: a redirect followed would hand it to wherever the answer points.
     [Test]
     [Arguments(301)]
     [Arguments(302)]
@@ -249,8 +248,6 @@ public class JevClientTests
         Assert.Equal("TYPESAFE_BASE_URL must be an https address of a host alone: no user, password, path or query", refused.Message);
     }
 
-    // Before, an address with a path was taken, and the requests, sent to paths from the host's root, carried the key to
-    // another place than the one the address named.
     [Test]
     [Arguments("https://decisions.example.test/base/")]
     [Arguments("https://decisions.example.test:8443/base/")]

@@ -41,7 +41,6 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         Assert.Empty(server.Refused);
     }
 
-    // Regression: the brain played the first authenticated editor, whatever its project.
     [Test]
     public async Task An_editor_of_another_project_is_refused_before_welcome_and_named_when_none_connects()
     {
@@ -74,7 +73,6 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         Assert.True((await server.NextLinkAsync()).Project!.Holds(foo));
     }
 
-    // Regression: a 0.1.0 plugin, whose hello carries no project, was welcomed.
     [Test]
     public async Task A_hello_without_a_project_and_its_mac_gets_a_fixed_text()
     {
@@ -88,8 +86,6 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         await AssertNoLinkAsync(server);
     }
 
-    // Regression: a peer that can't read the invite (another user's process) made the brain open a folder it named, or
-    // learnt the run's folder from the refusal.
     [Test]
     public async Task A_hello_with_a_wrong_mac_touches_no_file_and_names_no_folder()
     {
@@ -119,7 +115,6 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         await AssertNoLinkAsync(server);
     }
 
-    // Regression: a UNC or device project_dir made the brain reach a server or a device while comparing folders.
     [Test]
     public async Task A_project_that_is_not_a_local_drive_path_is_refused_before_any_file_call()
     {
@@ -144,7 +139,6 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         await AssertNoLinkAsync(server);
     }
 
-    // Regression: the hello was read with the 16 MiB frame limit before anything was checked.
     [Test]
     public async Task An_oversized_hello_is_refused()
     {
@@ -156,7 +150,6 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         await AssertNoLinkAsync(server);
     }
 
-    // Regression: any number of handshakes could be held open at once.
     [Test]
     public async Task A_ninth_handshake_in_progress_is_turned_away()
     {
@@ -208,7 +201,6 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         Assert.Equal([$"{bar}: another project"], server.Refused);
     }
 
-    // Regression: a resume took over a suspended session whatever project or engine it came from.
     [Test]
     public async Task A_resume_carries_the_project_and_engine_of_its_session()
     {
@@ -229,7 +221,6 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         Assert.Equal(first.Session, second.Session);
     }
 
-    // Regression: the memory folder came from the game's own context answer, not from the project the brain checked.
     [Test]
     public async Task A_run_stops_when_the_game_names_another_project_than_the_editor_connected_for()
     {
@@ -271,7 +262,6 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         }
     }
 
-    // Regression: a textual, case-insensitive comparison takes a sibling that differs in case alone for the project.
     [Test]
     public async Task A_sibling_that_differs_in_case_in_a_case_sensitive_folder_is_another_project()
     {
@@ -370,7 +360,6 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         }
     }
 
-    // Regression: a resume compared a re-opened path, so a junction re-pointed while the link was down passed.
     [Test]
     public async Task A_resume_through_a_re_pointed_junction_is_another_project()
     {
@@ -400,7 +389,6 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         }
     }
 
-    // Regression: the game's project was compared with a re-opened path, not with the folder verified at the handshake.
     [Test]
     public async Task A_context_through_a_re_pointed_junction_stops_the_run()
     {
@@ -429,8 +417,6 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         }
     }
 
-    // Regression: the run's own folder was opened again at each hello, so its junction re-pointed after start_run moved
-    // the run to another project.
     [Test]
     public async Task The_run_keeps_the_folder_its_junction_named_at_the_start()
     {
@@ -454,7 +440,6 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         }
     }
 
-    // Regression: the project was checked only before the game started, when Godot's editor answers for it.
     [Test]
     public async Task A_game_that_names_another_project_once_started_stops_the_run_before_anything_is_written()
     {
@@ -474,8 +459,6 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         await AssertNothingMoreAsync(plugin);
     }
 
-    // Regression: `cluewren run` started the harness straight from the link, with no project check at all; then it started
-    // the default scene, where the harness's StartMap had been played before.
     [Test]
     public async Task Cluewren_run_starts_the_harness_start_map_and_stops_when_that_game_names_another_project()
     {
@@ -502,7 +485,6 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         await AssertNothingMoreAsync(plugin);
     }
 
-    // Regression: a compiled harness that could not be written escaped `cluewren run` as an exception.
     [Test, NotInParallel("Console.Error")]
     public async Task Cluewren_run_reports_a_file_it_cannot_write_as_a_run_that_did_not_start()
     {
@@ -528,7 +510,6 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         Assert.Contains("The run couldn't use its files", said.ToString());
     }
 
-    // Regression: a plugin's start error or a disconnect in the new start step escaped `cluewren run` as an exception.
     [Test, NotInParallel("Console.Error")]
     public async Task Cluewren_run_reports_a_start_error_or_a_disconnect_as_a_run_that_did_not_start()
     {
@@ -570,7 +551,6 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         Assert.Equal(2, said.ToString().Split("The run didn't start").Length - 1);
     }
 
-    // Regression: a hello of exactly 64 KiB was refused when its last fragment was empty.
     [Test]
     public async Task A_hello_of_exactly_the_limit_is_taken_however_it_is_fragmented()
     {
@@ -599,8 +579,6 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         Assert.Equal("hello too large", refusal.RootElement.GetProperty("message").GetString());
     }
 
-    // Regression: an oversized hello, a hello of another protocol and a failed proof were refused without a word for the
-    // agent.
     [Test]
     public async Task Every_refusal_at_the_handshake_is_recorded_for_the_agent()
     {
@@ -631,8 +609,6 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         Assert.Contains("failed the proof", McpServer.NotConnectedText(server, new EditorAdvert(1, "a", "unity", foo, 2, 2), 60));
     }
 
-    // Regression: the start-map preflight child was relayed to the editor's link, so a harness could start the game
-    // before its project was checked.
     [Test]
     public async Task A_harness_that_reaches_for_the_game_in_the_preflight_reaches_nothing_and_does_not_run()
     {
@@ -694,8 +670,7 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         await AssertNothingMoreAsync(plugin);
     }
 
-    // Regression: the stored file id was kept without its folder held open, and Windows may give a deleted folder's id to
-    // another one. An open handle shows as a parent that can't be renamed; the id reuse itself can't be provoked here.
+    // An open handle shows as a parent that can't be renamed; the id reuse itself can't be provoked here.
     [Test]
     public async Task The_run_folder_is_held_open_for_the_server_and_let_go_after()
     {
@@ -755,7 +730,6 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
         await MovesAsync(foo);
     }
 
-    // Each move is undone, so the folder is where the next step expects it.
     static async Task MovesAsync(string folder)
     {
         for (var attempt = 0; ; attempt++)

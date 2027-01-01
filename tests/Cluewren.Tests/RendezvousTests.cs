@@ -349,8 +349,6 @@ public sealed class RendezvousTests : IDisposable
         }
     }
 
-    // Before, an invite written in the second of the one it replaced had the same time for a plugin that counts
-    // whole seconds, which took it for the one it had refused and never read it.
     [Test]
     public void An_invite_that_replaces_one_is_written_in_a_later_second()
     {

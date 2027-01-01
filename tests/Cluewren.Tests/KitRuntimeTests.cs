@@ -530,7 +530,6 @@ public class KitRuntimeTests : TempTests
         Assert.Equal("wait", rt.RunningOption);
     }
 
-    // Regression: a call the game refused was reported as state written directly.
     [Test]
     public async Task Direct_changes_are_kept_with_the_objects_name_and_a_refused_call_is_none()
     {
@@ -996,7 +995,6 @@ public class KitRuntimeTests : TempTests
         public override List<Option> Options(Obs obs) => [option];
     }
 
-    // The level changes once the option that failed at once is held back.
     sealed class PokeThenLevelChange(RewindLink link) : Harness
     {
         long _ended;
@@ -1020,8 +1018,6 @@ public class KitRuntimeTests : TempTests
         ];
     }
 
-    // Regression: after a level change set the game's time back, an option held back stayed held back and the
-    // episode's time limit never came.
     [Test]
     public async Task Holds_and_the_time_limit_run_on_after_a_level_change_sets_the_game_time_back()
     {
@@ -1034,8 +1030,6 @@ public class KitRuntimeTests : TempTests
         Assert.True(watch.Elapsed.TotalSeconds < 8, $"{watch.Elapsed.TotalSeconds}");
     }
 
-    // Regression: after a level change set the game's time back, an option ran past its MaxSeconds and a stall went
-    // unseen.
     [Test]
     public async Task Option_limits_and_stalls_are_timed_through_a_level_change_that_sets_the_game_time_back()
     {
@@ -1055,8 +1049,6 @@ public class KitRuntimeTests : TempTests
         Assert.True(res.Progress.Stalled!.Seconds >= 2.5, $"{res.Progress.Stalled.Seconds}");
     }
 
-    // Regression: a moment from before a level change was given the new level's time, near 0 or below it, where the
-    // frames it names were recorded at the old level's.
     [Test]
     public async Task A_stall_that_began_before_a_level_change_reports_the_game_time_it_began_at()
     {
@@ -1075,7 +1067,6 @@ public class KitRuntimeTests : TempTests
         Assert.InRange(res.Progress.Stalled!.SinceT, 100, 101);
     }
 
-    // The game's time runs with the kit's clock; the read numbered by HoldRead waits there until Go is set.
     sealed class HeldReadLink(VirtualClock clock) : IGameLink
     {
         double _ahead;
@@ -1111,8 +1102,6 @@ public class KitRuntimeTests : TempTests
         }
     }
 
-    // Regression: a reader that took the game's time before another but stored it after the other's newer time made the
-    // next read count the seconds between them again, so waits, option limits and cooldowns ran out early.
     [Test]
     public async Task A_wait_lasts_its_game_time_when_another_reader_takes_the_time_at_once()
     {
@@ -1133,8 +1122,6 @@ public class KitRuntimeTests : TempTests
         Assert.True(played >= 1.0 - 1e-9, $"the wait ended after {played} s of game time");
     }
 
-    // The game's time runs at twice the kit's clock. While Stale is set, every other read answers from 0.1 s before the
-    // last one, as an answer that arrives after a newer one does.
     sealed class StaleAnswerLink(VirtualClock clock) : IGameLink
     {
         double _start = 10, _last;
@@ -1156,8 +1143,6 @@ public class KitRuntimeTests : TempTests
         }
     }
 
-    // Regression: an answer older than the last one set the clock's mark back, and the next answer counted the
-    // difference again, so waits, option limits, cooldowns and stall timers ran out early.
     [Test]
     public async Task An_answer_older_than_the_last_adds_no_game_time_and_a_new_level_still_counts_from_its_start()
     {
@@ -1174,7 +1159,6 @@ public class KitRuntimeTests : TempTests
         Assert.InRange(link.Time - t0, 1.0 - 1e-9, 1.2);
     }
 
-    // Regression: the second controller's tick threw where the thread pool rethrows it, which ended the process.
     [Test]
     public async Task Two_controllers_ticked_at_once_fail_the_option_and_the_episode_goes_on()
     {
@@ -1204,7 +1188,6 @@ public class KitRuntimeTests : TempTests
         }
     }
 
-    // Regression: every name CallAny tried was reported as state written directly, the ones the game refused included.
     [Test]
     public async Task Calls_that_ran_or_may_have_run_are_kept_as_direct_changes_and_refused_ones_are_not()
     {
@@ -1237,8 +1220,6 @@ public class KitRuntimeTests : TempTests
         ];
     }
 
-    // Regression: while the current step's only option was held back, the step offered every option, so another step's
-    // option started without a decision, and a plan mismatch was logged for a plan that names its options right.
     [Test]
     public async Task A_step_whose_option_is_held_back_waits_for_it()
     {
@@ -1311,7 +1292,6 @@ public class KitRuntimeTests : TempTests
         }
     }
 
-    // Regression: a change of the legal options that came while a question was in flight was taken as asked about.
     [Test]
     public async Task Options_that_change_while_a_question_is_in_flight_are_asked_about_after_its_answer()
     {
@@ -1352,7 +1332,6 @@ public class KitRuntimeTests : TempTests
         public override List<Option> Options(Obs obs) => _guarded ? [new("attack", "Attack", Attack)] : [];
     }
 
-    // Regression: a key the idle held stayed held, renewed every tick, through the option that came next.
     [Test]
     public async Task What_the_idle_held_is_let_go_before_an_option_runs()
     {
@@ -1367,7 +1346,6 @@ public class KitRuntimeTests : TempTests
         public override object? Facts(Obs obs) => throw new IndexOutOfRangeException("no item 3");
     }
 
-    // Regression: an exception from the harness's facts ended the run with no summary and the option left running.
     [Test]
     public async Task Facts_that_throw_are_an_error_and_the_episode_ends_as_usual()
     {
@@ -1388,7 +1366,6 @@ public class KitRuntimeTests : TempTests
         public override async Task Teardown(Game game) => TornDown = await Control.Wait(game, 0.2);
     }
 
-    // Regression: Teardown's first tick went to the last option's cancelled stepper and threw.
     [Test]
     public async Task Teardown_can_wait_after_an_option_ran()
     {
@@ -1419,7 +1396,6 @@ public class KitRuntimeTests : TempTests
         }
     }
 
-    // Regression: actors of the same name were one: the answer for one was bound to the other, and one never seen.
     [Test]
     public async Task Sees_tells_actors_of_the_same_name_apart()
     {
@@ -1450,7 +1426,6 @@ public class KitRuntimeTests : TempTests
         }
     }
 
-    // Regression: with a camera that doesn't pitch, every controller step measured the pitch again, twice a second.
     [Test]
     public async Task A_view_axis_that_doesnt_turn_is_not_measured_over_and_over()
     {
@@ -1465,8 +1440,6 @@ public class KitRuntimeTests : TempTests
         Assert.True(flicks <= 6, $"{flicks} vertical flicks");
     }
 
-    // Regression: an axis found not to turn was never measured again, so a camera that pitches after a restart or on
-    // another level got no vertical turn.
     [Test]
     [Arguments("restart")]
     [Arguments("calibration")]
@@ -1512,7 +1485,6 @@ public class KitRuntimeTests : TempTests
         protected override object? Read(string op, JsonElement args) => op == "pose" ? D() : base.Read(op, args);
     }
 
-    // Regression: a player that could not be read (dead or despawned) passed for the target being gone, a success.
     [Test]
     public async Task Melee_fails_when_it_cant_read_the_player()
     {

@@ -139,7 +139,6 @@ public class CodexApprovalTests
         Assert.Equal(notes, Connect.CodexConfig(notes, null));
     }
 
-    // Regression: a spelling of the table the reader skipped was appended to as if there were none, giving Codex two tables.
     [Test]
     [Arguments("[mcp_servers.\"clue\\u0077ren\"]\ncommand = \"node\"\n")]
     [Arguments("[mcp_servers.\"cluewren\\u0020\"]\ncommand = \"x\"\n")]
@@ -160,7 +159,6 @@ public class CodexApprovalTests
         Assert.ThrowsExactly<FormatException>(() => Connect.CodexConfig(text, null));
     }
 
-    // Regression: a wrapper or another host named like Cluewren was taken for it and rewritten or removed.
     [Test]
     [Arguments("command = \"node\"\nargs = [\"C:/srv/cluewren.js\"]")]
     [Arguments("command = \"C:/tools/cluewren.cmd\"\nargs = [\"mcp\"]")]
@@ -196,7 +194,6 @@ public class CodexApprovalTests
         Assert.ThrowsExactly<Connect.NotCluewrensException>(() => Connect.CodexConfig(text, null));
     }
 
-    // Regression: the reason for leaving a server named its command line, which can hold a key of its own.
     [Test]
     [Arguments(true)]
     [Arguments(false)]
@@ -223,7 +220,6 @@ public class CodexApprovalTests
         Assert.Equal("model = \"m\"\n\n", Connect.CodexConfig(Lines("model = \"m\"", "", Table, owned, "[mcp_servers.cluewren.env]", "K = \"v\""), null));
     }
 
-    // Regression: a line of a multi-line string that read like connect's marker was deleted with the table, leaving the string open.
     [Test]
     public void Remove_deletes_no_line_of_a_string_that_reads_like_the_marker()
     {
@@ -233,7 +229,6 @@ public class CodexApprovalTests
         Assert.Equal(notes, Connect.CodexConfig(notes + Lines(Table, "command = \"cluewren\"", "args = [\"mcp\"]"), null));
     }
 
-    // Regression: appending trimmed the file's own trailing line breaks, and removing normalized the blank lines that were left.
     [Test]
     [Arguments("model = \"x\"\n")]
     [Arguments("model = \"x\"\r\n")]
@@ -314,7 +309,6 @@ public class CodexApprovalTests
         }
     }
 
-    // Regression: what was computed from the text first read was written over an edit made in between.
     [Test]
     public void A_config_that_changed_while_connect_read_it_is_not_written()
     {
@@ -335,7 +329,6 @@ public class CodexApprovalTests
         }
     }
 
-    // Regression: the replace swapped a linked config.toml (a dotfiles setup) for a plain file, cutting it off from its target.
     [Test, RequiresSymbolicLinks]
     public void A_config_that_is_a_link_stays_a_link_and_its_target_is_written()
     {
@@ -357,7 +350,6 @@ public class CodexApprovalTests
         }
     }
 
-    // Regression: the temporary file took the umask's mode and replaced a 0600 config, leaving it readable to other users.
     [Test, RequiresUnix]
     [UnsupportedOSPlatform("windows")]
     public void A_written_config_is_never_readable_by_more_than_before()
@@ -379,7 +371,6 @@ public class CodexApprovalTests
         }
     }
 
-    // Regression: a config held open by another program made connect throw, or was left without the lines to set by hand.
     [Test]
     public void A_config_in_use_is_left_as_it_is_with_the_lines_to_set_by_hand()
     {
@@ -520,7 +511,6 @@ public class ClaudeRegistrationTests
         Get(User, @"C:\Tools\cluewren.exe", "mcp") + "Warning: something else\n",
     ];
 
-    // Regression: lines outside the labels were skipped, so a value that ran onto a next line read as exactly `mcp`.
     [Test]
     [TestData(nameof(Misshapen))]
     public void A_display_with_a_line_out_of_its_shape_is_not_read(string output)
@@ -535,7 +525,6 @@ public class ClaudeRegistrationTests
         Assert.Contains("Couldn't tell", adding.Said[^1]);
     }
 
-    // Regression: any failed read was taken for "no entry", and an entry was added or removed on a guess.
     [Test]
     [TestData(nameof(Unknown))]
     public void When_connect_cannot_tell_what_is_there_it_changes_nothing(int? code, string output)
@@ -560,7 +549,6 @@ public class ClaudeRegistrationTests
         ("Local config (private to you in this project)", Command[0], "mcp", []),
     ];
 
-    // Regression: an existing entry was removed and added again, losing settings the display doesn't show.
     [Test]
     [TestData(nameof(Kept))]
     public void An_existing_entry_that_is_not_this_one_is_never_replaced(string scope, string command, string args, string[] env)
@@ -581,7 +569,6 @@ public class ClaudeRegistrationTests
         Assert.Contains("cluewren connect claude --remove, then cluewren connect claude", claude.Said[^1]);
     }
 
-    // Regression: the reason named the other entry's command, which can hold a key of its own; env values were echoed.
     [Test]
     public void Nothing_connect_says_names_another_entrys_command_args_or_environment()
     {
@@ -631,7 +618,6 @@ public class ClaudeRegistrationTests
         ("Local config (private to you in this project)", @"C:\Tools\cluewren.exe", "mcp", []),
     ];
 
-    // Regression: entries with settings of their own, a .cmd wrapper and the dll form were removed as Cluewren's.
     [Test]
     [TestData(nameof(NotRemovable))]
     public void Remove_leaves_an_entry_it_cannot_prove_is_cluewrens_alone(string scope, string command, string args, string[] env)

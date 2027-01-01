@@ -299,7 +299,6 @@ public sealed class SandboxTests : IDisposable
         Assert.Equal(result.Decisions, host.MostDecisions);
     }
 
-    // The child counts every answer it applied: the gate takes only those the brain saw pick among what was offered.
     [Test]
     public async Task Answers_that_pick_nothing_offered_are_no_decisions_whatever_the_child_counted()
     {
@@ -356,8 +355,6 @@ public sealed class SandboxTests : IDisposable
         Assert.DoesNotContainSubstring("walk: ok", text);
     }
 
-    // Before, a stop that came while a call compiled or started its child found nothing running and was lost: the call
-    // then played in full.
     [Test]
     public async Task A_stop_while_a_probe_starts_its_child_ends_it_before_it_begins_and_the_next_probe_plays()
     {
@@ -407,8 +404,6 @@ public sealed class SandboxTests : IDisposable
         }
         """;
 
-    // Before, an episode's frames ended at the last end its child marked: harness code that marked it early and then
-    // played on without the child's own end left the rest of its play out of reach.
     [Test]
     public async Task An_episode_is_recorded_to_where_its_call_returned_whatever_end_the_harness_marked_before()
     {
@@ -426,8 +421,6 @@ public sealed class SandboxTests : IDisposable
         }
     }
 
-    // Before, an episode's frames began where its child marked it, after the harness was made: harness code could play
-    // first and leave that play out of the episode's pictures.
     [Test]
     public async Task An_episode_is_recorded_from_where_this_process_saw_it_begin()
     {
@@ -456,8 +449,6 @@ public sealed class SandboxTests : IDisposable
         Assert.Contains("0.25 0.3 5", text);
     }
 
-    // Before, a carry.json whose shape was wrong in a way the reader didn't expect ended every call after the first,
-    // and was never written over.
     [Test]
     [Arguments("""{"look_x":0,"look_y":0,"coast":0,"keys":{},"maps":{"Main":{"hits":[[]]}}}""")]
     [Arguments("""{"maps":7}""")]
@@ -816,8 +807,6 @@ public sealed class SandboxTests : IDisposable
         }
     }
 
-    // Before, what harness code left in work could fail the next contained child as it started, and the next revision
-    // ran in a plain child: in the same run, or in the next one given the same folder.
     [Test]
     public async Task What_a_child_left_in_work_buys_the_next_one_no_way_out_of_the_container()
     {
@@ -901,7 +890,6 @@ public sealed class SandboxTests : IDisposable
     }
 }
 
-// The moment the brain attaches to a new child is when it subscribes to the game's events.
 sealed class CancelOnAttach(IGameLink game, CancellationTokenSource cancel) : IGameLink
 {
     public ValueTask<GameAnswer> RequestAsync(string op, Action<Utf8JsonWriter>? args = null, TimeSpan? timeout = null,

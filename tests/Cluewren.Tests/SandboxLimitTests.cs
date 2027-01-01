@@ -30,7 +30,6 @@ public sealed class SandboxLimitTests(ITestOutput output) : IDisposable
     static double Share(string text) =>
         double.Parse(Regex.Match(text, @"SHARE (\d+\.\d+)").Groups[1].Value, CultureInfo.InvariantCulture);
 
-    // Catches a job without the CPU ceiling, or a ceiling on the wrong basis (a share of one processor, not of the machine).
     [Test]
     public async Task A_harness_child_gets_about_two_processors_worth_of_cpu_however_many_threads_it_spins()
     {
@@ -69,7 +68,6 @@ public sealed class SandboxLimitTests(ITestOutput output) : IDisposable
         Assert.InRange(capped, 1.2, 2.6);
     }
 
-    // Catches a plain child started before its job exists: when the job cannot be made, that child was left running.
     [Test]
     public async Task A_plain_child_whose_job_cannot_be_made_leaves_no_process()
     {
@@ -86,8 +84,6 @@ public sealed class SandboxLimitTests(ITestOutput output) : IDisposable
         Assert.Empty(left);
     }
 
-    // Catches a start that fails once the job and the pipes exist (here because the child's tmp folder is a file) and
-    // leaves them open in the brain.
     [Test]
     public async Task A_start_that_fails_part_way_leaves_no_handle_open()
     {
@@ -103,7 +99,6 @@ public sealed class SandboxLimitTests(ITestOutput output) : IDisposable
         Assert.True(self.HandleCount - before < 40, $"{self.HandleCount - before} more handles after 20 failed starts");
     }
 
-    // Catches the plain child losing the job's limits now that it is created natively: it must stay one process.
     [Test]
     public async Task A_plain_child_is_in_its_job()
     {

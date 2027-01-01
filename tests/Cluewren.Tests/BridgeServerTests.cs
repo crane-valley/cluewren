@@ -630,7 +630,6 @@ public sealed class BridgeServerTests : IDisposable
 
     static readonly string Megabyte = new('x', 1 << 20);
 
-    // Before: what waited to be sent had no limit, so posts piled up for as long as the plugin didn't read.
     [Test]
     public async Task A_plugin_that_does_not_read_leaves_a_bounded_queue_on_the_link()
     {
@@ -650,7 +649,6 @@ public sealed class BridgeServerTests : IDisposable
         Assert.True(link.QueuedBytes > queued);
     }
 
-    // Before: frames pushed out of the replay window were lost silently and the resumed session went on with the gap.
     [Test]
     public async Task A_resume_that_needs_requests_no_longer_kept_is_refused_and_the_link_closes()
     {
@@ -694,8 +692,6 @@ public sealed class BridgeServerTests : IDisposable
         return frame.RootElement.GetProperty("id").GetInt64();
     }
 
-    // Before: a resume cut off a second time put what was still waiting for replay ahead of what had gone out, so the
-    // plugin got requests out of order, and one it had named as received could be sent again.
     [Test]
     [Arguments(1)]
     [Arguments(6)]

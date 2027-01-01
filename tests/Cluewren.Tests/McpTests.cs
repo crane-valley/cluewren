@@ -404,7 +404,6 @@ public class WordHitsTests
         [.. PlaytestRun.SearchedFiles(project, engine).Select(file => Path.GetRelativePath(project, file).Replace('\\', '/'))
             .Order(StringComparer.Ordinal)];
 
-    // Regression: listing the folder threw out of the search, and the run didn't start.
     [Test]
     [Arguments("unity", "Assets", ".cs")]
     [Arguments("unreal", "Source", ".cpp")]
@@ -541,8 +540,6 @@ public class WordHitsTests
         }
     }
 
-    // Links are told by their target, not by the reparse point every OneDrive file has: a file kept only online is left
-    // out by its own attributes, as reading it would download it.
     [Test]
     public void A_file_kept_only_online_is_left_out_and_not_read()
     {
@@ -566,8 +563,6 @@ public class WordHitsTests
         }
     }
 
-    // Regression: a searched folder that couldn't be looked at passed for one that isn't there, and its words for words
-    // the project doesn't have.
     [Test]
     public void A_searched_folder_that_cannot_be_looked_at_is_one_left_out()
     {
@@ -972,8 +967,6 @@ public class FrameRecorderTests
         Assert.NotEmpty(recorder.Pick(2, null, null, 4).Jpegs);
     }
 
-    // Before, each begin moved the episode's start, so a harness that marked its beginning again put what was filmed
-    // before out of reach.
     [Test]
     public async Task A_second_begin_of_an_episode_keeps_its_start()
     {
@@ -987,8 +980,6 @@ public class FrameRecorderTests
         Assert.Contains("at game times 0.00, 5.00 s", recorder.Pick(1, null, null, 4).Text);
     }
 
-    // Before, an episode that was numbered and then not played left its beginning behind: the next one got its number,
-    // and with it what was filmed since the first try.
     [Test]
     public async Task An_episode_that_was_not_played_leaves_nothing_to_the_one_that_gets_its_number()
     {
@@ -1436,8 +1427,6 @@ public sealed class McpRunTests : IDisposable
         await serving.WaitAsync(Patience);
     }
 
-    // Before, the request a cancellation had to name stayed the call that began the play, which was already answered:
-    // the wait a client gave up on left the play going until the probe's own limit.
     [Test]
     public async Task A_client_that_cancels_its_wait_for_the_call_in_progress_stops_it()
     {
@@ -1468,8 +1457,6 @@ public sealed class McpRunTests : IDisposable
         await serving.WaitAsync(Patience);
     }
 
-    // Before, a stop or a cancellation taken while a call that does not play was going was kept for the next call that
-    // does, which then ended before it began.
     [Test]
     public async Task A_stop_while_a_call_that_does_not_play_is_going_is_refused_and_the_next_probe_plays()
     {
@@ -1745,8 +1732,6 @@ public class FramesRelayTests
         Assert.Null(await Ask(served, []));
     }
 
-    // Before, the name came from the folder's path in lower case: a junction to the folder named another relay, and two
-    // folders that differ in case alone named one.
     [Test]
     public async Task A_folder_is_named_by_what_it_is_and_not_by_how_it_is_spelled()
     {
