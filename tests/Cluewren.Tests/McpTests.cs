@@ -246,6 +246,8 @@ public class McpServerTests
     [Arguments("--help", 0, null)]
     [Arguments("run|--help", 0, null)]
     [Arguments("run|-h", 0, null)]
+    [Arguments("status|--help", 0, null)]
+    [Arguments("status|-h", 0, null)]
     [Arguments("test|--help", 0, null)]
     [Arguments("test|-h", 0, null)]
     [Arguments("mcp|--help", 0, null)]
