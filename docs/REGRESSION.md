@@ -4,6 +4,8 @@ Use `cluewren test` when a change must preserve a specific outcome in a scene. E
 
 This is a preview for Windows 11 x64 and Unity 6. Use the CLI and the Unity package of the same release. Use a trusted, disposable copy of the game on a dedicated standard Windows account. Run Unity and the CLI as the same user without elevation. The harness runs inside an AppContainer. Unity and the game's editor code run with your permissions. Keep cloud sync, persistence, purchases, analytics and third-party writes disabled from startup.
 
+This page describes the source in this revision of the repository. If you use the 0.3.4 download, read [the 0.3.4 version of this page](https://github.com/crane-valley/cluewren/blob/v0.3.4/docs/REGRESSION.md), which covers the options that release accepts.
+
 ## Try the chest and exit
 
 From the Cluewren repository root, use PowerShell 7.3 or later, the .NET 10 SDK and an installed, licensed editor. The example uses the built-in Input System when available in Unity 6.7 or later. Earlier editors need access to `com.unity.inputsystem` 1.20.1 in the Unity registry or local cache. Choose a new game folder in an existing local directory. The example creates two scenes with no project of yours open.
