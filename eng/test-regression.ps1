@@ -5,7 +5,7 @@ param(
     [string] $Results,
     [string] $Unity = $env:CLUEWREN_UNITY,
     [string] $Cli = 'cluewren.exe',
-    [string] $Case,
+    [string[]] $Case,
     $Repeat = 1,
     $SuiteTimeoutSeconds
 )
@@ -142,6 +142,10 @@ try {
             throw 'Specify -Repeat from 1 to 100.'
         }
         $Repeat = [int]$Repeat
+        $hasCases = $PSBoundParameters.ContainsKey('Case')
+        if ($hasCases -and (!$Case -or $Case.Count -gt 100)) {
+            throw 'Specify one to 100 case IDs.'
+        }
         if ($PSBoundParameters.ContainsKey('SuiteTimeoutSeconds')) {
             if ([string]$SuiteTimeoutSeconds -notmatch '\A[0-9]{1,5}\z' -or
                 [int]$SuiteTimeoutSeconds -lt 600 -or [int]$SuiteTimeoutSeconds -gt 86400) {
@@ -198,7 +202,7 @@ try {
         $xml = Join-Path $Results 'junit.unverified'
 
         $testArgs = @('test', '--project', $Project, '--repeat', "$Repeat")
-        if ($PSBoundParameters.ContainsKey('Case')) { $testArgs += @('--case', $Case) }
+        foreach ($id in $Case) { $testArgs += @('--case', $id) }
         if ($PSBoundParameters.ContainsKey('SuiteTimeoutSeconds')) {
             $testArgs += @('--suite-timeout-seconds', "$SuiteTimeoutSeconds")
         }
@@ -226,12 +230,14 @@ try {
             $plan.attemptCount -isnot [long] -or $plan.attemptCount -ne $plan.caseIds.Count * $Repeat -or $plan.attemptCount -gt 100 -or
             $plan.suiteTimeoutSeconds -isnot [long] -or $plan.suiteTimeoutSeconds -lt 600 -or $plan.suiteTimeoutSeconds -gt 86400 -or
             $plan.planSha256 -isnot [string] -or $plan.planSha256 -cnotmatch '\A[0-9a-f]{64}\z' -or
-            ($PSBoundParameters.ContainsKey('Case') -and ($plan.caseIds.Count -ne 1 -or $plan.caseIds[0] -cne $Case)) -or
+            ($hasCases -and $plan.caseIds.Count -ne $Case.Count) -or
             ($PSBoundParameters.ContainsKey('SuiteTimeoutSeconds') -and $plan.suiteTimeoutSeconds -ne $SuiteTimeoutSeconds)) {
             throw 'The CLI returned an unexpected test plan.'
         }
-        foreach ($id in $plan.caseIds) {
-            if ($id -isnot [string] -or $id.Length -gt 48 -or $id -cnotmatch '\A[a-z0-9]+(-[a-z0-9]+)*\z' -or !$seen.Add($id)) {
+        for ($i = 0; $i -lt $plan.caseIds.Count; $i++) {
+            $id = $plan.caseIds[$i]
+            if ($id -isnot [string] -or $id.Length -gt 48 -or $id -cnotmatch '\A[a-z0-9]+(-[a-z0-9]+)*\z' -or
+                !$seen.Add($id) -or ($hasCases -and ![string]::Equals($id, $Case[$i], [StringComparison]::Ordinal))) {
                 throw 'The CLI returned an unexpected case ID.'
             }
         }

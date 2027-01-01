@@ -46,9 +46,9 @@ project on Windows 11 x64 with the regression profile, a matching CLI and a dedi
 `-CluewrenConnect -CluewrenRegression`. Never point it at an ordinary playtest editor or a live player profile.
 
 - For a run, list the checked-in cases with `cluewren test --project <absolute-folder> --list`, then run the
-  selected case with `--case <id>`. Inspect the exit code and the complete JSON for that invocation. Report the
-  failed expectation, first blocked prerequisite or error. A timeout, a missing observation or a broken editor
-  cannot prove a game defect.
+  selected cases with one `--case <id>` per distinct ID in the requested order. Inspect the exit code and the
+  complete JSON for that invocation. Report the failed expectation, first blocked prerequisite or error.
+  A timeout, a missing observation or a broken editor cannot prove a game defect.
 - For authoring, work only in the project and files the user authorized. Read the project's regression guide
   and its existing examples. Use the Cluewren repository's `docs/REGRESSION.md` for the format. Translate a
   reproducible observation into one initial condition, ordered prerequisites and a single observable expectation.

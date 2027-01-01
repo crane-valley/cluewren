@@ -66,6 +66,12 @@ public sealed class RegressionCommandTests : IDisposable
     [InlineData("--repeat 0")]
     [InlineData("--repeat 101")]
     [InlineData("--repeat 2 --repeat 3")]
+    [InlineData("--case chest --case chest")]
+    [InlineData("--case chest --repeat 2 --case chest")]
+    [InlineData("--case chest --case Chest")]
+    [InlineData("--case chest --case")]
+    [InlineData("--case chest --case --plan")]
+    [InlineData("--list --case chest --case door")]
     [InlineData("--list --case chest")]
     [InlineData("--list --junit anything")]
     [InlineData("--list --plan")]
@@ -101,6 +107,25 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.StartsWith("invalid_suite:", _error.ToString());
         Assert.Equal(0, _editor.Connections);
         Assert.False(Directory.Exists(Path.Combine(Project, ".cluewren")));
+    }
+
+    [WindowsFact(windows11X64: true)]
+    public async Task A_missing_selection_does_not_run_the_other_requested_cases()
+    {
+        Assert.Equal(2, await Invoke("--case", "chest", "--case", "missing", "--junit", Xml));
+        Assert.StartsWith("invalid_suite:", _error.ToString());
+        Assert.Equal(0, _editor.Connections);
+        Assert.False(Directory.Exists(Path.Combine(Project, ".cluewren")));
+        Assert.Equal("invalid_suite", (string?)Assert.Single(XDocument.Load(Xml).Descendants("error")).Attribute("type"));
+    }
+
+    [Fact]
+    public async Task A_selection_cannot_exceed_the_attempt_limit()
+    {
+        var flags = Enumerable.Range(0, 101).SelectMany(i => new[] { "--case", $"case-{i}" }).ToArray();
+        Assert.Equal(2, await Invoke(flags));
+        Assert.StartsWith("invalid_arguments:", _error.ToString());
+        Assert.Equal(0, _editor.Connections);
     }
 
     [WindowsFact(windows11X64: true)]
@@ -169,6 +194,32 @@ public sealed class RegressionCommandTests : IDisposable
         File.AppendAllText(Harness, " ");
         Assert.Equal(2, await Invoke("--case", "door", "--expect-plan", single.GetProperty("planSha256").GetString()!));
         Assert.Equal(2, await Invoke("--plan", "--repeat", "51"));
+        Assert.Equal(0, _editor.Connections);
+        Assert.False(Directory.Exists(Path.Combine(Project, ".cluewren")));
+    }
+
+    [WindowsFact(windows11X64: true)]
+    public async Task Selected_cases_control_the_plan_budget_and_order_on_every_pass()
+    {
+        var suite = TestSuite.Parse(File.ReadAllBytes(Suite));
+        var chest = suite.Cases[0];
+        var door = chest with { Id = "door", TimeoutSeconds = 15 };
+        var skipped = chest with { Id = "other", TimeoutSeconds = 300 };
+        File.WriteAllBytes(Suite, JsonSerializer.SerializeToUtf8Bytes(suite with { Cases = [door, skipped, chest] }, TestJson.Format));
+        foreach (var test in new[] { door, skipped })
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(Project, "CluewrenTests", test.Id));
+            File.Copy(Harness, Path.Combine(folder.FullName, "harness.cs.txt"));
+        }
+        string[] selection = ["--case", "chest", "--repeat", "2", "--case", "door"];
+        var plan = await Preview(selection);
+        Assert.Equal(["chest", "door"], plan.GetProperty("caseIds").EnumerateArray().Select(v => v.GetString()));
+        Assert.Equal(4, plan.GetProperty("attemptCount").GetInt32());
+        Assert.Equal(1840, plan.GetProperty("suiteTimeoutSeconds").GetInt32());
+        var digest = plan.GetProperty("planSha256").GetString()!;
+        Assert.Equal(2, await Invoke("--case", "door", "--case", "chest", "--repeat", "2", "--expect-plan", digest));
+        Assert.Equal(2, await Invoke("--case", "chest", "--case", "door", "--repeat", "51"));
+        Assert.Equal(2, await Invoke([.. selection, "--suite-timeout-seconds", "1839"]));
         Assert.Equal(0, _editor.Connections);
         Assert.False(Directory.Exists(Path.Combine(Project, ".cluewren")));
     }

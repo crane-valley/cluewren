@@ -6,12 +6,13 @@ using Cluewren.Bridge;
 
 namespace Cluewren.Regression;
 
-public sealed record TestOptions(string Project, bool List, string? Case, int Repeat, int? Timeout, string? Junit,
+public sealed record TestOptions(string Project, bool List, IReadOnlyList<string> CaseIds, int Repeat, int? Timeout, string? Junit,
     bool Plan = false, string? ExpectedPlan = null)
 {
     public static TestOptions Parse(string[] args)
     {
         var options = new Dictionary<string, string>();
+        var ids = new List<string>();
         for (int i = 0; i < args.Length; i++)
         {
             var flag = args[i];
@@ -25,7 +26,14 @@ public sealed record TestOptions(string Project, bool List, string? Case, int Re
             {
                 TestError.Require(++i < args.Length && !string.IsNullOrWhiteSpace(args[i]) &&
                     !args[i].StartsWith("--", StringComparison.Ordinal), Reason.InvalidArguments, "Missing option value.");
-                options[flag] = args[i];
+                if (flag == "--case")
+                {
+                    TestError.Require(TestSuite.Id(args[i]), Reason.InvalidArguments, "Invalid case ID.");
+                    TestError.Require(ids.Count < TestSuite.MaxAttempts && !ids.Contains(args[i]),
+                        Reason.InvalidArguments, "Specify up to 100 distinct case IDs.");
+                    ids.Add(args[i]);
+                }
+                else options[flag] = args[i];
             }
         }
         int? Number(string flag, int min, int max)
@@ -38,7 +46,7 @@ public sealed record TestOptions(string Project, bool List, string? Case, int Re
             throw new TestError(Reason.InvalidArguments, $"{flag} requires an integer from {min} to {max}.");
         }
         bool list = options.ContainsKey("--list");
-        TestError.Require(!list || options.Keys.All(k => k is "--list" or "--project"), Reason.InvalidArguments,
+        TestError.Require(!list || (ids.Count == 0 && options.Keys.All(k => k is "--list" or "--project")), Reason.InvalidArguments,
             "--list accepts only --project.");
         bool plan = options.ContainsKey("--plan");
         var expected = options.GetValueOrDefault("--expect-plan");
@@ -46,9 +54,7 @@ public sealed record TestOptions(string Project, bool List, string? Case, int Re
             "--plan cannot be combined with --junit or --expect-plan.");
         TestError.Require(expected == null || (expected.Length == 64 && expected.All(char.IsAsciiHexDigitLower)),
             Reason.InvalidArguments, "Use the lowercase planSha256 value from test --plan.");
-        var id = options.GetValueOrDefault("--case");
-        TestError.Require(id == null || TestSuite.Id(id), Reason.InvalidArguments, "Invalid case ID.");
-        return new(options.GetValueOrDefault("--project", Environment.CurrentDirectory), list, id,
+        return new(options.GetValueOrDefault("--project", Environment.CurrentDirectory), list, ids,
             Number("--repeat", 1, 100) ?? 1, Number("--suite-timeout-seconds", 600, 86400),
             options.GetValueOrDefault("--junit"), plan, expected);
     }
@@ -142,7 +148,7 @@ public static class TestCommand
                     TestError.Require(TryWrite(output, test.Id), Reason.OutputError);
                 return 0;
             }
-            var plan = files.Suite.Select(options.Case, options.Repeat, options.Timeout);
+            var plan = files.Suite.SelectCases(options.CaseIds, options.Repeat, options.Timeout);
             if (options.Plan || options.ExpectedPlan != null)
             {
                 var preview = plan.Preview(files);

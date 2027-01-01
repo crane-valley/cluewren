@@ -18,9 +18,10 @@ const string Usage = """
                                                  or around it)
                                                  play for 30 seconds by default (limited to 5 through 360)
                                                  optional connection limit of 1 to 4294967 whole seconds
-      cluewren test [--project <folder>] [--list | [--case <id>] [--repeat <n>]
+      cluewren test [--project <folder>] [--list | [--case <id>]... [--repeat <n>]
                     [--suite-timeout-seconds <n>] [--plan | [--expect-plan <sha256>] [--junit <new absolute file>]]]
                                                  run checked-in Unity tests on Windows 11 x64
+                                                 repeat --case for distinct IDs in the order to run them
                                                  --plan prints JSON without connecting to Unity
                                                  --expect-plan checks that the inputs and settings still match
       cluewren --version                         this build's version

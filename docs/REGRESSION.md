@@ -32,10 +32,15 @@ The other case, `local-copy`, opens a different scene and changes only a copy of
 & $unity -projectPath $game -CluewrenConnect -CluewrenRegression
 & $cli test --project $game --list
 & $cli test --project $game --case chest-exit --repeat 5
+& $cli test --project $game --case local-copy --case chest-exit --repeat 2
 & $cli test --project $game --junit 'D:\Jobs\run-42\results.xml'
 ```
 
-`--list` checks the manifest and all source files without compiling or contacting Unity. It accepts only `--project`. Selection uses the exact case ID. Each pass runs the selected cases in order in the same editor, with a fresh child process per attempt. The CLI takes one snapshot of the inputs at the start. To change a check, edit it and start a new invocation. Restart the editor after changing project settings or dependencies.
+`--list` checks the manifest and all source files without compiling or contacting Unity. It accepts only `--project`.
+
+Give each selected ID its own `--case`. Each pass follows the order you specify. The example above runs `local-copy`, then `chest-exit`, then both again in that order. Omit `--case` to run the whole suite in declaration order. An unknown or repeated ID stops the command before any case runs. Use `--repeat` to repeat the selection.
+
+All attempts use the same editor, with a fresh child process per attempt. The CLI takes one snapshot of the inputs at the start. To change a check, edit it and start a new invocation. Restart the editor after changing project settings or dependencies.
 
 ### Check the run plan
 
@@ -200,6 +205,13 @@ PowerShell can block scripts from a downloaded ZIP. Verify the download against 
 $install = 'D:\Tools\Cluewren'
 $job = Join-Path 'D:\Jobs' ([guid]::NewGuid().ToString('N'))
 pwsh -NoProfile -File "$install\worker\test-regression.ps1" -Project "$game" -Results "$job" -Unity "$unity" -Cli "$install\cluewren.exe" -Repeat 2
+```
+
+To select several cases in PowerShell, invoke the script directly and pass an array. Use a new job path for each invocation.
+
+```powershell
+$job = Join-Path 'D:\Jobs' ([guid]::NewGuid().ToString('N'))
+& "$install\worker\test-regression.ps1" -Project $game -Results $job -Unity $unity -Cli "$install\cluewren.exe" -Case @('local-copy', 'chest-exit') -Repeat 2
 ```
 
 Use `worker\compare-regression-check.ps1` from the same ZIP for the comparison. With the 0.3.4 download, use the scripts from the 0.3.4 tag.
