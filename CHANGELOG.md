@@ -16,6 +16,7 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - `cluewren status` prints a JSON snapshot of the matching editor or built game without connecting to it. Use `--project` and `--host` to check the same selection as `run`.
 - `cluewren run --host` and the `host` argument of `start_run` choose the open editor or a running built game for a playtest. Without it the project's most recent compatible one is used, as before.
 - `cluewren test` accepts `--case` more than once and runs the cases in the order given. The Unity worker takes an array in `-Case`.
+- `cluewren test --retry-from <run-id>` selects cases with a failed or inconclusive attempt from a completed run in the same project. Use `--plan` to review the selection without opening Unity.
 - `compare-regression-check.ps1 -WithPassingCases` compares a failing case that ran alongside other cases, which must pass in both reports.
 - `cluewren run --connect-timeout-seconds` can limit the wait to find and connect to an editor or built game without shortening play time.
 - `cluewren test --plan` prints the selected cases, attempt count, time budget and plan digest as JSON without starting a run. Use `--expect-plan` to check the same inputs and settings at execution. The Unity worker accepts a reviewed digest in `-ExpectPlan`, checks the plan across editor startup and verifies `planSha256` in the local report before publishing JUnit.

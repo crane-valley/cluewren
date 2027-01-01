@@ -160,19 +160,21 @@ public sealed class TrialJudge
         }
         Require(terminal.Item != null && Phase != TestPhase.Releasing);
         var item = terminal.Item!;
-        var reason = (Current.Role, item.State) switch
-        {
-            ("initial", "mismatch" or "unknown") => Reason.InitialState,
-            ("precondition", "mismatch") => Reason.Blocked,
-            ("expectation", "met") => Reason.Satisfied,
-            ("expectation", "mismatch") => Reason.Mismatch,
-            (_, "unknown") => Reason.Unknown,
-            _ => throw new TestError(Reason.InvalidResult),
-        };
+        var reason = TerminalReason(Current.Role, item.State);
         Require(terminal.EndKind == reason.Code() && terminal.ReasonCode == terminal.EndKind);
         Accept(item);
         Close(reason);
     }
+
+    internal static Reason TerminalReason(string role, string state) => (role, state) switch
+    {
+        ("initial", "mismatch" or "unknown") => Reason.InitialState,
+        ("precondition", "mismatch") => Reason.Blocked,
+        ("expectation", "met") => Reason.Satisfied,
+        ("expectation", "mismatch") => Reason.Mismatch,
+        (_, "unknown") => Reason.Unknown,
+        _ => throw new TestError(Reason.InvalidResult),
+    };
 
     // The child can be finishing one permitted request when the parent closes observation.
     // Validate it against the old state without committing new observations or issuing input.

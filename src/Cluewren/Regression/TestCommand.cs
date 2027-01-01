@@ -9,6 +9,8 @@ namespace Cluewren.Regression;
 public sealed record TestOptions(string Project, bool List, IReadOnlyList<string> CaseIds, int Repeat, int? Timeout, string? Junit,
     bool Plan = false, string? ExpectedPlan = null)
 {
+    internal Guid? RetryFrom { get; init; }
+
     public static TestOptions Parse(string[] args)
     {
         var options = new Dictionary<string, string>();
@@ -17,7 +19,7 @@ public sealed record TestOptions(string Project, bool List, IReadOnlyList<string
         {
             var flag = args[i];
             if (flag is not ("--list" or "--project" or "--case" or "--repeat" or "--suite-timeout-seconds"
-                    or "--junit" or "--plan" or "--expect-plan")
+                    or "--junit" or "--plan" or "--expect-plan" or "--retry-from")
                 || options.ContainsKey(flag))
                 throw new TestError(Reason.InvalidArguments, "Unknown or repeated option.");
             if (flag is "--list" or "--plan")
@@ -48,6 +50,13 @@ public sealed record TestOptions(string Project, bool List, IReadOnlyList<string
         bool list = options.ContainsKey("--list");
         TestError.Require(!list || (ids.Count == 0 && options.Keys.All(k => k is "--list" or "--project")), Reason.InvalidArguments,
             "--list accepts only --project.");
+        Guid? retry = null;
+        if (options.TryGetValue("--retry-from", out var source))
+        {
+            if (ids.Count != 0 || source.Length != 36 || !Guid.TryParseExact(source, "D", out var id) || id == Guid.Empty)
+                throw new TestError(Reason.InvalidArguments, "Use --retry-from with one run ID and omit --case.");
+            retry = id;
+        }
         bool plan = options.ContainsKey("--plan");
         var expected = options.GetValueOrDefault("--expect-plan");
         TestError.Require(!plan || (expected == null && !options.ContainsKey("--junit")), Reason.InvalidArguments,
@@ -56,7 +65,7 @@ public sealed record TestOptions(string Project, bool List, IReadOnlyList<string
             Reason.InvalidArguments, "Use the lowercase planSha256 value from test --plan.");
         return new(options.GetValueOrDefault("--project", Environment.CurrentDirectory), list, ids,
             Number("--repeat", 1, 100) ?? 1, Number("--suite-timeout-seconds", 600, 86400),
-            options.GetValueOrDefault("--junit"), plan, expected);
+            options.GetValueOrDefault("--junit"), plan, expected) { RetryFrom = retry };
     }
 }
 
@@ -148,7 +157,8 @@ public static class TestCommand
                     TestError.Require(TryWrite(output, test.Id), Reason.OutputError);
                 return 0;
             }
-            var plan = files.Suite.SelectCases(options.CaseIds, options.Repeat, options.Timeout);
+            var cases = options.RetryFrom is { } run ? RetrySelection.Read(project, run, files) : options.CaseIds;
+            var plan = files.Suite.SelectCases(cases, options.Repeat, options.Timeout);
             var preview = plan.Preview(files);
             if (options.Plan)
             {

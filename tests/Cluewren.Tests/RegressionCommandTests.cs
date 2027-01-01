@@ -28,12 +28,14 @@ public sealed class RegressionCommandTests : IDisposable
 
     public void Dispose() => Directory.Delete(_root, true);
 
-    Task<int> Invoke(params string[] flags) => TestCommand.Run(["--project", Project, .. flags], _output, _error,
-        _editor.Cancel.Token, (_, _, access) =>
+    Task<int> Invoke(params string[] flags) => InvokeWith(_editor, flags);
+
+    Task<int> InvokeWith(FakeEditor editor, params string[] flags) => TestCommand.Run(["--project", Project, .. flags], _output, _error,
+        editor.Cancel.Token, (_, _, access) =>
         {
-            _editor.ConnectionDeadline = access;
-            _editor.Connections++;
-            return Task.FromResult<ITestEditor>(_editor);
+            editor.ConnectionDeadline = access;
+            editor.Connections++;
+            return Task.FromResult<ITestEditor>(editor);
         });
 
     JsonElement Report()
@@ -71,6 +73,13 @@ public sealed class RegressionCommandTests : IDisposable
     [Arguments("--case chest --case Chest")]
     [Arguments("--case chest --case")]
     [Arguments("--case chest --case --plan")]
+    [Arguments("--retry-from")]
+    [Arguments("--retry-from ../results.json")]
+    [Arguments("--retry-from 00000000-0000-0000-0000-000000000000")]
+    [Arguments("--retry-from 00000000000000000000000000000001")]
+    [Arguments("--case chest --retry-from 00000000-0000-0000-0000-000000000001")]
+    [Arguments("--retry-from 00000000-0000-0000-0000-000000000001 --list")]
+    [Arguments("--retry-from 00000000-0000-0000-0000-000000000001 --retry-from 00000000-0000-0000-0000-000000000002")]
     [Arguments("--list --case chest --case door")]
     [Arguments("--list --case chest")]
     [Arguments("--list --junit anything")]
@@ -246,6 +255,41 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.StartsWith("invalid_suite:", _error.ToString());
         Assert.Equal(0, _editor.Connections);
         Assert.False(Directory.Exists(Path.Combine(Project, ".cluewren")));
+    }
+
+    [Test, RequiresWindows(windows11X64: true)]
+    public async Task A_missing_retry_report_is_identified_without_creating_a_directory()
+    {
+        Assert.Equal(2, await Invoke("--retry-from", Guid.NewGuid().ToString(), "--plan"));
+        Assert.StartsWith("invalid_result:", _error.ToString());
+        Assert.Contains("results.json", _error.ToString());
+        Assert.DoesNotContainSubstring(Project, _error.ToString());
+        Assert.Equal(0, _editor.Connections);
+        Assert.False(Directory.Exists(Path.Combine(Project, ".cluewren")));
+    }
+
+    [Test, RequiresWindows(windows11X64: true)]
+    public async Task A_retry_uses_a_new_plan_and_leaves_the_original_run_intact()
+    {
+        Assert.Equal(1, await InvokeWith(new FakeEditor { FailFirst = true }, "--repeat", "2"));
+        var report = Report();
+        var run = report.GetProperty("runId").GetString()!;
+        var file = Path.Combine(Project, ".cluewren", "runs", run, "results.json");
+        var original = File.ReadAllText(file);
+        var retry = await Preview("--retry-from", run);
+        Assert.Equal((await Preview("--case", "chest")).GetRawText(), retry.GetRawText());
+        Assert.Equal(0, _editor.Connections);
+        Assert.Equal(2, await Invoke("--retry-from", run, "--expect-plan", report.GetProperty("planSha256").GetString()!));
+        Assert.Equal(0, _editor.Connections);
+        var digest = retry.GetProperty("planSha256").GetString()!;
+        Assert.Equal(0, await Invoke("--retry-from", run, "--expect-plan", digest, "--junit", Xml));
+        Assert.Equal(1, _editor.Connections);
+        var second = Report();
+        Assert.NotEqual(run, second.GetProperty("runId").GetString());
+        Assert.Equal(digest, second.GetProperty("planSha256").GetString());
+        Assert.Single(second.GetProperty("attempts").EnumerateArray());
+        Assert.Equal("written", second.GetProperty("junit").GetString());
+        Assert.Equal(original, File.ReadAllText(file));
     }
 
     [Test, RequiresWindows(windows11X64: true)]

@@ -51,6 +51,9 @@ project on Windows 11 x64 with the regression profile, a matching CLI and a dedi
   selected cases with one `--case <id>` per distinct ID in the requested order. Inspect the exit code and the
   complete JSON for that invocation. Report the failed expectation, first blocked prerequisite or error.
   A timeout, a missing observation or a broken editor cannot prove a game defect.
+- When asked to retry failed or inconclusive cases from a completed run, use `--retry-from <run-id> --plan`
+  in that project. Check the selection and use `--retry-from <run-id> --expect-plan <planSha256>` with the same
+  settings. Keep both results. A passing retry only covers the selected cases.
 - For authoring, work only in the project and files the user authorized. Read the project's regression guide
   and its existing examples. Use the Cluewren repository's `docs/REGRESSION.md` for the format. Translate a
   reproducible observation into one initial condition, ordered prerequisites and a single observable expectation.

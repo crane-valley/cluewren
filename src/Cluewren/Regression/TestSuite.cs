@@ -54,6 +54,7 @@ public static class TestJson
 public sealed record TestCase(string Id, int TimeoutSeconds, string Initial, string[] Preconditions, string Expectation)
 {
     internal IEnumerable<string> Items => Preconditions.Prepend(Initial).Append(Expectation);
+    internal string Role(int index) => index == 0 ? "initial" : index == Preconditions.Length + 1 ? "expectation" : "precondition";
     internal int Budget => 340 + TimeoutSeconds;
 }
 
