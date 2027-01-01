@@ -25,36 +25,35 @@ const string Usage = """
                                                  repeat --case for distinct IDs in the order to run them
                                                  --plan prints JSON without connecting to Unity
                                                  --expect-plan checks that the inputs and settings still match
+      cluewren --help                            show help. You can also use -h or --help after a command
       cluewren --version                         this build's version
     """;
 
-switch (args.FirstOrDefault())
+switch (args)
 {
-    case "mcp":
+    case ["mcp"]:
         return await ServeMcp();
-    case "connect" when args.Length >= 2 && args[1] is "claude" or "codex":
-        var connect = new Connect(Console.WriteLine);
-        var approveTools = args.Contains("--approve-tools");
-        if (approveTools && (args[1] == "claude" || args.Contains("--remove")))
-        {
-            Console.Error.WriteLine(Usage);
-            return 2;
-        }
-        return args.Contains("--remove") ? connect.Remove(args[1]) : connect.Add(args[1], approveTools);
-    case "describer":
+    case ["connect", "claude" or "codex"]:
+        return new Connect(Console.WriteLine).Add(args[1]);
+    case ["connect", "claude" or "codex", "--remove"]:
+        return new Connect(Console.WriteLine).Remove(args[1]);
+    case ["connect", "codex", "--approve-tools"]:
+        return new Connect(Console.WriteLine).Add("codex", approveTools: true);
+    case ["describer", ..]:
         Console.WriteLine(Connect.DescriberInstructions());
         return 0;
-    case "run" when args.Length == 2 && args[1] is "--help" or "-h":
-    case "--help" or "-h":
+    case ["connect", "claude" or "codex", "--help" or "-h"]:
+    case ["connect" or "mcp" or "run" or "test", "--help" or "-h"]:
+    case ["--help" or "-h", ..]:
         Console.WriteLine(Usage);
         return 0;
-    case "run" when args.Length >= 2:
+    case ["run", _, ..]:
         if (SandboxSetting() is not { } sandbox)
             return 2;
         return await WithCancellation(ct => RunCommand.RunAsync(args[1..], sandbox, Rendezvous.DefaultFolder, ct));
-    case "test":
+    case ["test", ..]:
         return await WithCancellation(ct => TestCommand.Run(args[1..], Console.Out, Console.Error, ct));
-    case "--version":
+    case ["--version", ..]:
         Console.WriteLine($"cluewren {McpServer.Version}");
         return 0;
     default:

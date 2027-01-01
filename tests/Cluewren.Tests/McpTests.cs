@@ -184,6 +184,20 @@ public class McpServerTests
     [InlineData("--help", 0, null)]
     [InlineData("run|--help", 0, null)]
     [InlineData("run|-h", 0, null)]
+    [InlineData("test|--help", 0, null)]
+    [InlineData("test|-h", 0, null)]
+    [InlineData("mcp|--help", 0, null)]
+    [InlineData("mcp|-h", 0, null)]
+    [InlineData("connect|--help", 0, null)]
+    [InlineData("connect|-h", 0, null)]
+    [InlineData("connect|claude|--help", 0, null)]
+    [InlineData("connect|claude|-h", 0, null)]
+    [InlineData("connect|claude|--remvoe", 2, null)]
+    [InlineData("connect|claude|--remove|--remove", 2, null)]
+    [InlineData("connect|claude|--remove|--help", 2, null)]
+    [InlineData("connect|claude|--approve-tools", 2, null)]
+    [InlineData("connect|other|--help", 2, null)]
+    [InlineData("mcp|extra", 2, null)]
     [InlineData("-h", 0, null)]
     [InlineData("", 2, null)]
     [InlineData("serve", 2, null)]
@@ -200,13 +214,19 @@ public class McpServerTests
             start.ArgumentList.Add(arg);
         if (sandbox is not null)
             start.Environment["CLUEWREN_SANDBOX"] = sandbox;
-        using var cli = System.Diagnostics.Process.Start(start)!;
-        cli.StandardInput.Close();
-        var (output, error) = (cli.StandardOutput.ReadToEndAsync(), cli.StandardError.ReadToEndAsync());
+        var home = Directory.CreateTempSubdirectory("cluewren-help");
+        start.Environment["CLAUDE_CONFIG_DIR"] = home.FullName;
+        start.Environment["PATH"] = "";
+        using var cli = new System.Diagnostics.Process { StartInfo = start };
+        bool started = false;
         try
         {
+            started = cli.Start();
+            cli.StandardInput.Close();
+            var (output, error) = (cli.StandardOutput.ReadToEndAsync(), cli.StandardError.ReadToEndAsync());
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             await cli.WaitForExitAsync(limit.Token);
+            Assert.Empty(home.EnumerateFileSystemInfos());
             Assert.Equal(code, cli.ExitCode);
             if (line == "--version")
                 Assert.Equal($"cluewren {McpServer.Version}", (await output).Trim());
@@ -217,8 +237,9 @@ public class McpServerTests
         }
         finally
         {
-            if (!cli.HasExited)
+            if (started && !cli.HasExited)
                 cli.Kill();
+            home.Delete(true);
         }
     }
 

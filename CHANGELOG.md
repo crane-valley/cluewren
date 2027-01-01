@@ -24,6 +24,7 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 
 ### Fixed
 
+- `cluewren connect` rejects unknown, repeated or conflicting options without changing agent settings. Use `-h` or `--help` after `connect`, `connect claude`, `connect codex`, `mcp`, `run` or `test` to read the usage instructions.
 - A recording keeps up to 160 MiB of pictures and 72,000 frames, and the frame relay refuses requests over 64 KiB and answers over 8 MiB. A picture that cannot be used no longer replaces the last good one.
 - `cluewren run` rejects invalid durations, extra arguments, repeated options and a missing `harness.cs` before looking for a game.
 - The Unity regression worker keeps the JUnit report locked from validation through publication. It rejects extra XML fields, mismatched durations and a file that differs from the SHA-256 digest recorded by the CLI.
