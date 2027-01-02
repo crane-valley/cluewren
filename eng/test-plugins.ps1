@@ -50,13 +50,16 @@ function Invoke-Tool([string] $file, [string] $arguments, [switch] $Quiet, [stri
             $process.BeginOutputReadLine()
             $process.BeginErrorReadLine()
         }
-        if (-not $process.WaitForExit([timespan]::FromMinutes($TimeoutMinutes))) {
-            $process.Kill($true)
-            throw "$(Split-Path -Leaf $file) was still running after $TimeoutMinutes minutes and was stopped"
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        while (-not $process.WaitForExit(250)) {
+            if ($clock.Elapsed.TotalMinutes -ge $TimeoutMinutes) {
+                throw "$(Split-Path -Leaf $file) was still running after $TimeoutMinutes minutes and was stopped"
+            }
         }
         $process.ExitCode
     }
     finally {
+        if (-not $process.HasExited) { $process.Kill($true) }
         $process.Dispose()
     }
 }

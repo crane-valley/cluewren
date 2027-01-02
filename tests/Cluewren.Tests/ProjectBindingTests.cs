@@ -15,7 +15,7 @@ using NextUnit.Core;
 
 namespace Cluewren.Tests;
 
-public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
+public sealed class ProjectBindingTests : IDisposable
 {
     static readonly byte[] Secret = Handshake.NewSecret();
 
@@ -267,12 +267,10 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
     {
         if (!OperatingSystem.IsWindows())
             return;
-        if (await CreateCasePairAsync(Folder("Sensitive")) is not { } pair)
-        {
-            output.WriteLine("Skipped: fsutil can't make a case-sensitive folder on this machine.");
-            return;
-        }
-        var (upper, lower) = pair;
+        var pair = await CreateCasePairAsync(Folder("Sensitive"));
+        if (pair is null)
+            Assert.Skip("inconclusive: fsutil can't make a case-sensitive folder on this machine");
+        var (upper, lower) = pair.Value;
         using (var scope = ProjectScope.ExactlyAt(upper))
             Assert.Null(scope.Admit(lower));
         await using var server = await BridgeServer.StartAsync(Secret, ProjectScope.Related(upper));
@@ -303,12 +301,11 @@ public sealed class ProjectBindingTests(ITestOutput output) : IDisposable
     [Test]
     public void An_editor_that_shows_the_short_name_of_the_project_is_admitted_by_identity()
     {
-        if (!OperatingSystem.IsWindows() || ShortName(Folder("A long folder name")) is not { } shortName
-            || shortName.EndsWith("A long folder name", StringComparison.Ordinal))
-        {
-            output.WriteLine("8.3 names are off on this volume: the short name was not checked.");
+        if (!OperatingSystem.IsWindows())
             return;
-        }
+        var shortName = ShortName(Folder("A long folder name"));
+        if (shortName is null || shortName.EndsWith("A long folder name", StringComparison.Ordinal))
+            Assert.Skip("inconclusive: 8.3 names are off on this volume");
         using var scope = ProjectScope.ExactlyAt(Path.Combine(_root, "A long folder name"));
         using var admitted = scope.Admit(shortName);
         Assert.NotNull(admitted);

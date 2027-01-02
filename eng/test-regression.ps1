@@ -230,10 +230,10 @@ try {
             throw 'Timed out checking the test plan.'
         }
         if ($brain.ExitCode -ne 0) {
-            $reason = if ($errors.Result -cmatch '\A(invalid_suite|kit_mismatch|invalid_arguments|invalid_path|invalid_result|unsupported_platform|output_error)\b') {
-                $Matches[1]
-            } else { 'plan_error' }
-            throw "$reason. Run test --plan with the same options and use a matching CLI and script."
+            if ($errors.Result -cmatch '\A(invalid_suite|kit_mismatch|invalid_arguments|invalid_path|invalid_result|unsupported_platform|output_error)\b[^\r\n]*') {
+                throw $Matches[0]
+            }
+            throw 'plan_error. Run test --plan with the same options and use a matching CLI and script.'
         }
         $brain.Dispose()
         $brain = $null
