@@ -942,14 +942,46 @@ public class FrameRecorderTests
     }
 
     [Test]
-    public async Task Never_gives_more_than_the_most_a_describer_takes()
+    public async Task A_stretch_between_two_pictures_gives_the_nearest_before_and_after_it()
+    {
+        await using var recorder = Recorder();
+        recorder.Begin(1);
+        for (var t = 0; t < 10; t++)
+            Feed(recorder, t);
+        recorder.End(1);
+        var nearest = recorder.Pick(1, 4.2, 4.6, 8);
+        Assert.Equal(2, nearest.Jpegs.Count);
+        Assert.StartsWith("No frame shows game times 4.2 to 4.6 s: these are the nearest before and after. ", nearest.Text);
+        Assert.Contains("at game times 4.00, 5.00 s", nearest.Text);
+        Assert.Empty(recorder.Pick(1, 9.5, 9.8, 8).Jpegs);
+        Assert.Empty(recorder.Pick(1, 6, 4, 8).Jpegs);
+    }
+
+    [Test]
+    public async Task Never_gives_more_than_the_most_a_describer_takes_and_says_so()
     {
         await using var recorder = Recorder();
         recorder.Begin(1);
         for (var t = 0; t < 50; t++)
             Feed(recorder, t);
         recorder.End(1);
-        Assert.Equal(FrameRecorder.MaxFrames, recorder.Pick(1, null, null, 500).Jpegs.Count);
+        var most = recorder.Pick(1, null, null, 500);
+        Assert.Equal(FrameRecorder.MaxFrames, most.Jpegs.Count);
+        Assert.StartsWith("Asked for 500 frames: 12 is the most at once. 12 frames of 50", most.Text);
+        Assert.StartsWith("12 frames of 50", recorder.Pick(1, null, null, 12).Text);
+    }
+
+    [Test]
+    public async Task Frames_left_out_for_their_size_are_counted()
+    {
+        await using var recorder = Recorder();
+        recorder.Begin(1);
+        for (var t = 0; t < 6; t++)
+            Feed(recorder, t, 1_000_000);
+        recorder.End(1);
+        var fit = recorder.Pick(1, null, null, 5);
+        Assert.Equal(2, fit.Jpegs.Count);
+        Assert.StartsWith("3 fewer frames than asked for: more don't fit in one answer. 2 frames of 6", fit.Text);
     }
 
     [Test]
@@ -1208,7 +1240,7 @@ public sealed class McpRunTests : IDisposable
     public async Task Start_run_rejects_invalid_hosts_before_discovery()
     {
         await using var server = Server(connectSeconds: 1);
-        foreach (var host in new JsonNode?[] { "build", "Game", "", null, 7 })
+        foreach (var host in new JsonNode?[] { "build", "", null, 7 })
         {
             var request = Request;
             request["host"] = host;
@@ -1219,6 +1251,79 @@ public sealed class McpRunTests : IDisposable
             Assert.Contains("game", result.Text);
         }
         Assert.False(Directory.Exists(_rendezvous));
+    }
+
+    [Test]
+    public async Task Start_run_reads_kind_and_host_without_regard_to_case()
+    {
+        Advert.Write(_rendezvous, Me, _project, host: "editor");
+        await using var server = Server(connectSeconds: 1);
+        var result = await server.CallAsync("start_run", new JsonObject
+        {
+            ["request"] = "Open the gate", ["kind"] = " Goal", ["host"] = "Game ", ["minutes"] = null,
+        });
+        Assert.StartsWith("The run didn't start: ", result.Text);
+        Assert.Contains("This run takes a built game", result.Text);
+    }
+
+    [Test]
+    public async Task Start_run_refuses_what_it_cannot_read_before_it_invites_an_editor()
+    {
+        Advert.Write(_rendezvous, Me, _project);
+        await using var server = Server(connectSeconds: 1);
+        foreach (var field in new[] { "minutes", "time_limit_minutes", "level" })
+        {
+            var request = Request;
+            request[field] = new JsonArray("ten");
+            var result = await server.CallAsync("start_run", request);
+            Assert.True(result.Error);
+            Assert.StartsWith($"Invalid {field} for start_run: [\"ten\"]. Pass ", result.Text);
+        }
+        Assert.False(Directory.Exists(Rendezvous.InvitesFolder(_rendezvous)));
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Arguments_sent_as_text_are_read_as_what_the_tool_takes(bool modern)
+    {
+        var output = new LineOutput();
+        await using var server = Server(output);
+        var calls = new Modern(server, output);
+        string? run = null;
+        async Task<string> Ask(string tool, JsonObject args)
+        {
+            if (!modern)
+                return (await server.CallAsync(tool, args)).Text;
+            if (run is not null && tool != "frames")
+                args["run_handle"] = run;
+            var answer = await calls.Invoke(tool, args);
+            run ??= Find(answer, "run_handle");
+            return Text(answer);
+        }
+
+        var starting = Ask("start_run", new JsonObject
+        {
+            ["request"] = "Look for bugs", ["kind"] = "Explore", ["minutes"] = " 7 ", ["time_limit_minutes"] = "20",
+        });
+        await using var editor = await FakeEditor.InvitedAsync(_rendezvous, _project);
+        await starting;
+        var folder = Assert.Single(Directory.GetDirectories(PlaytestRun.RunsFolder(_project)));
+        var instructions = await File.ReadAllTextAsync(Path.Combine(folder, "INSTRUCTIONS.md"));
+        var frame = Regex.Match(instructions, "frame_run=\"([a-f0-9]{32})\"").Groups[1].Value;
+        Assert.StartsWith("No episode 3 has been played in this run.",
+            await Ask("frames", new JsonObject { ["frame_run"] = frame, ["episode"] = "3", ["count"] = "4" }));
+        Assert.Contains("of 7 min used", await Ask("snapshot", []));
+        Assert.StartsWith("Reported.", await Ask("report", new JsonObject
+        {
+            ["outcome"] = "INCONCLUSIVE", ["summary"] = " The gate never showed. ", ["evidence"] = "the gate stayed shut",
+            ["findings"] = """["a hole", "a wall"]""", ["visual"] = "False",
+        }));
+        using var report = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(folder, "report.json")));
+        Assert.Equal("The gate never showed.", report.RootElement.GetProperty("summary").GetString());
+        Assert.Equal(["the gate stayed shut"], report.RootElement.GetProperty("evidence").EnumerateArray().Select(item => item.GetString()));
+        Assert.Equal(["a hole", "a wall"], report.RootElement.GetProperty("findings").EnumerateArray().Select(item => item.GetString()));
+        Assert.Equal(JsonValueKind.False, report.RootElement.GetProperty("visual").ValueKind);
     }
 
     [Test]
@@ -1319,14 +1424,68 @@ public sealed class McpRunTests : IDisposable
         var probing = server.CallAsync("probe", new JsonObject { ["code"] = Endless });
         await editor.Saw("find").WaitAsync(Patience);
         Assert.False(probing.IsCompleted);
-        var stopping = await server.CallAsync("stop", []);
-        Assert.False(stopping.Error);
-        Assert.Equal("Stopping probe: call wait for what it gave until then.", stopping.Text);
         // Inside the 120 s a probe may take: a stop that did nothing would leave it going until then.
-        var probed = await probing.WaitAsync(Patience);
-        Assert.Contains("before the stop", probed.Text);
-        Assert.DoesNotContainSubstring("sandbox failed", probed.Text);
+        var stopped = await server.CallAsync("stop", []).WaitAsync(Patience);
+        Assert.False(stopped.Error);
+        Assert.Contains("before the stop", stopped.Text);
+        Assert.Contains("THE PROBE WAS STOPPED HERE", stopped.Text);
+        Assert.DoesNotContainSubstring("sandbox failed", stopped.Text);
+        Assert.Equal("The answer to stop gives the result of probe.", (await probing.WaitAsync(Patience)).Text);
         Assert.Equal("Nothing is going: no call is there to stop.", (await server.CallAsync("stop", [])).Text);
+    }
+
+    [Test]
+    public async Task A_stop_that_outlasts_its_patience_leaves_the_result_to_wait()
+    {
+        await using var server = Server(waitSeconds: 0.01);
+        var started = await server.CallAsync("start_run", Request);
+        await using var editor = await FakeEditor.InvitedAsync(_rendezvous, _project);
+        while (started.Text.StartsWith("start_run is still going", StringComparison.Ordinal))
+            started = await server.CallAsync("wait", []);
+        Assert.False(started.Error, started.Text);
+
+        await server.CallAsync("probe", new JsonObject { ["code"] = Endless });
+        await editor.Saw("find").WaitAsync(Patience);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        editor.Gate = gate.Task;
+        var stopped = await server.CallAsync("stop", []);
+        Assert.StartsWith("probe is still going", stopped.Text);
+        gate.SetResult();
+        var deadline = DateTime.UtcNow + Patience;
+        while (stopped.Text.StartsWith("probe is still going", StringComparison.Ordinal))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "the stopped probe never ended");
+            stopped = await server.CallAsync("wait", []);
+        }
+        Assert.Contains("before the stop", stopped.Text);
+        Assert.Contains("THE PROBE WAS STOPPED HERE", stopped.Text);
+    }
+
+    [Test]
+    [Arguments("stop")]
+    [Arguments("wait")]
+    public async Task A_finished_call_is_not_called_still_going_and_its_result_is_given_once(string tool)
+    {
+        await using var server = Server(waitSeconds: 0.01);
+        var started = await server.CallAsync("start_run", Request);
+        await using var editor = await FakeEditor.InvitedAsync(_rendezvous, _project);
+        while (started.Text.StartsWith("start_run is still going", StringComparison.Ordinal))
+            started = await server.CallAsync("wait", []);
+        Assert.False(started.Error, started.Text);
+
+        Assert.StartsWith("probe is still going", (await server.CallAsync("probe", new JsonObject { ["code"] = "\"played\"" })).Text);
+        var deadline = DateTime.UtcNow + Patience;
+        var busy = await server.CallAsync("snapshot", []);
+        while (busy.Text.StartsWith("probe is still going", StringComparison.Ordinal))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "the finished probe is still called going");
+            await Task.Delay(20);
+            busy = await server.CallAsync("snapshot", []);
+        }
+        Assert.True(busy.Error);
+        Assert.Equal("probe has ended: call wait for its result first.", busy.Text);
+        Assert.StartsWith("played", (await server.CallAsync(tool, [])).Text);
+        Assert.StartsWith("Nothing is going", (await server.CallAsync(tool, [])).Text);
     }
 
     // Parsed, as a client's arguments are: a number set from an int is not read as the double a run takes it as.
@@ -1616,9 +1775,7 @@ public sealed class McpRunTests : IDisposable
         var busy = await calls.Invoke("snapshot", new JsonObject { ["run_handle"] = run });
         Assert.True((bool)busy["result"]!["isError"]!);
         Assert.DoesNotContainSubstring(probe, Text(busy));
-        var stopped = await calls.Invoke("stop", new JsonObject { ["call_handle"] = probe });
-        Assert.StartsWith("Stopping probe", Text(stopped));
-        var result = await calls.Finish(probing);
+        var result = await calls.Finish(await calls.Invoke("stop", new JsonObject { ["call_handle"] = probe }));
         Assert.Contains("before the stop", Text(result));
         Assert.Contains("THE PROBE WAS STOPPED HERE", Text(result));
         Assert.True((bool)(await calls.Invoke("wait", new JsonObject { ["call_handle"] = probe }))["result"]!["isError"]!);

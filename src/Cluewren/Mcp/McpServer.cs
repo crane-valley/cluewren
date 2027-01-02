@@ -59,8 +59,8 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
             + "says so: call wait again.",
             """{"type":"object","properties":{}}"""),
         ("stop",
-            "Stop the episode, check or probe still going: it ends where it is, the keys are let go and the game is paused. Then "
-            + "call wait for what it gave until then.",
+            "Stop the episode, check or probe still going: it ends where it is, the keys are let go and the game is paused. Answers "
+            + "with what it gave until then.",
             """{"type":"object","properties":{}}"""),
         ("probe",
             "Run C# statements against the live game (it runs while this tool runs, then pauses). `game` and everything in the kit "
@@ -92,7 +92,8 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
         ("frames",
             "For a describer subagent only (not the agent working on the request): up to 12 of an episode's frames, as images, spread over "
             + "game times start-end. episode: its number (default: the latest); start, end: game times in it, in seconds (default: all of "
-            + "it); count: how many (default 8). Pass frame_run from this run's INSTRUCTIONS.md to select its frames.",
+            + "it; if no frame falls between them, the nearest before and after); count: how many (default 8). Pass frame_run from "
+            + "this run's INSTRUCTIONS.md to select its frames.",
             """{"type":"object","properties":{"frame_run":{"type":"string"},"episode":{"type":"integer"},"start":{"type":"number"},"end":{"type":"number"},"count":{"type":"integer"}}}"""),
         ("report",
             "The final answer to the request. outcome: for a goal 'achieved' or 'not_achieved'; for a claim 'CONFIRMED', 'DENIED' or "
@@ -114,6 +115,8 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
     sealed record Pending(Task<ToolResult> Task, string Tool, DateTimeOffset Since, string? Handle, CancellationTokenSource Dropped)
     {
         public DateTimeOffset? HandleSent { get; set; }
+
+        public object? TakenBy { get; set; }
     }
 
     readonly SemaphoreSlim _send = new(1, 1);
@@ -468,12 +471,13 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
 
     async Task<ToolResult> CallAsync(string tool, JsonObject args, string? requestId, string? modernClient)
     {
-        if ((modernClient is not null || tool == "host_status") && ArgumentProblem(tool, args) is { } problem)
-            return ToolResult.Say(problem, true);
         if (modernClient is null && (args.ContainsKey("call_handle") || args.ContainsKey("run_handle")))
             return ToolResult.Say("Include the protocol version and client capabilities when using handles.", true);
+        if (ReadArguments(tool, args, modernClient is not null || tool == "host_status") is { } problem)
+            return ToolResult.Say(problem, true);
 
         Pending pending;
+        object? stop = null;
         lock (_gate)
         {
             if (tool is not ("wait" or "stop") && _pending is { Task.IsCompleted: true, HandleSent: { } sent } unclaimed
@@ -487,14 +491,16 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
             {
                 if (_pending is not { } going)
                     return ToolResult.Say("Nothing is going: no call is there to stop.");
-                if (going.Task.IsCompleted)
-                    return ToolResult.Say($"{going.Tool} has ended: call wait for its result.");
-                if (_run is null || !Stoppable(going.Tool))
-                    return ToolResult.Say($"{going.Tool} is still going and can't be stopped: call wait.");
-                _run.StopPlaying();
-                return ToolResult.Say($"Stopping {going.Tool}: call wait for what it gave until then.");
+                if (!going.Task.IsCompleted)
+                {
+                    if (_run is null || !Stoppable(going.Tool))
+                        return ToolResult.Say($"{going.Tool} is still going and can't be stopped: call wait.");
+                    _run.StopPlaying();
+                }
+                pending = going;
+                pending.TakenBy = stop = new object();
             }
-            if (tool == "wait")
+            else if (tool == "wait")
             {
                 if (_pending is null)
                     return ToolResult.Say("Nothing is going: no call is waiting for its result.");
@@ -503,9 +509,14 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
                 _pendingRequest = requestId ?? _pendingRequest;
             }
             else if (_pending is { } going)
+            {
+                var ended = going.Task.IsCompleted;
                 return ToolResult.Say(modernClient is not null || going.Handle is not null
-                    ? "Another call is still going. Wait for its result first. If its call_handle is lost, try again in five minutes."
-                    : $"{going.Tool} is still going ({Seconds(going.Since)} s): call wait for its result first.", true);
+                    ? $"Another call {(ended ? "has ended" : "is still going")}. Wait for its result first. If its call_handle is lost, "
+                        + "try again in five minutes."
+                    : $"{going.Tool} {(ended ? "has ended" : $"is still going ({Seconds(going.Since)} s)")}: call wait for its result first.",
+                    true);
+            }
             else
             {
                 var clearing = _clearing;
@@ -526,6 +537,8 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
                 return Unanswered;
             if (!pending.Task.IsCompleted)
             {
+                if (pending.TakenBy == stop)
+                    pending.TakenBy = null;
                 if (_pendingRequest == requestId)
                     _pendingRequest = null;
                 var waiting = ToolResult.Say($"{pending.Tool} is still going ({Seconds(pending.Since)} s): call wait for its result.");
@@ -534,6 +547,8 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
                 pending.HandleSent = DateTimeOffset.UtcNow;
                 return waiting with { Handle = ("call_handle", handle) };
             }
+            if (pending.TakenBy != stop)
+                return ToolResult.Say($"The answer to stop gives the result of {pending.Tool}.");
             if (_pending?.Task == pending.Task)
             {
                 _pending = null;

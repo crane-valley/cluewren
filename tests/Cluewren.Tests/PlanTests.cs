@@ -325,6 +325,31 @@ public class PlanTests : TempTests
         Assert.DoesNotContainSubstring("pull_lever: ok", text);
     }
 
+    [Test]
+    public async Task Check_reads_names_as_written_and_says_which_it_did_not_try()
+    {
+        var text = await Runtime.Check(_game, new NoPlanLever(), seconds: 3, restart: false, only: [" Open_Gate ", "jump"]);
+        Assert.Contains("\nopen_gate: ok", text);
+        Assert.Contains("\nnot tried: jump (not legal now, or no such option)", text);
+        Assert.DoesNotContainSubstring("pull_lever: ok", text);
+    }
+
+    sealed class ManyOptions : LeverHarness
+    {
+        public ManyOptions() => Plan = [];
+
+        public override List<Option> Options(Obs obs) =>
+            [.. Enumerable.Range(1, 15).Select(n => new Option($"way{n}", "Go", TempTests.Ticks(1)))];
+    }
+
+    [Test]
+    public async Task Check_says_how_many_options_it_left_out()
+    {
+        var text = await Runtime.Check(_game, new ManyOptions(), seconds: 3, restart: false);
+        Assert.Contains("\nway12: ok", text);
+        Assert.Contains("\n3 more not tried (12 at most): [\"way13\",\"way14\",\"way15\"]", text);
+    }
+
     sealed class Loop : LeverHarness
     {
         public Loop()

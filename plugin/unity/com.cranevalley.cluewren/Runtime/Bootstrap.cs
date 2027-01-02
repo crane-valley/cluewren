@@ -208,10 +208,10 @@ namespace Cluewren
 
         public bool Session(PlaytestClient client, long id, string action, Dictionary<string, object> args)
         {
-            if (action != "start") return false;
+            var map = Json.Str(args, "map").Trim();
+            if (action != "start" && (action != "restart" || map.Length == 0)) return false;
             var active = SceneManager.GetActiveScene();
-            var map = Json.Str(args, "map");
-            if (!string.IsNullOrEmpty(map))
+            if (map.Length != 0)
             {
                 if (Ops.RefusesScene(client, id, map)) return true;
                 if (Ops.MapOutsideProject(map))
@@ -220,11 +220,12 @@ namespace Cluewren
                     return true;
                 }
                 var path = PlayerScenePath(map, active.path);
-                if (path == null)
+                if (path == null && (action == "start" || !Application.CanStreamedLevelBeLoaded(map)))
                 {
                     Ops.NoScene(client, id, map);
                     return true;
                 }
+                if (action == "restart") return false;
                 if (path != active.path)
                 {
                     client.RespondError(id, "The game is already running in another scene. Restart the session with the requested scene, or launch the game with -CluewrenMap.", 409);

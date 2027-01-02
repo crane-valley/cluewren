@@ -161,10 +161,33 @@ namespace Cluewren.Tests
         [TestCase("Alpha1")]
         [TestCase("LeftMouseButton")]
         [TestCase("Mouse1")]
+        [TestCase("Ctrl")]
+        [TestCase("Esc")]
+        [TestCase("LMB")]
+        [TestCase(" LeftMouseButton ")]
         public void AKeyByItsNameIsStillAKey(string name)
         {
             Ops.Handle(client, 1, "key", Args(("key", name), ("mode", "hold")));
             Assert.AreEqual(true, Answer(1)["ok"], name);
+        }
+
+        [Test]
+        public void AnActionNamedLikeAnotherNameOfAKeyIsPressedAndNotTheKey()
+        {
+            var esc = new InputAction("Esc", InputActionType.Button, "<Keyboard>/f");
+            esc.Enable();
+            try
+            {
+                Ops.Handle(client, 1, "key", Args(("key", "Esc"), ("mode", "hold")));
+                NextFrame();
+                Assert.IsTrue(Bridge().fKey.isPressed, "the action's key");
+                Assert.IsFalse(Bridge().escapeKey.isPressed, "the Escape key");
+            }
+            finally
+            {
+                esc.Disable();
+                esc.Dispose();
+            }
         }
 
         [Test]

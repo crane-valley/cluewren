@@ -44,9 +44,11 @@ Reads (privileged: any object, any property):
 - `await game.Ui()` -> the interactive UI elements on screen now, each a `GameValue` with "id", "kind"
   (button/checkbox/combo/slider/text_input/widget), "name", "owner" (its user widget), "label" (the texts inside it, as one
   string), "enabled", "checked"?, "selected"?, "value"?.
-  `await game.UiAct(new { id = ..., action = "click" })`: action is click, right_click, double_click, set or drag, with
-  value, text, option, or to (the id to drop on, for drag). Acts on one as the player's mouse would (ids are from the
-  latest Ui() listing). Open menus with their key first (from the input mappings), then list and click.
+  `await game.UiAct(new { id = ..., action = "click" })`: action is click, right_click, double_click, set or drag. set
+  takes `value` for a slider (a number) and a checkbox (true or false), `text` or `value` for a text_input, and `option`,
+  `text` or `value` (an item's text) for a combo; without one it is refused. drag takes `to` (the id to drop on). Acts on
+  one as the player's mouse would (ids are from the latest Ui() listing). Open menus with their key first (from the input
+  mappings), then list and click.
   An id is looked up on the screen when it is used: after anything that changes the screen (a menu opened or closed, a
   click that rebuilds a list), list it again before acting on an id from an older listing. An id ending in #2, #3 is
   positional (the second or third control with that name, in screen order), so it can name another control once the
@@ -73,7 +75,8 @@ A GameValue that is not a number throws when used as one: where a value may be m
 Inputs (the player's hands; the only way to act in play):
 - `game.Press("E")`: a quick press of a key (FKey names, whatever the engine: W, A, S, D, E, F, R, Q, SpaceBar, LeftShift,
   LeftControl, Tab, Escape, Enter, One..Nine, LeftMouseButton, RightMouseButton, MiddleMouseButton...) or of an input
-  action (as the engine's section names them; value optional).
+  action (as the engine's section names them; value optional). Space, Ctrl, Shift, Alt, Esc, LMB, RMB, MMB and 0..9 work
+  too, unless an input action has that name. What a probe, check or episode gives lists the inputs the game refused.
 - `game.Hold("W")` ... `game.Release("W")`; `game.ReleaseAll()`. Holds are leased: the runtime renews them every tick.
 - `game.Mouse(rightCounts, upCounts)`: a mouse flick. `await game.Turn(rightDeg, upDeg)`: turn the view by degrees (uses
   the measured sensitivity; `await game.CalibrateLook()` measures it, once).

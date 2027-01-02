@@ -2,6 +2,7 @@
 ## and an argument of the wrong kind. Run by rc_test.gd, whose logger counts the errors a check may not log.
 extends RefCounted
 
+const Keys = preload("res://addons/cluewren/lib/keys.gd")
 const Link = preload("res://addons/cluewren/lib/link.gd")
 
 
@@ -53,12 +54,14 @@ static func run(test) -> void:
 	numbers(test, body)
 	stop(test)
 	wheel(test)
+	key_names(test)
 	sessions(test)
 	arguments(test)
 	detector_settings(test)
 	names_load_nothing(test)
 	calls_that_cant_be_made(test)
 	drag(test)
+	set_values(test)
 	stale_elements(test)
 	hidden_hosts(test)
 	visibility_chain(test)
@@ -162,6 +165,16 @@ static func wheel(test) -> void:
 	test.expect("wheel", "nor does a held one, frame after frame", not Input.is_mouse_button_pressed(MOUSE_BUTTON_WHEEL_DOWN))
 	game._release_all()
 	game.free()
+
+
+static func key_names(test) -> void:
+	for pair in [["LMB", "LeftMouseButton"], ["Esc", "Escape"], ["spacebar", "SpaceBar"], [" W ", "W"]]:
+		var known := Keys.spec(pair[1])
+		test.expect("keys", "'%s' is %s" % pair, not known.is_empty() and Keys.spec(pair[0]) == known, Keys.spec(pair[0]))
+	InputMap.add_action("Esc")
+	test.expect("keys", "an action of the game keeps its name", Keys.spec("Esc") == {"kind": "action", "action": "Esc"})
+	InputMap.erase_action("Esc")
+	test.expect("keys", "an unknown name stays unknown", Keys.spec("Jmp").is_empty())
 
 
 static func _log(game: Game, message: String) -> void:
@@ -725,6 +738,56 @@ static func _layer(test, name: String, layer: int) -> CanvasLayer:
 	l.layer = layer
 	test.root.add_child(l)
 	return l
+
+
+static func set_values(test) -> void:
+	var game := _game(test)
+	var window_size: Vector2i = test.root.size
+	test.root.size = Vector2i(800, 600)
+	var layer := _layer(test, "SetUI", 1)
+	var edit := LineEdit.new()
+	edit.name = "Edit"
+	var pick := OptionButton.new()
+	pick.name = "Pick"
+	pick.add_item("Low")
+	pick.add_item("High")
+	var check := CheckBox.new()
+	check.name = "Check"
+	var volume := HSlider.new()
+	volume.name = "Volume"
+	var top := 20.0
+	for control in [edit, pick, check, volume]:
+		control.position = Vector2(20, top)
+		control.size = Vector2(200, 40)
+		layer.add_child(control)
+		top += 60.0
+	for given in [{"text": "Ann"}, {"value": "Ann"}]:
+		edit.text = ""
+		test.expect("set", "a field takes %s" % str(given), _ok(_set_value(game, "Edit", given)) and edit.text == "Ann", game.sent)
+	_set_value(game, "Edit", {"value": 5.0})
+	test.expect("set", "a whole number is typed without a fraction", edit.text == "5", edit.text)
+	for given in [{"option": "High"}, {"text": "High"}, {"value": "High"}]:
+		pick.select(0)
+		test.expect("set", "a menu takes %s" % str(given), _ok(_set_value(game, "Pick", given)) and pick.selected == 1, game.sent)
+	test.expect("set", "a toggle takes a value", _ok(_set_value(game, "Check", {"value": true})) and check.button_pressed, game.sent)
+	check.button_pressed = false
+	pick.select(0)
+	volume.value = 30.0
+	for name in ["Edit", "Pick", "Check", "Volume"]:
+		var said := _set_value(game, name, {})
+		test.expect("set", "%s without a value is refused with what it takes" % name, _status(said) == 400
+			and str(said[0].get("error", "")).contains("takes"), game.sent)
+	test.expect("set", "and is left as it was", edit.text == "5" and pick.selected == 0 and not check.button_pressed
+		and volume.value == 30.0, [edit.text, pick.selected, check.button_pressed, volume.value])
+	layer.free()
+	test.root.size = window_size
+	game.free()
+
+
+static func _set_value(game: Game, name: String, given: Dictionary) -> Array:
+	var args := {"id": "SetUI." + name, "action": "set"}
+	args.merge(given)
+	return _ask(game, "ui_act", args)
 
 
 ## An id from a listing names what is on screen when it is used, as for Unity and Unreal: a control hidden, taken out of

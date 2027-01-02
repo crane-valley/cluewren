@@ -93,6 +93,14 @@ static func run(test) -> void:
 		test.expect("scenes", "finds a binary basename", Export.find_scene("cluewren_scene_map_binary") == BINARY)
 		test.expect("scenes", "finds an explicit binary filename", Export.find_scene("CLUEWREN_SCENE_MAP.SCN") == SHARED)
 		test.expect("scenes", "keeps text scene preference for shared basenames", Export.find_scene("cluewren_scene_map") == TEXT)
+		test.expect("scenes", "finds a path inside the project", Export.find_scene("tests/cluewren_scene_map.tscn") == TEXT)
+		test.expect("scenes", "a path in another case, with spaces around it and no extension",
+			Export.find_scene(" Tests\\CLUEWREN_scene_map_binary ") == BINARY)
+		test.expect("scenes", "a res:// path in another case", Export.find_scene("res://tests/CLUEWREN_scene_map.SCN") == SHARED)
+		test.expect("scenes", "finds no scene where two have the path", Export.find_scene("tests/CLUEWREN_scene_map") == "")
+		for outside in ["../tests/cluewren_scene_map.tscn", "tests/../tests/cluewren_scene_map.tscn", "./tests/cluewren_scene_map.tscn",
+				"/tests/cluewren_scene_map.tscn", "\\tests\\cluewren_scene_map.tscn", "C:/tests/cluewren_scene_map.tscn"]:
+			test.expect("scenes", "%s is no path inside the project" % outside, Export.find_scene(outside) == "")
 		var summary := Export.summary_text()
 		test.expect("scenes", "outlines only text scenes", TEXT in summary and "SceneMapFixture" in summary
 			and BINARY not in summary and SHARED not in summary)

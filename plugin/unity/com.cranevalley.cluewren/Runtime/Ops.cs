@@ -211,7 +211,7 @@ namespace Cluewren
                 client.Respond(id, new Dictionary<string, object> { ["running"] = Application.isPlaying });
                 return;
             }
-            Restart(client, id, Json.Str(args, "map"));
+            Restart(client, id, Json.Str(args, "map").Trim());
         }
 
         /// <summary>`levels` in a player: the build's scenes, the one playing open (docs/protocol.md).</summary>

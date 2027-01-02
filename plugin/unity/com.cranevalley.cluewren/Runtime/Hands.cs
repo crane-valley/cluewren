@@ -160,6 +160,14 @@ namespace Cluewren
         static readonly Dictionary<string, Control> fkeys = new Dictionary<string, Control>(StringComparer.OrdinalIgnoreCase);
         static readonly Dictionary<string, string> fkeyOf = new Dictionary<string, string>();
 
+        static readonly Dictionary<string, string> aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Space"] = "SpaceBar", ["Ctrl"] = "LeftControl", ["Control"] = "LeftControl", ["Shift"] = "LeftShift",
+            ["Alt"] = "LeftAlt", ["Esc"] = "Escape", ["Return"] = "Enter", ["LMB"] = "LeftMouseButton",
+            ["RMB"] = "RightMouseButton", ["MMB"] = "MiddleMouseButton", ["0"] = "Zero", ["1"] = "One", ["2"] = "Two",
+            ["3"] = "Three", ["4"] = "Four", ["5"] = "Five", ["6"] = "Six", ["7"] = "Seven", ["8"] = "Eight", ["9"] = "Nine",
+        };
+
         static void K(string name, KeyCode code) => C(name, KeyControl(code));
 
         static void C(string name, Control c)
@@ -897,6 +905,12 @@ namespace Cluewren
             return false;
         }
 
+        static bool TryAlias(string name, out Control c)
+        {
+            name = name.Trim();
+            return TryControl(aliases.TryGetValue(name, out var known) ? known : name, out c);
+        }
+
         /// <summary>key: {"key", "mode": "press"|"hold"|"release"|"release_all", "value"?, "rate"?, "lease"?, "seconds"?}.
         /// A hold with "seconds" (a timed hold) is let go after that much game time, without renewal.</summary>
         public static void KeyOp(PlaytestClient client, long id, Dictionary<string, object> args)
@@ -929,13 +943,12 @@ namespace Cluewren
                     return;
                 }
 #endif
-                if (mode == "release")
+                if (!TryAlias(name, out c))
                 {
-                    client.Respond(id, new Dictionary<string, object>());
+                    if (mode == "release") client.Respond(id, new Dictionary<string, object>());
+                    else client.RespondError(id, $"Unknown key {name}");
                     return;
                 }
-                client.RespondError(id, $"Unknown key {name}");
-                return;
             }
             EnsureDevices();
             var value = (float)Json.Num(args, "value", 1.0);

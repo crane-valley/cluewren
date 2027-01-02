@@ -364,7 +364,7 @@ namespace Cluewren.Editor
 
         public bool Session(PlaytestClient client, long id, string action, Dictionary<string, object> args)
         {
-            var map = Json.Str(args, "map");
+            var map = Json.Str(args, "map").Trim();
             string path = null;
             if (!string.IsNullOrEmpty(map) && action != "stop")
             {
@@ -505,12 +505,20 @@ namespace Cluewren.Editor
         /// one playing.</summary>
         static Dictionary<string, object> Levels()
         {
-            var levels = AssetDatabase.FindAssets("t:Scene", new[] { "Assets" }).Select(AssetDatabase.GUIDToAssetPath)
-                .Where(p => p.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)).Distinct().OrderBy(p => p, StringComparer.Ordinal)
-                .Cast<object>().ToList();
+            var levels = ScenePaths().OrderBy(p => p, StringComparer.Ordinal).Cast<object>().ToList();
             var playing = EditorApplication.isPlaying ? SceneManager.GetActiveScene().path : "";
             var open = EditorApplication.isPlaying ? SessionState.GetString(EditSceneKey, "") : SceneManager.GetActiveScene().path ?? "";
             return new Dictionary<string, object> { ["levels"] = levels, ["open"] = open, ["playing"] = playing ?? "" };
+        }
+
+        static IEnumerable<string> ScenePaths() =>
+            AssetDatabase.FindAssets("t:Scene", new[] { "Assets" }).Select(AssetDatabase.GUIDToAssetPath)
+                .Where(p => p.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)).Distinct();
+
+        static string OnlyScene(Func<string, string> named, string wanted)
+        {
+            var found = ScenePaths().Where(p => string.Equals(named(p), wanted, StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+            return found.Count == 1 ? found[0] : null;
         }
 
         /// <summary>A scene of the project loaded in play mode, in the build list or not (Ops.Restart's `map`).</summary>
@@ -527,6 +535,7 @@ namespace Cluewren.Editor
 
         public static string ScenePath(string map)
         {
+            map = map?.Trim();
             if (string.IsNullOrEmpty(map)) return null;
             if (int.TryParse(map, out var index))
                 return index >= 0 ? EditorBuildSettings.scenes.Where(s => s.enabled).ElementAtOrDefault(index)?.path : null;
@@ -536,13 +545,13 @@ namespace Cluewren.Editor
                 if (Path.IsPathRooted(path)) path = Path.GetRelativePath(Instance.ProjectDir, path).Replace('\\', '/');
                 if (!path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)) path += ".unity";
                 var asset = AssetDatabase.LoadAssetAtPath<SceneAsset>(path);
-                return asset != null ? AssetDatabase.GetAssetPath(asset) : null;
+                return asset != null ? AssetDatabase.GetAssetPath(asset) : OnlyScene(p => p, path);
             }
             var name = map.EndsWith(".unity", StringComparison.OrdinalIgnoreCase) ? Path.GetFileNameWithoutExtension(map) : map;
             var inBuild = EditorBuildSettings.scenes.FirstOrDefault(s => Path.GetFileNameWithoutExtension(s.path) == name);
             if (inBuild != null) return inBuild.path;
             var guid = AssetDatabase.FindAssets("t:Scene " + name).FirstOrDefault(g => Path.GetFileNameWithoutExtension(AssetDatabase.GUIDToAssetPath(g)) == name);
-            return guid != null ? AssetDatabase.GUIDToAssetPath(guid) : null;
+            return guid != null ? AssetDatabase.GUIDToAssetPath(guid) : OnlyScene(Path.GetFileNameWithoutExtension, name);
         }
 
         public void Exit(int code)

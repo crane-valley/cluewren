@@ -30,8 +30,8 @@ revise the harness, and report what play showed. Its tools come from the `cluewr
 3. Read the INSTRUCTIONS.md it names, all of it. Follow the workflow and the rules for reporting there.
    If `start_run` returns a `run_handle`, pass it to each tool that asks for it. Keep it out of the frame describer's instructions.
 4. When a call says "still going", call `wait` until it gives the result. To end an episode or a probe at the user's
-   request or when it is stuck, call `stop`, then `wait`. If the ongoing call returned a `call_handle`, pass it to
-   both `wait` and `stop`. Each new call gets its own.
+   request or when it is stuck, call `stop`: it gives the result up to there. If the ongoing call returned a
+   `call_handle`, pass it to both `wait` and `stop`. Each new call gets its own.
 5. To look at the game's picture, never call `frames` yourself: hand the frame_run from INSTRUCTIONS.md, the episode, game times and open questions
    (nothing about the request or what you expect) to the `frame-describer` subagent, as INSTRUCTIONS.md says.
 6. If start_run asks for the decision model's key, tell the user where it goes. Never ask them to paste a key into this

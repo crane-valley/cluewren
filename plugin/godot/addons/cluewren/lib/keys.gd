@@ -2,8 +2,9 @@
 ## Unreal FKey names (what the kit presses) as Godot input events, plus Godot's own key names and InputMap actions.
 ##
 ## A key name resolves, in order, to: an Unreal key name (W, SpaceBar, LeftShift, One, LeftMouseButton, MouseX,
-## Gamepad_FaceButton_Bottom, Gamepad_LeftX...), an InputMap action of the game (jump, move_forward), or a Godot key
-## name (Space, Shift, Ctrl, F5: OS.find_keycode_from_string). The result is a spec: {"kind": "key"|"mouse_button"|
+## Gamepad_FaceButton_Bottom, Gamepad_LeftX...), an InputMap action of the game (jump, move_forward), a Godot key name
+## (Space, Shift, Ctrl, F5: OS.find_keycode_from_string), or any of these in another case, with spaces around it or by
+## a common other name (ALIASES). The result is a spec: {"kind": "key"|"mouse_button"|
 ## "wheel"|"mouse_axis"|"joy_button"|"joy_axis"|"action", ...}.
 @tool
 extends RefCounted
@@ -24,6 +25,13 @@ const NAMED := {
 	"Semicolon": KEY_SEMICOLON, "Equals": KEY_EQUAL, "Comma": KEY_COMMA, "Hyphen": KEY_MINUS, "Underscore": KEY_UNDERSCORE,
 	"Period": KEY_PERIOD, "Slash": KEY_SLASH, "Tilde": KEY_QUOTELEFT, "LeftBracket": KEY_BRACKETLEFT,
 	"Backslash": KEY_BACKSLASH, "RightBracket": KEY_BRACKETRIGHT, "Apostrophe": KEY_APOSTROPHE,
+}
+
+const ALIASES := {
+	"space": "SpaceBar", "ctrl": "LeftControl", "control": "LeftControl", "shift": "LeftShift", "alt": "LeftAlt",
+	"esc": "Escape", "return": "Enter", "lmb": "LeftMouseButton", "rmb": "RightMouseButton", "mmb": "MiddleMouseButton",
+	"0": "Zero", "1": "One", "2": "Two", "3": "Three", "4": "Four", "5": "Five", "6": "Six", "7": "Seven", "8": "Eight",
+	"9": "Nine",
 }
 
 const MOUSE := {
@@ -64,9 +72,22 @@ static func spec(name: String) -> Dictionary:
 	if known != null:
 		return known
 	var found := _find_spec(name)
-	if found.get("kind", "") != "action" and not found.is_empty():
+	if found.is_empty():
+		return _find_alias(name)
+	if found.get("kind", "") != "action":
 		_specs[name] = found
 	return found
+
+
+static func _find_alias(name: String) -> Dictionary:
+	var want := name.strip_edges().to_lower()
+	if ALIASES.has(want):
+		return _find_spec(ALIASES[want])
+	for table in [NAMED, MOUSE, JOY_BUTTONS, JOY_AXES, JOY_TRIGGERS]:
+		for known in table:
+			if str(known).to_lower() == want:
+				return _find_spec(known)
+	return _find_spec(name.strip_edges())
 
 
 static func _find_spec(name: String) -> Dictionary:

@@ -300,6 +300,22 @@ public sealed class SandboxTests : IDisposable
     }
 
     [Test]
+    [Arguments(2, "seconds: 5, not 2 (an episode is 5 to 360 s).")]
+    [Arguments(1000, "seconds: 360, not 1000 (an episode is 5 to 360 s).")]
+    [Arguments(10, null)]
+    public async Task An_episode_given_another_length_than_asked_says_so(double seconds, string? said)
+    {
+        await using var host = Host(new CannedJev("walk"));
+        await File.WriteAllTextAsync(Path.Combine(_root, "run", "harness.cs"), TwoChoices);
+        var result = await host.RunHarnessAsync(seconds);
+        Assert.True(result.Played, result.Text);
+        if (said is not null)
+            Assert.Contains(said, result.Text);
+        else
+            Assert.DoesNotContainSubstring("seconds: ", result.Text.Split("Episode 1 ")[0]);
+    }
+
+    [Test]
     public async Task Answers_that_pick_nothing_offered_are_no_decisions_whatever_the_child_counted()
     {
         var jev = new FixedJev("""{"answers":{"pick":{"type":"choice","choice":"elsewhere","probabilities":{"elsewhere":1.0}}}}""");

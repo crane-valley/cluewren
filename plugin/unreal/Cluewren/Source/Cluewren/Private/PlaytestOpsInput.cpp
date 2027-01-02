@@ -364,6 +364,22 @@ namespace
 	}
 }
 
+	static FKey KeyNamed(const FString& Given)
+	{
+		static const TMap<FString, FKey> Aliases = {
+			{ TEXT("Space"), EKeys::SpaceBar }, { TEXT("Ctrl"), EKeys::LeftControl }, { TEXT("Control"), EKeys::LeftControl },
+			{ TEXT("Shift"), EKeys::LeftShift }, { TEXT("Alt"), EKeys::LeftAlt }, { TEXT("Esc"), EKeys::Escape },
+			{ TEXT("Return"), EKeys::Enter }, { TEXT("LMB"), EKeys::LeftMouseButton }, { TEXT("RMB"), EKeys::RightMouseButton },
+			{ TEXT("MMB"), EKeys::MiddleMouseButton }, { TEXT("0"), EKeys::Zero }, { TEXT("1"), EKeys::One },
+			{ TEXT("2"), EKeys::Two }, { TEXT("3"), EKeys::Three }, { TEXT("4"), EKeys::Four }, { TEXT("5"), EKeys::Five },
+			{ TEXT("6"), EKeys::Six }, { TEXT("7"), EKeys::Seven }, { TEXT("8"), EKeys::Eight }, { TEXT("9"), EKeys::Nine },
+		};
+		const FString Name = Given.TrimStartAndEnd();
+		const FKey Key = PlaytestJson::FitsName(Name) ? FKey(*Name) : FKey();
+		const FKey* Alias = Key.IsValid() ? nullptr : Aliases.Find(Name);
+		return Alias ? *Alias : Key;
+	}
+
 	void KeyOp(UPlaytestSubsystem& Bridge, int64 Id, const TSharedPtr<FJsonObject>& Args)
 	{
 		APlayerController* PC = PlayerController(Bridge.GetGameWorld());
@@ -393,8 +409,7 @@ namespace
 			HeldKeys.Reset();  // a new session: nothing of the old one is held
 			KeysController = PC;
 		}
-		const FString KeyName = StringField(Args, TEXT("key"));
-		const FKey Key = PlaytestJson::FitsName(KeyName) ? FKey(*KeyName) : FKey();
+		const FKey Key = KeyNamed(StringField(Args, TEXT("key")));
 		if (!Key.IsValid())
 		{
 			Bridge.RespondError(Id, FString::Printf(TEXT("Unknown key %s"), *StringField(Args, TEXT("key"))));
