@@ -7,12 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewren connect codex` again. The skill covers choosing the editor or a built game, passing playtest handles and running several regression cases together.
+## [0.4.0] - 2027-01-03
+
+Install the command and plugin together. This release uses protocol 2. After upgrading from any 0.3.x release:
+
+- Run `cluewren connect claude` or `cluewren connect codex` again. The skill covers choosing the editor or a built game, passing playtest handles and running several regression cases together.
+- If the project has checks for `cluewren test`, set `kitVersion` in `CluewrenTests/suite.json` to `0.4.0`.
+- In Unreal, change a harness that compares the value of an enum declared in C++. It reads as its name in the code, as described under Changed.
 
 ### Added
 
 - `cluewren mcp` supports the 2026-07-28 stdio protocol alongside clients that use `initialize`. Clients can discover the server, identify a playtest with `run_handle` and wait for or stop a specific call with `call_handle`. Cancelling a call before it returns a handle stops it and lets the next call start. Frame describers still use only `frame_run`.
-
 - `cluewren status` prints a JSON snapshot of the matching editor or built game without connecting to it. Use `--project` and `--host` to check the same selection as `run`. Agents can check with the `host_status` MCP tool using `project` and `host`. A result other than `advertised` says what to do in `next`.
 - `cluewren run --host` and the `host` argument of `start_run` choose the open editor or a running built game for a playtest. Without it the project's most recent compatible one is used, as before.
 - `cluewren test` accepts `--case` more than once and runs the cases in the order given. The Unity worker takes an array in `-Case`.
@@ -21,7 +26,6 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - `cluewren run --connect-timeout-seconds` can limit the wait to find and connect to an editor or built game without shortening play time.
 - `cluewren test --plan` prints the selected cases, attempt count, time budget and plan digest as JSON without starting a run. Use `--expect-plan` to check the same inputs and settings at execution. The Unity worker accepts a reviewed digest in `-ExpectPlan`, checks the plan across editor startup and verifies `planSha256` in the local report before publishing JUnit.
 - The Windows ZIP includes the matching Unity regression worker and comparison scripts in `worker/`. A prepared game can run on an isolated worker without a Cluewren checkout.
-
 - The output of `probe`, `check_harness` and `run_harness` lists the inputs the game refused, each once with the reason. A misspelled key or an unknown action used to do nothing without a word.
 - Keys can be named `Space`, `Ctrl`, `Shift`, `Alt`, `Esc`, `Return`, `LMB`, `RMB`, `MMB` and `0` to `9` on every engine. An input action of the game with such a name comes first.
 - `check_harness` lists the options it did not try and why.
@@ -545,6 +549,7 @@ gh attestation verify <file> --repo crane-valley/cluewren
 
 Review the CycloneDX SBOM: `cluewren-0.1.0.cdx.json`.
 
+[0.4.0]: https://github.com/crane-valley/cluewren/releases/tag/v0.4.0
 [0.3.4]: https://github.com/crane-valley/cluewren/releases/tag/v0.3.4
 [0.3.3]: https://github.com/crane-valley/cluewren/releases/tag/v0.3.3
 [0.3.2]: https://github.com/crane-valley/cluewren/releases/tag/v0.3.2
