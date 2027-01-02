@@ -23,6 +23,7 @@ sealed class StillGame : SimLink
     public bool Paused;
     public bool W;
     public string? ErrorAtStart;
+    public string? LogOmits;
 
     protected override object? Answer(string op, JsonElement args)
     {
@@ -40,7 +41,7 @@ sealed class StillGame : SimLink
                 Paused = Flag(args, "paused");
                 return new Dictionary<string, object?> { ["paused"] = Paused };
             case "context":
-                return new Dictionary<string, object?> { ["world"] = "Main", ["character"] = "Main:/Player", ["controller"] = "" };
+                return new Dictionary<string, object?> { ["world"] = "Main", ["character"] = "Main:/Player", ["controller"] = "", ["log_omits"] = LogOmits };
             case "session":
                 if (ErrorAtStart is not null)
                     Raise(new Dictionary<string, object?>
@@ -427,6 +428,27 @@ public sealed class SandboxTests : IDisposable
             Assert.Contains(said, result.Text);
         else
             Assert.DoesNotContainSubstring("seconds: ", result.Text.Split("Episode 1 ")[0]);
+    }
+
+    [Test]
+    [Arguments("exceptions of C# code")]
+    [Arguments(null)]
+    public async Task What_the_games_log_leaves_out_is_told_at_the_start_and_after_an_episode(string? omitted)
+    {
+        _game.LogOmits = omitted;
+        await using var host = Host(new CannedJev("walk"));
+        var opening = await host.OpeningAsync();
+        await File.WriteAllTextAsync(Path.Combine(_root, "run", "harness.cs"), TwoChoices);
+        var result = await host.RunHarnessAsync(10);
+        Assert.Contains("no errors logged during this episode", result.Text);
+        if (omitted is null)
+        {
+            Assert.DoesNotContainSubstring("not_in_the_game_log", opening);
+            Assert.DoesNotContainSubstring("Not in the game's error log", result.Text);
+            return;
+        }
+        Assert.Contains(omitted, opening);
+        Assert.Contains($"Not in the game's error log: {omitted}.", result.Text);
     }
 
     [Test]

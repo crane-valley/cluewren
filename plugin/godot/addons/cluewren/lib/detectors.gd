@@ -6,6 +6,7 @@ extends RefCounted
 
 const Frame = preload("frame.gd")
 const Arguments = preload("arguments.gd")
+const World = preload("world.gd")
 
 
 class ErrorLog extends Logger:
@@ -43,6 +44,7 @@ var enabled := true
 var counts := {}  # signature -> times seen
 var config := {"long_fall_seconds": 8.0, "hitch_seconds": 0.75, "hud_every": 0.25, "scan_every": 0.5, "out_of_world_margin": 50.0}
 var _falling := 0.0
+var _first_down := 0.0
 var _hud_at := 0.0
 var _scan_at := 0.0
 var _kill_y = null
@@ -113,12 +115,17 @@ func tick(emit: Callable, t: float, real_dt: float, paused: bool) -> void:
 			"signature": "hitch", "details": {"seconds": snappedf(real_dt, 0.01)}})
 	var p: Node = world.player()
 	if p is CharacterBody3D or p is CharacterBody2D:
-		var falling_now: bool = not p.is_on_floor() and (p.velocity.y < 0.0 if p is CharacterBody3D else p.velocity.y > 0.0)
+		var down: float = -p.velocity.y if p is CharacterBody3D else p.velocity.y
 		if paused:
 			pass
-		elif falling_now:
+		elif down > 0.0 and World.falling(p):
+			if _falling == 0.0:
+				_first_down = down
 			_falling += real_dt * Engine.time_scale
 		else:
+			_falling = 0.0
+		# A walk down the screen of a 2D game keeps the speed it set out with; a fall, capped or not, gathers it.
+		if p is CharacterBody2D and _falling > config.long_fall_seconds and down < _first_down * 2.0:
 			_falling = 0.0
 		if _falling > config.long_fall_seconds:
 			_falling = -1e9  # once per fall

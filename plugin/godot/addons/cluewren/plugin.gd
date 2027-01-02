@@ -6,7 +6,6 @@
 extends EditorPlugin
 
 const AUTOLOAD := "Cluewren"
-const AUTOLOAD_PATH := "res://addons/cluewren/game.gd"
 const Debugger = preload("debugger.gd")
 const Discovery = preload("lib/discovery.gd")
 const EditorBridge = preload("editor_bridge.gd")
@@ -20,15 +19,19 @@ var disconnect_button: Button
 
 
 func _enable_plugin() -> void:
-	add_autoload_singleton(AUTOLOAD, AUTOLOAD_PATH)
+	add_autoload_singleton(AUTOLOAD, EditorBridge.AUTOLOAD_PATH)
 
 
 func _disable_plugin() -> void:
+	bridge.leave_game()
 	remove_autoload_singleton(AUTOLOAD)
 	Discovery.remove_advert()
 
 
 func _enter_tree() -> void:
+	# The editor calls _enable_plugin only for the checkbox, not for a plugin that project.godot already lists.
+	if not ProjectSettings.has_setting("autoload/" + AUTOLOAD):
+		add_autoload_singleton(AUTOLOAD, EditorBridge.AUTOLOAD_PATH)
 	debugger = Debugger.new()
 	add_debugger_plugin(debugger)
 	bridge = EditorBridge.new()

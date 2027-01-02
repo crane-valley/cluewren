@@ -31,6 +31,7 @@ const KEY_TAP_SECONDS := 0.05
 const KEY_TAP_FRAMES := 2  # a tap stays down this many frames too: input read once a frame misses a shorter one
 const NO_ID := -1
 const FINITE_DEPTH := 32
+const BRAIN_MAX_BYTES := 16 * 1024 * 1024
 
 var rc
 var world
@@ -59,6 +60,7 @@ var _last_real := 0.0
 var _max_fps_saved := -1  # Engine.max_fps from before a fixed timestep (-1: none is on)
 var _served := false  # a session of the brain's has been on: what is logged between two is no finding of the next
 var _summary_task := -1
+var _paused_by_brain := false
 
 var cli_connect := false
 var cli_map := ""  # --cluewren-map: the scene to start in (a res:// path or a scene file's name)
@@ -91,6 +93,7 @@ func _ready() -> void:
 		link.on_welcomed = _on_welcomed
 		link.on_closed = _on_closed
 		link.on_refused = _on_refused
+		link.on_expired = _lift_pause
 		var unadvertised := Discovery.write_advert("game")
 		if unadvertised != "":
 			_exit_failed(unadvertised)
@@ -238,7 +241,14 @@ func send_media(head: Dictionary, jpeg: PackedByteArray) -> void:
 
 
 func respond(id, result) -> void:
-	send_answer(id, true, JSON.stringify({"type": "response", "id": id, "ok": true, "result": _finite(result), "t": t_value()}))
+	var text := JSON.stringify({"type": "response", "id": id, "ok": true, "result": _finite(result), "t": t_value()})
+	var limit := Media.DEBUGGER_MAX_BYTES if relay else BRAIN_MAX_BYTES
+	if text.length() * 4 > limit:
+		var size := text.to_utf8_buffer().size()
+		if size > limit:
+			respond_error(id, "The answer is %.1f MiB and at most %d MiB can be sent: read a part of it" % [ceilf(size / 104857.6) / 10.0, limit >> 20], 413)
+			return
+	send_answer(id, true, text)
 
 
 func respond_error(id, error: String, status := 400) -> void:
@@ -278,6 +288,7 @@ func _on_editor_message(message: String, data: Array) -> bool:
 			if _begun:
 				media.stop()
 				_drop_work()
+			_lift_pause()
 			active = false
 			return true
 		"release":
@@ -311,6 +322,7 @@ func _process(delta: float) -> void:
 	var tree := get_tree()
 	if not tree.paused:
 		game_time += delta
+		_paused_by_brain = false
 	if tree.current_scene != _scene:
 		var had := _scene != null
 		_scene = tree.current_scene
@@ -385,7 +397,15 @@ func _on_closed(was_connected: bool) -> void:
 		return
 	active = false
 	_release_all()
+	if link.session == "":
+		_lift_pause()
 	print("Cluewren: %s" % link.problem)
+
+
+func _lift_pause() -> void:
+	if _paused_by_brain:
+		_paused_by_brain = false
+		get_tree().paused = false
 
 
 func _on_refused() -> void:
@@ -462,10 +482,12 @@ func dispatch(id, op: String, args: Dictionary):
 		"session":
 			return session(id, args)
 		"levels":
-			return [true, {"levels": Export.scenes(), "open": str(ProjectSettings.get_setting("application/run/main_scene", "")), "playing": _scene_path()}]
+			return [true, {"levels": Export.scenes(), "open": Export.main_scene(), "playing": _scene_path()}]
 		"pause":
-			get_tree().paused = bool(args.get("paused", false))
-			return [true, {"paused": get_tree().paused}]
+			var paused := bool(args.get("paused", false))
+			_paused_by_brain = paused and (_paused_by_brain or not get_tree().paused)
+			get_tree().paused = paused
+			return [true, {"paused": paused}]
 		"input":
 			return input_op(id, args)
 		"key":
@@ -518,7 +540,7 @@ func context() -> Dictionary:
 	var cam = world.camera3d()
 	if cam == null:
 		cam = world.camera2d()
-	return {"world": str(s.get_path()) if s else "", "scene": _scene_path(), "character": str(p.get_path()) if p else "",
+	var said := {"world": str(s.get_path()) if s else "", "scene": _scene_path(), "character": str(p.get_path()) if p else "",
 		"player_found_by": world.found_by if p else "", "controller": "", "input_subsystem": "",
 		"camera_manager": str(cam.get_path()) if cam else "", "camera": str(cam.get_path()) if cam else "",
 		"dimension": world.dimension(), "game_name": str(ProjectSettings.get_setting("application/config/name", "")),
@@ -526,6 +548,9 @@ func context() -> Dictionary:
 		"session_running": s != null, "paused": get_tree().paused, "game_time": Frame.r2(game_time),
 		"project_dir": Discovery.project_dir(), "controls": Keys.controls(),
 		"launch_scene": _launch_scene, "rendering": DisplayServer.get_name() != "headless"}
+	if EngineDebugger.is_active() and Export.uses_csharp():
+		said.log_omits = "exceptions of C# code, which Godot shows only in the editor, under Debugger > Errors"
+	return said
 
 
 # --- session ----------------------------------------------------------------------------------------
@@ -551,7 +576,10 @@ func session(id, args: Dictionary):
 			if get_tree().current_scene != null:
 				var current := _scene_path()
 				if current != "" and Export.resolved(current) == Export.resolved(target):
-					respond(id, _running(true))
+					var answer := _running(true)
+					if args.has("notes"):
+						answer.notes = args.notes
+					respond(id, answer)
 				else:
 					var playing := current if current != "" else "a scene without a file"
 					var message := "The game is running %s." % playing
@@ -576,6 +604,7 @@ func session(id, args: Dictionary):
 	var old := get_tree().current_scene
 	var old_id := old.get_instance_id() if old else 0  # (the scene itself is freed: never capture it)
 	get_tree().paused = false
+	_paused_by_brain = false
 	var err := get_tree().change_scene_to_file(target)
 	if err != OK:
 		return [false, "Couldn't open %s (error %d)" % [target, err], 500]
