@@ -18,7 +18,7 @@ public static class Jsonable
 
     readonly record struct Field(JsonEncodedText Name, PropertyInfo Property);
 
-    public static void Write(Utf8JsonWriter json, object? value, int depth = 0, bool round = true)
+    public static void Write(Utf8JsonWriter json, object? value, int depth = 0, bool round = true, bool toGame = false)
     {
         if (depth > MaxDepth)
         {
@@ -58,7 +58,7 @@ public static class Jsonable
                 json.WriteNumberValue(Convert.ToDecimal(value));
                 break;
             case Vec vec:
-                WriteVector(json, vec);
+                WriteVector(json, vec, toGame);
                 break;
             case GameValue game:
                 WriteElement(json, game.Element, round);
@@ -70,19 +70,19 @@ public static class Jsonable
                 request.WriteState(json);
                 break;
             case Pose pose:
-                WritePose(json, pose);
+                WritePose(json, pose, toGame);
                 break;
             // The shapes a decision writes several times over: through IDictionary and IEnumerable they would box the
             // enumerator, every entry and every number.
             case Dictionary<string, object?> map:
                 json.WriteStartObject();
-                WriteEntries(json, map, depth, round);
+                WriteEntries(json, map, depth, round, toGame);
                 json.WriteEndObject();
                 break;
             case List<object?> items:
                 json.WriteStartArray();
                 foreach (var item in items)
-                    Write(json, item, depth + 1, round);
+                    Write(json, item, depth + 1, round, toGame);
                 json.WriteEndArray();
                 break;
             case List<string> texts:
@@ -102,20 +102,20 @@ public static class Jsonable
                 foreach (DictionaryEntry entry in map)
                 {
                     json.WritePropertyName(entry.Key.ToString() ?? "");
-                    Write(json, entry.Value, depth + 1, round);
+                    Write(json, entry.Value, depth + 1, round, toGame);
                 }
                 json.WriteEndObject();
                 break;
             case ITuple tuple:
                 json.WriteStartArray();
                 for (var i = 0; i < tuple.Length; i++)
-                    Write(json, tuple[i], depth + 1, round);
+                    Write(json, tuple[i], depth + 1, round, toGame);
                 json.WriteEndArray();
                 break;
             case IEnumerable items:
                 json.WriteStartArray();
                 foreach (var item in items)
-                    Write(json, item, depth + 1, round);
+                    Write(json, item, depth + 1, round, toGame);
                 json.WriteEndArray();
                 break;
             // Unrounded is what goes to the game: there the failed read itself is thrown, not its text written as a value.
@@ -123,20 +123,21 @@ public static class Jsonable
                 json.WriteStringValue($"(unreadable: {error.Message})");
                 break;
             case IRead read:
-                Write(json, read.Value, depth, round);
+                Write(json, read.Value, depth, round, toGame);
                 break;
             default:
-                WriteObject(json, value, depth, round);
+                WriteObject(json, value, depth, round, toGame);
                 break;
         }
     }
 
-    internal static void WriteEntries(Utf8JsonWriter json, Dictionary<string, object?> map, int depth, bool round)
+    internal static void WriteEntries(Utf8JsonWriter json, Dictionary<string, object?> map, int depth, bool round,
+        bool toGame = false)
     {
         foreach (var (key, value) in map)
         {
             json.WritePropertyName(key);
-            Write(json, value, depth + 1, round);
+            Write(json, value, depth + 1, round, toGame);
         }
     }
 
@@ -156,8 +157,13 @@ public static class Jsonable
             json.WriteNumberValue(round ? Fmt.Round(number, 3) : number);
     }
 
-    static void WriteVector(Utf8JsonWriter json, Vec vec)
+    static void WriteVector(Utf8JsonWriter json, Vec vec, bool toGame)
     {
+        if (toGame)
+        {
+            Write(json, vec.Ue(), round: false);
+            return;
+        }
         json.WriteStartArray();
         json.WriteNumberValue(Fmt.Round(vec.X));
         json.WriteNumberValue(Fmt.Round(vec.Y));
@@ -165,17 +171,17 @@ public static class Jsonable
         json.WriteEndArray();
     }
 
-    static void WritePose(Utf8JsonWriter json, Pose pose)
+    static void WritePose(Utf8JsonWriter json, Pose pose, bool toGame)
     {
         json.WriteStartObject();
         json.WritePropertyName("at");
-        WriteVector(json, pose.At);
+        WriteVector(json, pose.At, toGame);
         json.WritePropertyName("eye");
-        WriteVector(json, pose.Eye);
+        WriteVector(json, pose.Eye, toGame);
         json.WriteNumber("yaw", Fmt.Round(pose.Yaw, 3));
         json.WriteNumber("pitch", Fmt.Round(pose.Pitch, 3));
         json.WritePropertyName("velocity");
-        WriteVector(json, pose.Velocity);
+        WriteVector(json, pose.Velocity, toGame);
         if (pose.Ground is { } grounded)
             json.WriteBoolean("on_ground", grounded);
         else
@@ -214,7 +220,7 @@ public static class Jsonable
         }
     }
 
-    static void WriteObject(Utf8JsonWriter json, object value, int depth, bool round)
+    static void WriteObject(Utf8JsonWriter json, object value, int depth, bool round, bool toGame)
     {
         var fields = Shapes.GetOrAdd(value.GetType(), ShapeOf);
         if (fields.Length == 0)
@@ -226,7 +232,7 @@ public static class Jsonable
         foreach (var field in fields)
         {
             json.WritePropertyName(field.Name);
-            Write(json, field.Property.GetValue(value), depth + 1, round);
+            Write(json, field.Property.GetValue(value), depth + 1, round, toGame);
         }
         json.WriteEndObject();
     }
@@ -247,7 +253,8 @@ public static class Jsonable
     static string Snake(string name) =>
         name.Length == 0 || !char.IsUpper(name[0]) ? name : JsonNamingPolicy.SnakeCaseLower.ConvertName(name);
 
-    public static byte[] Encode(object? value, bool round = true) => Encode(Plain, json => Write(json, value, 0, round));
+    public static byte[] Encode(object? value, bool round = true, bool toGame = false) =>
+        Encode(Plain, json => Write(json, value, 0, round, toGame));
 
     static byte[] Encode(JsonWriterOptions options, Action<Utf8JsonWriter> write)
     {

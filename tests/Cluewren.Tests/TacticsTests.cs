@@ -12,7 +12,7 @@ public sealed class WolfLink(int wolfHealth = 30, int playerHealth = 100) : Fake
 
     public Vec WolfAt { get; set; } = new(600, 0, 100);
 
-    public int WolfHealth { get; private set; } = wolfHealth;
+    public int WolfHealth { get; set; } = wolfHealth;
 
     public int PlayerHealth { get; private set; } = playerHealth;
 
@@ -84,10 +84,10 @@ public sealed class WolfLink(int wolfHealth = 30, int playerHealth = 100) : Fake
             var (obj, verb, prop) = (Str(body, "objectPath") ?? "", Str(args, "verb"), Str(body, "propertyName"));
             if (obj.Contains("Wolf"))
             {
-                if (verb == "describe")
+                if (verb == "describe" || prop == "activeInHierarchy")
                 {
                     if (WolfHealth > 0)
-                        return D(("Name", obj), ("Class", "x"));
+                        return D(("activeInHierarchy", true));
                     throw new GameException(400, $"Object {obj} does not exist");
                 }
                 if (verb == "property")
@@ -342,6 +342,7 @@ public class TacticsTests
         {
             await Control.Run(_game, ct => Control.Shoot(_game, typo, ct: ct), 5),
             await Control.Run(_game, ct => Control.Melee(_game, typo, Key, ct: ct), 5),
+            await Control.Run(_game, ct => Control.StrikeAndRetreat(_game, typo, Key, ct: ct), 5),
         })
         {
             Assert.False(r.Ok);
@@ -374,6 +375,25 @@ public class TacticsTests
         _link.WolfAt = new Vec(100, 0, 100);
         var r = await Control.Run(_game, ct => Control.Melee(_game, Wolf, Key, alive: Alive, ct: ct), 5);
         Assert.Equal((true, "target down"), (r.Ok, r.Why));
+        _link.WolfHealth = 30;
+        r = await Control.Run(_game, ct => Control.StrikeAndRetreat(_game, Wolf, Key, recover: 0.5, alive: Alive, ct: ct), 30);
+        Assert.Equal((true, "target down"), (r.Ok, r.Why));
+    }
+
+    [Test]
+    public async Task Hit_and_run_ends_well_when_the_target_despawns_on_the_way_to_it()
+    {
+        _link.WolfAt = new Vec(1200, 0, 100);
+        ValueTask<double?> Health()
+        {
+            if (_link.Pos.X > 300)
+                (_link.WolfHealth, _link.NoTransforms) = (0, true);
+            return new ValueTask<double?>(100);
+        }
+        var r = await Control.Run(_game, ct => Control.StrikeAndRetreat(_game, Wolf, Key, health: Health,
+            alive: () => new ValueTask<bool>(true), ct: ct), 30);
+        Assert.Equal((true, "target gone"), (r.Ok, r.Why));
+        Assert.Equal(0, r.Data["strikes"]);
     }
 
     [Test]

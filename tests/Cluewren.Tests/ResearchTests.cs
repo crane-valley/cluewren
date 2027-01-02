@@ -26,6 +26,8 @@ public sealed class ArenaLink : SimLink
 
     public Dictionary<string, double> Health { get; } = new() { [Hero] = 100, [Gob1] = 30, [Gob2] = 30 };
 
+    public Dictionary<string, string> HealthNames { get; } = [];
+
     public HashSet<string> Gone { get; } = [];
 
     public double Yaw { get; set; }
@@ -184,11 +186,12 @@ public sealed class ArenaLink : SimLink
     {
         var (body, verb) = (args.GetProperty("body"), Str(args, "verb"));
         var (obj, fn) = (Str(body, "objectPath") ?? "", Str(body, "functionName"));
+        var hp = HealthNames.GetValueOrDefault(obj, "Health");
         if (verb == "describe")
         {
             if (Pos.ContainsKey(obj) && !Gone.Contains(obj))
                 return D(("Name", obj), ("Class", "x"),
-                    ("Properties", new List<object> { D(("Name", "Health"), ("Type", "float")) }), ("Functions", new List<object>()));
+                    ("Properties", new List<object> { D(("Name", hp), ("Type", "float")) }), ("Functions", new List<object>()));
             throw new GameException(400, $"Object {obj} does not exist");
         }
         if (verb == "property")
@@ -202,15 +205,17 @@ public sealed class ArenaLink : SimLink
                     Pos[obj] = new Unity().ToKit(new GameValue(value).Vector!.Value);
                     return D();
                 }
-                if (Health.ContainsKey(obj) && name == "Health" && !ReadonlyHealth)
+                if (Health.ContainsKey(obj) && name == hp && !ReadonlyHealth)
                 {
                     Health[obj] = value.GetDouble();
                     return D();
                 }
                 throw new GameException(400, $"Property {name} is read-only on object {obj}");
             }
-            if (Health.TryGetValue(obj, out var health) && name == "Health")
-                return D(("Health", health));
+            if (Health.TryGetValue(obj, out var health) && name == hp)
+                return D((hp, health));
+            if (name == "activeInHierarchy" && Pos.ContainsKey(obj) && !Gone.Contains(obj))
+                return D((name, true));
             if (obj == Hero && name == "MaxHealth")
                 return D(("MaxHealth", 100));
             throw new GameException(400, $"Property {name} does not exist on object {obj}");
@@ -491,6 +496,35 @@ public class ResearchTests
     }
 
     [Test]
+    public async Task The_players_health_has_its_usual_name_where_the_enemys_is_given()
+    {
+        _link.HealthNames[Gob1] = "EnemyHp";
+        var r = await Research.FightTrial(_game, Gob1, seconds: 6, every: 0.05, health: "EnemyHp");
+        Assert.StartsWith("killed: 3 hits", (string)r["verdict"]!);
+        Assert.Contains("the player lost 9 health", (string)r["verdict"]!);
+        Assert.Equal(100.0, _link.Health[Hero]);
+    }
+
+    [Test]
+    public async Task A_player_whose_health_cant_be_read_is_not_called_unhurt()
+    {
+        _link.HealthNames[Hero] = "Vitality";
+        var verdict = (string)(await Research.FightTrial(_game, Gob1, seconds: 6, every: 0.05, heal: false))["verdict"]!;
+        Assert.StartsWith("killed: 3 hits", verdict);
+        Assert.Contains("the player's health could not be read", verdict);
+        Assert.False(verdict.Contains("the player lost"), verdict);
+        _link.Enemy = new Enemy(Gob2, 0, 110, 0.3, 25);
+        var summary = (string)(await Research.EnemyProfile(_game, Gob2, seconds: 0.6, safeDistance: 500, heal: false))["summary"]!;
+        Assert.Contains("the player's health could not be read", summary);
+        Assert.False(summary.Contains("never attacked"), summary);
+        var link = new ArenaLink { HealthNames = { [Hero] = "Vitality" }, Enemy = new Enemy(Gob2, 0, 110, 0.3, 25) };
+        var trial = await Research.FightTrial(Looking(link), Gob1, seconds: 6, every: 0.05, playerHealth: "Vitality");
+        Assert.Contains("the player lost 9 health", (string)trial["verdict"]!);
+        var profile = await Research.EnemyProfile(Looking(link), Gob2, seconds: 0.6, safeDistance: 500, playerHealth: "Vitality");
+        Assert.Contains("never attacked", (string)profile["summary"]!);
+    }
+
+    [Test]
     public void Fight_trial_verdict_projects_the_fight()
     {
         var stance = new Dictionary<string, object?> { ["distance"] = 118L, ["height"] = 3L };
@@ -506,6 +540,9 @@ public class ResearchTests
         Assert.Contains("the player would die first, in about 3 s", words);
         Assert.Contains("the player would outlast it", Research.Verdict(With(fight, ("damage_taken", 4.0)), 0.6));
         Assert.Contains("took no damage", Research.Verdict(With(fight, ("damage_taken", 0.0)), 0.6));
+        Assert.EndsWith("rate (2 hits in 4 swings over 2 s); the player's health could not be read: name its property with playerHealth: \"<name>\"",
+            Research.Verdict(With(fight, ("damage_taken", 0.0),
+                ("health_props", new Dictionary<string, object?> { ["target"] = "Health", ["player"] = null })), 0.6));
         Assert.Contains("no health property", Research.Verdict(With(fight, ("hits", 0),
             ("health_props", new Dictionary<string, object?> { ["target"] = null, ["player"] = "Health" })), 0.6));
         Assert.StartsWith("no swing of 4 changed its health from 118 units and 3 height: out of reach",

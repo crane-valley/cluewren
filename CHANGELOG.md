@@ -130,7 +130,7 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - Unreal: `UiAct` on a slider fires its event once instead of twice. A value outside the slider's range is brought into it, and the answer says so.
 - Unreal: a run does not start while a Blueprint has compile errors, and the answer names the Blueprints. It used to fail after two minutes without a reason while the editor waited in a window.
 - Unreal: `UiAct` with `click` and an option the menu does not have is refused, as with `set`. It answered as if it had worked.
-- Unreal: the answer to `find` says when it left out matches because of its limit.
+- The answer to `find` says when it left out matches because of its limit, on every engine.
 - Errors that the game logs while its level starts over are in the episode's result, marked "while the level started over", on all three engines. They were lost, and the summary could say that no errors were logged. Unreal also reports those logged before the level is there.
 - Unreal: while no game runs, a path into the level open in the editor is answered "No game is running". It used to read and change your level.
 - Unreal: a run goes on after the Pause button has paused the editor, and `pause` says why when the game still stands.
@@ -148,6 +148,14 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - When the editor and a built game of a project are both open and another agent session plays one of them, a run takes the other. If both are taken, the message names each.
 - An episode whose sandbox could not be started is not counted.
 - `cluewren connect codex` reads a table name with escaped characters, such as `[projects."C:\\Games\\Sample"]`. It left such a `config.toml` alone and asked you to add Cluewren by hand.
+- A kit vector passed to `game.Request`, `game.Call` or `game.Set` reaches the game as `{"X", "Y", "Z"}` with its full numbers. It went out as a rounded array: `move` with a direction stood still and answered as if it had walked, and `pointer` with a point in the world was refused.
+- `FightTrial` and `EnemyProfile` say when the player's health could not be read, and take its property's name as `playerHealth`. They said that the player took no damage and that the enemy never attacked. When the name given with `health` is the enemy's alone, the player's health is looked for under the usual names.
+- `StrikeAndRetreat` ends with "target down" or "target gone" when the enemy was killed and the game removed it, and with "no such actor" when it was never there. A won fight could end as an error or with "can't close in".
+- In Unity, `game.Exists` is false for an object the game has switched off, such as a coin picked up or an enemy put back in a pool. It stayed true, so a goal built on it was never reached and the fight controllers went on against an enemy nobody sees.
+- An episode that has reached its goal keeps that result when the game then loads a screen without a player. It could end as "the player is gone".
+- A stall report says where the player stood when the observation holds the pose as `game.Batch` gives it.
+- `obs.Get` converts a number or a `GameValue` to the type asked for, and throws with the key and both types when it can't. `obs.Get<double>` of a whole number gave 0, as if the player were dead.
+- `cluewren test` and `cluewren run` name the option they refuse, and `test` says whether it is unknown, repeated or without its value.
 
 ## [0.3.4] - 2026-12-31
 

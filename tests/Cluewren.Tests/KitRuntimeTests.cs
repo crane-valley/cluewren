@@ -261,6 +261,8 @@ public class FakeLink : SimLink
         {
             if (obj.EndsWith("Crate_C_0") && Str(body, "propertyName") == "bOpened")
                 return D(("bOpened", Opened));
+            if ((obj.Contains("Crate") || obj.Contains("Hero")) && Str(body, "propertyName") == "activeInHierarchy")
+                return D(("activeInHierarchy", true));
             throw new GameException(400, "no property");
         }
         throw new GameException(400, $"no function {fn}");
@@ -1509,6 +1511,106 @@ public class KitRuntimeTests : TempTests
             Assert.Equal("no property Open", Assert.ThrowsExactly<GameException>(read).Message);
         Assert.Equal("{\"shut\":false,\"hp\":12,\"name\":\"Gate\",\"bad\":\"(unreadable: no property Open)\"}", Fmt.Json(obs));
         Assert.ThrowsExactly<GameException>(() => { Jsonable.Encode(obs, round: false); });
+    }
+
+    static GameValue Json(string text)
+    {
+        using var document = JsonDocument.Parse(text);
+        return GameValue.Of(document.RootElement);
+    }
+
+    [Test]
+    public void An_observations_value_is_converted_or_refused_with_its_type()
+    {
+        var obs = new Obs
+        {
+            ["hp"] = 80, ["part"] = 0.5, ["read"] = new Read<GameValue>(Json("12")), ["open"] = Json("true"), ["gate"] = Json("\"Gate\""),
+            ["name"] = "Gate", ["none"] = null, ["nothing"] = Json("null"), ["at"] = Json("{\"X\": 1, \"Y\": 2, \"Z\": 3}"),
+            ["box"] = Json("{\"min\": 1}"), ["id"] = Json("9007199254740993"),
+        };
+        Assert.Equal(new Vec(1, 2, 3), obs.Get<Vec>("at"));
+        Assert.Equal(80.0, obs.Get<double>("hp"));
+        Assert.Equal(80.0, obs.Get<double?>("hp"));
+        Assert.Equal(80L, obs.Get<long>("hp"));
+        Assert.Equal(9007199254740993, obs.Get<long>("id"));
+        Assert.Equal(12, obs.Get<int>("read"));
+        Assert.Equal(12f, obs.Get<float>("read"));
+        Assert.True(obs.Get<bool>("open"));
+        Assert.True(obs.Get<bool>("hp"));
+        Assert.Equal("Gate", obs.Get<string>("gate"));
+        Assert.Equal(0.0, obs.Get<double>("missing"));
+        Assert.Null(obs.Get<List<Foe>>("none"));
+        Assert.Null(obs.Get<double?>("nothing"));
+        foreach (var (read, key, held, asked) in new (Action Read, string Key, string Held, string Asked)[]
+        {
+            (() => obs.Get<double>("name"), "name", "System.String", "System.Double"),
+            (() => obs.Get<int>("part"), "part", "System.Double", "System.Int32"),
+            (() => obs.Get<double>("gate"), "gate", "Cluewren.Kit.GameValue", "System.Double"),
+            (() => obs.Get<Vec>("box"), "box", "Cluewren.Kit.GameValue", "Cluewren.Kit.Vec"),
+            (() => obs.Get<List<Foe>>("hp"), "hp", "System.Int32", "Cluewren.Kit.Foe"),
+        })
+        {
+            var error = Assert.ThrowsExactly<InvalidCastException>(read).Message;
+            Assert.True(error.Contains($"\"{key}\"") && error.Contains(held) && error.Contains(asked), error);
+        }
+    }
+
+    [Test]
+    public void A_stall_knows_the_players_place_from_a_batch_read()
+    {
+        var pose = new Pose(new Vec(1, 2, 3), new Vec(1, 2, 70), 0, 0, new Vec());
+        Assert.Equal(new Vec(1, 2, 3), Runtime.PoseAt(new Obs { ["_pose"] = new Read<Pose>(pose) }));
+        Assert.Null(Runtime.PoseAt(new Obs { ["_pose"] = new Read<Pose>(new GameException(400, "pose: no player")) }));
+    }
+
+    sealed class CreditsLink : FakeLink
+    {
+        public bool Credits { get; set; }
+
+        protected override object? Read(string op, JsonElement args) =>
+            Credits && op == "context" ? D(("world", "Credits:/"), ("character", "")) : base.Read(op, args);
+    }
+
+    sealed class LastLevel : Harness
+    {
+        readonly CreditsLink _link;
+        bool _won;
+
+        public LastLevel(CreditsLink link) => (_link, TickHz, StallSeconds) = (link, 200, 0);
+
+        public override async Task<Obs> Observe(Game game)
+        {
+            if (_link.Credits)
+                throw new GameException(400, "No player");
+            if (!_won)
+                return new Obs();
+            _link.Credits = true;
+            await Task.Delay(200);
+            return new Obs { ["won"] = true };
+        }
+
+        public override List<Option> Options(Obs obs) =>
+        [
+            new("finish", "Finish the level", async (game, _) =>
+            {
+                _won = true;
+                while (!_link.Credits)
+                    await game.Tick();
+                return new Result(true, "finished");
+            }),
+        ];
+
+        public override Status Status(Obs obs) => obs.Bool("won") ? new Status("done", "won") : new Status();
+    }
+
+    [Test]
+    public async Task A_won_episode_stays_won_when_the_game_then_has_no_player()
+    {
+        var link = new CreditsLink();
+        var res = await new Runtime(new Game(link), new LastLevel(link), Tmp("t.jsonl"), maxSeconds: 30).Run();
+        Assert.Equal(("done", "won"), (res.Status!.State, res.Status.Note));
+        Assert.Equal("status done", res.Reason);
+        Assert.Equal(1, res.Options["finish"].Get("worked"));
     }
 
     sealed class RespawnLink(double back, double stands = double.MaxValue) : FakeLink

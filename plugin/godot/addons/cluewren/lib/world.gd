@@ -169,17 +169,19 @@ func find(args: Dictionary) -> Dictionary:
 	else:
 		candidates = []
 		_walk(tree().root, candidates)
+	var truncated := false
 	for n in candidates:
-		if out.size() >= limit:
-			break
 		if not is_instance_valid(n) or is_ours(n):
 			continue
 		if cls != "" and not is_of(n, cls):
 			continue
 		if name != "" and not (name in str(n.name).to_lower()):
 			continue
+		truncated = out.size() >= limit
+		if truncated:
+			break
 		out.append(str(n.get_path()))
-	return {"objects": out}
+	return {"objects": out, "truncated": true} if truncated else {"objects": out}
 
 
 func _walk(n: Node, out: Array) -> void:

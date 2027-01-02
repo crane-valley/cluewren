@@ -863,6 +863,11 @@ public sealed partial class Runtime
                         var e = _seen.Exception?.InnerException ?? new OperationCanceledException();
                         Error("observe/status/options", e);
                         _seen = null;
+                        if (over is not null)
+                        {
+                            (status, reason) = (over, $"status {over.State}");
+                            break;
+                        }
                         var missing = false;
                         try
                         {
@@ -1241,6 +1246,8 @@ public sealed partial class Runtime
     {
         if (obs is null || !obs.TryGetValue("_pose", out var pose))
             return null;
+        if (pose is IRead read)
+            pose = read.Error is null ? read.Value : null;
         return pose switch
         {
             Pose known => known.At,

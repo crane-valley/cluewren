@@ -215,10 +215,10 @@ public sealed partial class Game
         {
             if (args is Dictionary<string, object?> map)
             {
-                Jsonable.WriteEntries(json, map, 0, round: false);
+                Jsonable.WriteEntries(json, map, 0, round: false, toGame: true);
                 return;
             }
-            using var document = JsonDocument.Parse(Jsonable.Encode(args, round: false));
+            using var document = JsonDocument.Parse(Jsonable.Encode(args, round: false, toGame: true));
             foreach (var field in document.RootElement.EnumerateObject())
                 field.WriteTo(json);
         };
@@ -578,6 +578,8 @@ public sealed partial class Game
     {
         try
         {
+            if (Engine is Unity && Unity.IsObject(obj))
+                return (await Get(obj, "activeInHierarchy", ct).ConfigureAwait(false)).Truthy;
             await Describe(obj, ct).ConfigureAwait(false);
             return true;
         }
@@ -747,7 +749,7 @@ public sealed partial class Game
     static void WriteValue(Utf8JsonWriter json, object? value)
     {
         json.WritePropertyName("value");
-        Jsonable.Write(json, value, 0, round: false);
+        Jsonable.Write(json, value, 0, round: false, toGame: true);
     }
 
     public void Press(string key, object? value = null)

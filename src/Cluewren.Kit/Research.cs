@@ -198,6 +198,10 @@ public static partial class Research
         return null;
     }
 
+    static async ValueTask<string?> PlayerHealthProp(Game game, string pawn, string? named, string? shared, CancellationToken ct) =>
+        named is not null ? await HealthProp(game, pawn, named, ct)
+        : (shared is null ? null : await HealthProp(game, pawn, shared, ct)) ?? await HealthProp(game, pawn, null, ct);
+
     static async ValueTask<string> Actor(Game game, string target, CancellationToken ct)
     {
         try
@@ -286,7 +290,7 @@ public static partial class Research
 
     public static async Task<Dictionary<string, object?>> FightTrial(Game game, string target, string key = "LeftMouseButton",
         double seconds = 20, double? reach = null, string? health = null, double every = SwingEvery, bool heal = true,
-        CancellationToken ct = default)
+        string? playerHealth = null, CancellationToken ct = default)
     {
         var within = reach is > 0 or < 0 ? reach.Value : 120;
         var clock = game.Clock;
@@ -316,7 +320,8 @@ public static partial class Research
             if (pawn.Length == 0)
                 throw new GameException(400, "no player pawn now");
             land = await Teleport(game, target, why: $"fight trial against {target}", distance: within + 200.0, ct: ct);
-            (tProp, pProp) = (await HealthProp(game, target, health, ct), await HealthProp(game, pawn, health, ct));
+            (tProp, pProp) = (await HealthProp(game, target, health, ct),
+                await PlayerHealthProp(game, pawn, playerHealth, health, ct));
             pMax = pProp is not null ? await MaxHealth(game, pawn, pProp, ct) : null;
             var first = await ReadAll();
             (tHealth, pHealth) = (first.Target, first.Player);
@@ -410,11 +415,15 @@ public static partial class Research
     static string At(Dictionary<string, object?>? stance) =>
         stance is null ? "an unread distance" : $"{stance["distance"]} units and {stance["height"]} height";
 
+    const string PlayerUnread = "the player's health could not be read: name its property with playerHealth: \"<name>\"";
+
     public static string Verdict(Dictionary<string, object?> r, double every)
     {
         var words = FightWords(r, every);
         var player = (double?[])r["player_health"]!;
         var props = (Dictionary<string, object?>)r["health_props"]!;
+        if (props["player"] is null)
+            words += $"; {PlayerUnread}";
         if (r["player_dead"] is true)
             words += "; the player died: the level must be restarted before the next measurement (run_harness restarts "
                      + "it by default)";
@@ -432,7 +441,8 @@ public static partial class Research
         var props = (Dictionary<string, object?>)r["health_props"]!;
         var closer = r["closer"] as Dictionary<string, object?>;
         if (r["killed"] is true)
-            return $"killed: {hits} hits of {swings} swings in {Fmt.G(seconds)} s; the player lost {Fmt.G(taken)} health meanwhile";
+            return $"killed: {hits} hits of {swings} swings in {Fmt.G(seconds)} s"
+                   + (props["player"] is null ? "" : $"; the player lost {Fmt.G(taken)} health meanwhile");
         if (props["target"] is null)
             return "no health property found on the target (tried Health, CurrentHealth, HP... and its described "
                    + "properties): give health=<name>, or it may keep health on a component";
@@ -463,7 +473,7 @@ public static partial class Research
                 ? $"; but the player would die first, in about {Fmt.F(toDie, 0)} s ({lost})"
                 : $"; the player would outlast it ({lost})";
         }
-        else if (taken == 0)
+        else if (taken == 0 && props["player"] is not null)
         {
             words += "; the player took no damage";
         }
@@ -502,7 +512,7 @@ public static partial class Research
     }
 
     public static async Task<Dictionary<string, object?>> EnemyProfile(Game game, string target, double seconds = 20,
-        double? safeDistance = null, bool heal = true, CancellationToken ct = default)
+        double? safeDistance = null, bool heal = true, string? playerHealth = null, CancellationToken ct = default)
     {
         var safe = safeDistance is > 0 or < 0 ? safeDistance.Value : SafeDistance;
         var samples = new List<(double T, Vec Target, Vec Me)>();
@@ -524,7 +534,7 @@ public static partial class Research
             if (pawn.Length == 0)
                 throw new GameException(400, "no player pawn now");
             await Teleport(game, target, why: $"enemy profile of {target}", distance: safe, ct: ct);
-            (tProp, pProp) = (await HealthProp(game, target, null, ct), await HealthProp(game, pawn, null, ct));
+            (tProp, pProp) = (await HealthProp(game, target, null, ct), await HealthProp(game, pawn, playerHealth, ct));
             pMax = pProp is not null ? await MaxHealth(game, pawn, pProp, ct) : null;
             var (tp0, me0, th0, ph0) = await ReadAll();
             if (!tp0.Ok)
@@ -659,6 +669,10 @@ public static partial class Research
                 words += $" every {Fmt.G(Convert.ToDouble(period))} s";
             words += $" from {r["attack_range"]} away";
             parts.Add(words);
+        }
+        else if (r.GetValueOrDefault("health_props") is Dictionary<string, object?> props && props["player"] is null)
+        {
+            parts.Add($"no telling whether it attacked (nearest {r["min_distance"]}), as {PlayerUnread}");
         }
         else
         {

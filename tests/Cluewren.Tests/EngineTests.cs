@@ -81,6 +81,9 @@ public sealed class OpLink : SimLink
                             return D(("Name", obj), ("Class", "GameObject"));
                         throw new GameException(400, $"Object {obj} does not exist");
                     }
+                    if (Str(body, "propertyName") == "activeInHierarchy")
+                        return _things.ContainsKey(obj!) ? D(("activeInHierarchy", true))
+                            : throw new GameException(400, $"Object {obj} does not exist");
                     if (Str(args, "verb") == "property" && Str(body, "propertyName") == "position")
                         return D(("position", D(("x", 2.0), ("y", 1.0), ("z", 5.0))));
                     break;
@@ -124,6 +127,35 @@ public sealed class OpLink : SimLink
             Yaw = Geom.Wrap(Yaw + 0.1 * Num(args, "value"));
         else if (key == "MouseY")
             Pitch = Math.Max(-89, Math.Min(89, Pitch + 0.1 * Num(args, "value")));
+    }
+}
+
+public sealed class SentLink : SimLink
+{
+    public string Sent { get; private set; } = "";
+
+    protected override object? Answer(string op, JsonElement args)
+    {
+        Sent = args.GetRawText();
+        return new Dictionary<string, object?>();
+    }
+}
+
+public sealed class PresenceLink(string engine) : SimLink, IGameLink
+{
+    public string Engine => engine;
+
+    public int Asked { get; private set; }
+
+    protected override object? Answer(string op, JsonElement args)
+    {
+        Asked++;
+        var path = Str(args.GetProperty("body"), "objectPath")!;
+        if (path.Contains("Gone"))
+            throw new GameException(400, $"Object {path} does not exist");
+        return Str(args, "verb") == "describe"
+            ? new Dictionary<string, object?> { ["Name"] = path }
+            : new Dictionary<string, object?> { ["activeInHierarchy"] = !path.Contains("Off") };
     }
 }
 
@@ -282,6 +314,43 @@ public class EngineTests : TempTests
         var (x, y, z) = (Engine.ToKit(new Vec(1)), Engine.ToKit(new Vec(0, 1)), Engine.ToKit(new Vec(0, 0, 1)));
         var det = x.X * (y.Y * z.Z - y.Z * z.Y) - x.Y * (y.X * z.Z - y.Z * z.X) + x.Z * (y.X * z.Y - y.Y * z.X);
         Assert.True(det > 0);
+    }
+
+    [Test]
+    public async Task A_vector_goes_to_the_game_as_an_object_of_its_full_numbers()
+    {
+        var link = new SentLink();
+        var game = new Game(link);
+        var to = new Vec(0.866, 0.5, -7.25);
+        const string sent = """{"X":0.866,"Y":0.5,"Z":-7.25}""";
+        await game.Request("move", new Dictionary<string, object?> { ["direction"] = to, ["seconds"] = 1.5 });
+        Assert.Equal("{\"direction\":" + sent + ",\"seconds\":1.5}", link.Sent);
+        await game.Request("pointer", new { world = to });
+        Assert.Equal("{\"world\":" + sent + "}", link.Sent);
+        await game.Call("Level/Lamp", "SetPath", new { points = new[] { to }, last = new Read<Vec>(to), at = new { to } });
+        Assert.Contains("{\"points\":[" + sent + "],\"last\":" + sent + ",\"at\":{\"to\":" + sent + "}}", link.Sent);
+        game.Press("Player/Move", to);
+        Assert.Contains("\"value\":" + sent, link.Sent);
+        Assert.EndsWith("\"points\":[[1,0,-7]],\"last\":[1,0,-7],\"at\":{\"to\":[1,0,-7]}}}]",
+            System.Text.Encoding.UTF8.GetString(Jsonable.Encode(game.Writes, round: false)));
+    }
+
+    [Test]
+    [Arguments("unity", "Main:/Coin", true)]
+    [Arguments("unity", "Main:/CoinOff", false)]
+    [Arguments("unity", @"Main:/Off\|1", false)]
+    [Arguments("unity", "Main:/CoinGone", false)]
+    [Arguments("unity", "Main:/CoinOff|Coin", true)]
+    [Arguments("unity", "Main:/Coin|Gone", false)]
+    [Arguments("unity", "type:Game.TurnOff", true)]
+    [Arguments("unity", "asset:CoinOff#12", true)]
+    [Arguments("unreal", "/Game/M.M:PersistentLevel.CoinOff", true)]
+    [Arguments("godot", "/root/Main/CoinOff", true)]
+    public async Task An_object_that_unity_switched_off_is_gone(string engine, string path, bool there)
+    {
+        var link = new PresenceLink(engine);
+        Assert.Equal(there, await new Game(link).Exists(path));
+        Assert.Equal(1, link.Asked);
     }
 
     [Test]

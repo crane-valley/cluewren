@@ -1157,7 +1157,7 @@ public static partial class Control
 
         async ValueTask<Result?> Over()
         {
-            if (!await alive())
+            if (!await Lives(game, target, alive, ct))
                 return Done(true, "target down");
             if (hp is <= 0)
                 return Done(false, "player dead");
@@ -1200,9 +1200,11 @@ public static partial class Control
         async ValueTask<bool> Stop()
         {
             await Landed();
-            return !await alive() || await TookHit();
+            return !await Lives(game, target, alive, ct) || await TookHit();
         }
 
+        if (await NeverThere(game, target, "strikes", ct) is { } never)
+            return Done(false, never.Why);
         while (true)
         {
             var over = await Over();
@@ -1221,7 +1223,8 @@ public static partial class Control
                 entry["hit"] = hit;
                 entry["walk"] = walked.Why;
                 game.Log("tactic", entry);
-                return Done(false, $"can't close in: {walked.Why}");
+                return await Despawned(game, target, ct) ? Done(true, "target gone")
+                    : Done(false, $"can't close in: {walked.Why}");
             }
             if (walked is not null)
             {
@@ -1241,7 +1244,7 @@ public static partial class Control
             }
             var away = await KeepAway(game, target, distance: distance, timeout: Math.Min(6.0, Left()), runKey: runKey, ct: ct);
             await TookHit();
-            if (await alive() && hp is not <= 0)
+            if (await Lives(game, target, alive, ct) && hp is not <= 0)
             {
                 await Wait(game, Math.Min(recover, Left()), ct);
                 await TookHit();

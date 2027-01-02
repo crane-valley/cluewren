@@ -41,6 +41,10 @@ public sealed class Unity : Engine
         return UnescapedSplit(obj, '/')[^1];
     }
 
+    internal static bool IsObject(string path) =>
+        !path.StartsWith("type:", StringComparison.Ordinal) && !path.StartsWith("asset:", StringComparison.Ordinal)
+        && UnescapedSplit(path, '|').Count == 1;
+
     static List<string> UnescapedSplit(string text, char separator)
     {
         var parts = new List<string>();

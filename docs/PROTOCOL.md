@@ -350,7 +350,7 @@ ui_act     (harness)  {id, action: click|right_click|double_click|set|drag, to?,
 detectors             {enabled?, thresholds...} -> {}
 record                {action: start|stop, fps?, max_dim?, quality?} -> {recording, width, height} or {frames}
 capture               {max_dim?, quality?} -> {width, height, t, jpeg}
-find       (harness)  {class?, name?, limit?, things?, inactive? (Unity)} -> {objects[]}
+find       (harness)  {class?, name?, limit?, things?, inactive? (Unity)} -> {objects[], truncated?}
 transforms (harness)  {objects[]} -> {objects{path: {location, rotation, velocity, center, extent} or null}}
 pose       (harness)  {} -> the player's position, eye, rotation, velocity, on-ground state
 movement   (harness)  {} -> the character's movement numbers (walk speed, jump height, gravity, capsule, ...)
@@ -374,8 +374,8 @@ A `ui_act` set takes, by the element's kind: slider, `value` (a number); checkbo
 none of them, or one that can't be read, it is answered 400 and the element stays as it is. An Unreal slider takes a value
 outside its range as the nearest end of the range and answers {value, note}: the value set, and a sentence that says so.
 
-Unreal adds `truncated: true` to the answer of `find` when more objects match than `limit`. In the editor its `name`
-matches an actor's label in the Outliner as well as the object's name.
+The answer of `find` has `truncated: true` when more objects match than `limit` (10000 when none is given, 1000 in Godot).
+In the Unreal editor `name` matches an actor's label in the Outliner as well as the object's name.
 
 Unreal and Unity give a text_input's `text` in `ui`, and leave it out for a password field. Unreal's `screen` has the text of
 every other field.

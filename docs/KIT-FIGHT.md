@@ -22,13 +22,17 @@ A probe of a fight is a few shots or swings, enough to read the damage per hit: 
   damage_per_hit, target_health, player_health, damage_taken, killed, player_dead, stance (distance, height: the target's
   box bottom above the player's feet), closer, healed, verdict... Tells, before the harness is written, whether the fight
   can be won and how long it takes (`health: "Prop"` names the health property when Health/CurrentHealth/HP aren't the
-  game's). heal: true writes the player's health back to what it was (reported), so the next measurement doesn't start
-  hurt; a player the trial killed stays dead (player_dead: restart the level).
+  game's; a player without it is read by those usual names, and `playerHealth: "Prop"` names the player's own. When the
+  player's health can't be read, the verdict says so instead of what the player lost). heal: true writes the player's
+  health back to what it was (reported), so the next measurement doesn't start hurt; a player the trial killed stays dead
+  (player_dead: restart the level).
 - `await EnemyProfile(game, target, seconds: 20, safeDistance: null)`: a measurement without a fight: the player watches the
   target from 1200 away (teleported there) for `seconds` -> a dictionary with comes (whether it came at the player),
   approach_speed, speed, player_speed, attack_range (the distance at the first drop of the player's health), attack_period,
   damage_per_hit, regen_per_s (its health rising on its own; after damage: run FightTrial first), summary... The player is
-  kept alive (under 40% health it is teleported back) and healed afterwards.
+  kept alive (under 40% health it is teleported back) and healed afterwards. When the player's health can't be read, the
+  summary says so, the enemy's attacks aren't measured and the player isn't teleported back: name its property with
+  `playerHealth:`.
 
 ## Controllers for a fight
 
@@ -50,7 +54,7 @@ A probe of a fight is a few shots or swings, enough to read the damage per hit: 
   measure it in the code, don't guess) before closing in again, until alive() is false. `health` (a
   `Func<ValueTask<double?>>`: the player's) backs off at once when it drops mid-approach and ends with "player dead" at 0.
   `.Data`: strikes, approaches, seconds, damage (taken), hits (that lowered the target's Health); each approach is in the
-  trace ("tactic").
+  trace ("tactic"). Fails like `Shoot` with "no such actor".
 - `AimAndStrike(game, target, key, strikes: 1, cooldown: 0.5)`: look at the target and press `key` `strikes` times:
   one volley, for tactics of your own that choose when to be in reach.
 
