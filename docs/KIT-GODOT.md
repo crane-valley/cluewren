@@ -41,7 +41,7 @@ won't turn.
 Scenes. `game.Restart()` reopens the scene the game started in; `game.Restart(map: "res://scenes/level.tscn")`, the
 path without res://, or the scene file's name, opens another. Autoloads keep their variables across a restart in a
 running game, as across a game's own scene change: read or reset what the verification needs. In the editor,
-`game.Request("session", new { action = "restart", fresh = true })` starts a new game process with the files on disk as
+`game.Request("session", new { action = "restart", fresh = true }, timeout: 90)` starts a new game process with the files on disk as
 they are then (a plain restart can keep the scripts the running game has loaded), autoloads too; in a
 build it puts the autoloads' script variables back to their first values without running their `_ready` again. Game
 time starts at 0 in each scene.

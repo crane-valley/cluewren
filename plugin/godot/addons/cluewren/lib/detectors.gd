@@ -124,8 +124,8 @@ func tick(emit: Callable, t: float, real_dt: float, paused: bool) -> void:
 			_falling += real_dt * Engine.time_scale
 		else:
 			_falling = 0.0
-		# Without gravity a walk down the screen keeps the speed it set out with; a fall, capped or not, gathers it.
-		if _falling > config.long_fall_seconds and down < _first_down * 2.0:
+		# A walk down the screen of a 2D game keeps the speed it set out with; a fall, capped or not, gathers it.
+		if p is CharacterBody2D and _falling > config.long_fall_seconds and down < _first_down * 2.0:
 			_falling = 0.0
 		if _falling > config.long_fall_seconds:
 			_falling = -1e9  # once per fall

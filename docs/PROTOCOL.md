@@ -360,8 +360,8 @@ movement   (harness)  {} -> the character's movement numbers (walk speed, jump h
 shown. The brain puts it in the briefing and after each episode's summary. Godot sends it for a C# project played from the
 editor: the engine gives an exception of C# code to the editor's debugger alone.
 
-`velocity` in `transforms` and `pose` is null when the engine knows none (Godot, for anything but a CharacterBody or a
-RigidBody), and `on_ground` is null for a body that can't tell.
+`velocity` in `transforms`, `pose` and the body of `view` is null when the engine knows none (Godot, for anything but a
+CharacterBody or a RigidBody), and `on_ground` is null for a body that can't tell.
 
 A `key` is an Unreal FKey name on every engine, or a name the engine or an input action of the game has (Unity, Godot).
 One that is none of these is looked up without the spaces around it, in any case, and by other common names: Space,

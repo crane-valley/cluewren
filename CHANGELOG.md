@@ -79,8 +79,8 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - Godot: a game goes on when the agent's session ends, when you press Disconnect or when you turn the plugin off. It stayed paused. A pause the game made itself is left alone.
 - Godot: the briefing, the project summary and the levels name the main scene and the autoloads by their `res://` paths instead of `uid://`.
 - Godot: the editor no longer stays at 10 frames a second after a run that began while another window was in front.
-- Godot: a body in the Floating motion mode is no longer reported as falling, and `on_ground` and `falling` are null for it. Walking down the screen at a steady speed is no long fall either.
-- Godot: the velocity of something that is no CharacterBody or RigidBody is null in `transforms` instead of zero. `View` in a 2D game lists bodies drawn by a ColorRect or TextureRect, and names tiles, custom drawing and GridMaps as left out.
+- Godot: a body in the Floating motion mode is no longer reported as falling, and `on_ground` and `falling` are null for it. In a 2D game, walking down the screen at a steady speed is no long fall either.
+- Godot: the velocity of something that is no CharacterBody or RigidBody is null in `transforms` instead of zero. `View` in a 2D game lists bodies drawn by a ColorRect or TextureRect. It names what it leaves out: tiles and custom drawing in 2D, GridMaps in 3D.
 - Godot: an answer too large to send, over 7 MiB from the editor and 16 MiB from a built game, is an error that gives the size and says to read a part of it. It was lost, and the call waited 30 seconds.
 - Godot: `move` no longer presses an action that needs Ctrl, Shift or Alt as well, and presses the key itself when several actions are bound to it.
 - Godot: in a 2D game `game.ToKit`, `game.ToNative` and `Research.Teleport` convert a position with x and y only. They took it for a 3D one, and a teleported player landed elsewhere.

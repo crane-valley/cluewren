@@ -388,6 +388,9 @@ func _play_anew(id, scene: String, then: Callable) -> void:
 			state.scan_until = now + SCAN_SECONDS
 		if now < state.scan_until and not _scanned(state):
 			return false
+		if _is_playing_scene():
+			then.call()
+			return true
 		if _plays(id, scene):
 			_started_by_run = true
 			_last_played = scene
@@ -473,7 +476,9 @@ func _session(id, args: Dictionary, text: String) -> void:
 			if not _game_ready and not _is_playing_scene():
 				_play_anew(id, scene, func() -> void: _wait_ready(id, scene, text))
 				return
-			var changed := Export.changed_since(_played_since_unix)
+			# A file's time is in whole seconds: one saved in the second of the start counts only where playing again costs no
+			# progress, as the editor itself saves files right before it plays.
+			var changed := Export.changed_since(floorf(_played_since_unix) - 1.0 if _started_by_run else _played_since_unix)
 			if changed.is_empty():
 				_wait_ready(id, scene, text)
 				return
@@ -488,7 +493,7 @@ func _session(id, args: Dictionary, text: String) -> void:
 				return
 			var kept := ["%s changed after the user had started this game from the editor, so it may still play the old version." % what,
 				"It was not started again, because that ends the user's progress in it. To play what is on disk, call "
-				+ "game.Request(\"session\", new { action = \"restart\", fresh = true })."]
+				+ "game.Request(\"session\", new { action = \"restart\", fresh = true }, timeout: 90)."]
 			_wait_ready(id, scene, _with_notes(id, args, kept), kept)
 		"stop":
 			if not EditorInterface.is_playing_scene():

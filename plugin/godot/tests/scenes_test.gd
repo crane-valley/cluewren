@@ -203,10 +203,20 @@ static func _editor_scans(test) -> void:
 		and editor.playing)
 	editor._pending.clear()
 	editor.files.busy = false
+	editor.playing = false
+	editor.launched = ""
+	editor._started_by_run = false
+	editor._session(4, {"action": "start"}, "")
+	tick = editor._pending.pop_back().tick
+	editor.playing = true
+	editor.files.busy = false
+	test.expect("scan", "a game the user starts meanwhile is theirs", tick.call(editor._now()) and editor.launched == ""
+		and not editor._started_by_run)
+	editor._pending.clear()
 	editor._game_ready = true
 	editor._session(3, {"action": "restart", "map": "cluewren_scene_map_binary", "fresh": true}, "")
 	tick = editor._pending.pop_back().tick
-	test.expect("scan", "a fresh restart stops the game and scans too", editor.stops == 1 and editor.files.scans == 3
+	test.expect("scan", "a fresh restart stops the game and scans too", editor.stops == 1 and editor.files.scans == 4
 		and not tick.call(editor._now()) and not editor.playing)
 	editor.files.busy = false
 	test.expect("scan", "then plays the scene", tick.call(editor._now()) and editor.playing and editor.launched == BINARY)
@@ -227,6 +237,23 @@ static func _editor_plays_changed_files(test) -> void:
 	var tick: Callable = editor._pending.pop_back().tick
 	test.expect("changed", "a game newer than the project's files is kept", tick.call(editor._now()) and editor.stops == 0
 		and editor.answer == {"running": true})
+	var newest := 0
+	for path in Export.changed_since(1.0):
+		newest = maxi(newest, FileAccess.get_modified_time(path))
+	editor._played_since_unix = newest + 0.2
+	editor._started_by_run = false
+	editor._session(5, {"action": "start"}, "")
+	tick = editor._pending.pop_back().tick
+	test.expect("changed", "a file saved in the second the user started the game is not said to be newer", tick.call(editor._now())
+		and editor.answer == {"running": true})
+	editor._started_by_run = true
+	editor._session(6, {"action": "start"}, "")
+	test.expect("changed", "a run's game is started again for it", editor.stops == 1)
+	editor._pending.clear()
+	editor._game_ready = true
+	editor.playing = true
+	editor.stops = 0
+	editor._started_by_run = true
 	editor._played_since_unix = 1.0
 	editor._session(2, {"action": "start"}, "")
 	test.expect("changed", "one a run started before they changed is started again in its scene", editor.stops == 1

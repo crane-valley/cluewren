@@ -424,10 +424,7 @@ func view2d(args: Dictionary) -> Array:
 		out.resize(max_count)
 	var body := {}
 	if p is Node2D:
-		body = {"velocity": World.velocity_of(p), "crouched": false}
-		if p is CharacterBody2D:
-			body.on_ground = World.on_ground(p)
-			body.falling = World.falling(p)
+		body = {"velocity": World.velocity_of(p), "crouched": false, "on_ground": World.on_ground(p), "falling": World.falling(p)}
 	var result := {"visible": out, "camera": {"location": Frame.kit2d(world_rect.get_center()), "yaw": 0.0, "pitch": 0.0, "fov": null},
 		"effects_play": DisplayServer.get_name() != "headless", "body": body, "omitted": OMITTED + ["sonar", "tiles", "custom_drawing", "controls_without_a_body"]}
 	if typeof(only) == TYPE_ARRAY:

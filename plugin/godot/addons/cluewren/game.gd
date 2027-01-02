@@ -246,7 +246,7 @@ func respond(id, result) -> void:
 	if text.length() * 4 > limit:
 		var size := text.to_utf8_buffer().size()
 		if size > limit:
-			respond_error(id, "The answer is %.1f MiB and at most %d MiB can be sent: read a part of it" % [size / 1048576.0, limit >> 20], 413)
+			respond_error(id, "The answer is %.1f MiB and at most %d MiB can be sent: read a part of it" % [ceilf(size / 104857.6) / 10.0, limit >> 20], 413)
 			return
 	send_answer(id, true, text)
 

@@ -154,14 +154,17 @@ static func numbers(test, body: CharacterBody3D) -> void:
 	game.free()
 
 
-static func _fell(game: Game, body: CharacterBody3D, speeds: Array) -> bool:
+static func _fell(game: Game, body: Node, speeds: Array) -> bool:
 	var fell := [false]
 	var emit := func(e: Dictionary) -> void:
 		if e.kind == "finding" and e.finding.detector == "long_fall":
 			fell[0] = true
 	game.detectors.begin_session(false)
 	for speed in speeds:
-		body.velocity = Vector3(0, -speed, 0)
+		if body is CharacterBody3D:
+			body.velocity = Vector3(0, -speed, 0)
+		else:
+			body.velocity = Vector2(0, speed)
 		game.detectors.tick(emit, 0.0, 3.0, false)
 	return fell[0]
 
@@ -170,7 +173,7 @@ static func falls(test, body: CharacterBody3D) -> void:
 	var game := _game(test)
 	_fell(game, body, [0.0])
 	test.expect("falls", "a fall at its terminal speed is a finding", _fell(game, body, [0.2, 50.0, 50.0, 50.0]))
-	test.expect("falls", "a steady walk down the screen is none", not _fell(game, body, [5.0, 5.0, 5.0, 5.0]))
+	test.expect("falls", "so is one first seen at that speed", _fell(game, body, [50.0, 50.0, 50.0, 50.0]))
 	var grounded = _ask(game, "pose")[0].result.get("on_ground", "missing")
 	test.expect("falls", "a body in the air is not on the ground", typeof(grounded) == TYPE_BOOL and not grounded, grounded)
 	body.motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
@@ -693,6 +696,10 @@ static func panels_in_view(test) -> void:
 	var seen: Dictionary = _ask(game, "view")[0].result
 	test.expect("view", "a body drawn by panels is listed once, and a panel without a body isn't",
 		seen.visible.map(func(thing): return thing.name) == ["Enemy"], seen.visible)
+	var player: Node = scene.get_node("Player")
+	_fell(game, player, [0.0])
+	test.expect("falls", "a steady walk down the screen of a 2D game is none", not _fell(game, player, [5.0, 5.0, 5.0, 5.0]))
+	test.expect("falls", "a fall in a 2D game is one", _fell(game, player, [0.2, 50.0, 50.0, 50.0]))
 	test.expect("view", "what a 2D view doesn't list is named", "tiles" in seen.omitted and "custom_drawing" in seen.omitted, seen.omitted)
 	game.free()
 	test.current_scene = null
