@@ -401,6 +401,10 @@ namespace Cluewren
             var e = last.FirstOrDefault(x => x.Id == id);
             if (e == null) return $"no element {id} on screen";
             if (!e.Enabled) return $"{id} is disabled";
+#if CLUEWREN_UGUI
+            var toId = Json.Str(args, "to");
+            if (action == "drag" && e.Target is Selectable && DropOn(toId, out _) is { Length: > 0 } refused) return refused;
+#endif
             var unreached = Reach(e);
             if (unreached.Length > 0) return unreached;
             var text = Given(args, "text", "value");
@@ -464,10 +468,8 @@ namespace Cluewren
                         return $"{id} takes no value";
                     case "drag":
                     {
-                        var toId = Json.Str(args, "to");
-                        var to = last.FirstOrDefault(x => x.Id == toId);
-                        if (to == null || !(to.Target is Component target) || !ScreenText.OnScreen(target, out _)) return $"no element {toId} on screen to drop on";
-                        return Drag(go, id, target.gameObject, toId);
+                        var moved = DropOn(toId, out var onto);
+                        return moved.Length > 0 ? moved : Drag(go, id, onto.gameObject, toId);
                     }
                 }
                 return $"unknown action {action}";
@@ -536,30 +538,45 @@ namespace Cluewren
 #if CLUEWREN_UGUI
             if (e.Target is Selectable s)
             {
-                foreach (var list in s.GetComponentsInParent<ScrollRect>())
-                {
-                    if (!list.isActiveAndEnabled || list.content == null || !s.transform.IsChildOf(list.content)) continue;
-                    ScrollTo(list, (RectTransform)s.transform);
-                    listed = true;
-                }
+                var lists = s.GetComponentsInParent<ScrollRect>()
+                    .Where(l => l.isActiveAndEnabled && l.content != null && s.transform.IsChildOf(l.content)).ToList();
+                listed = Show(lists, l => ScreenText.OnScreen(l, out _), (l, inner) => ScrollTo(l, (RectTransform)(inner != null ? inner : (Component)s).transform));
                 if (ScreenText.OnScreen(s, out _)) return "";
             }
 #endif
 #if CLUEWREN_UITK
             if (e.Target is UIE.VisualElement ve)
             {
+                var lists = new List<UIE.ScrollView>();
                 for (var v = ve.parent; v != null; v = v.parent)
-                {
-                    if (!(v is UIE.ScrollView list) || !list.contentContainer.Contains(ve)) continue;
-                    list.ScrollTo(ve);
-                    listed = true;
-                }
+                    if (v is UIE.ScrollView list && list.contentContainer.Contains(ve)) lists.Add(list);
+                listed = Show(lists, ScreenText.OnScreen, (l, inner) => l.ScrollTo(inner ?? ve));
                 if (ScreenText.OnScreen(ve)) return "";
             }
 #endif
-            return listed ? $"{e.Id} is off the screen, and its list doesn't scroll to it"
-                : $"{e.Id} is off the screen, where a player can't reach it: open the menu or panel it is on first";
+            return listed ? $"{e.Id} is off the screen, and its list doesn't scroll to it" : OffScreen(e.Id);
         }
+
+        static string OffScreen(string id) => $"{id} is off the screen, where a player can't reach it: open the menu or panel it is on first";
+
+        static bool Show<T>(List<T> innermostFirst, Func<T, bool> onScreen, Action<T, T> scrollTo) where T : class
+        {
+            for (var at = innermostFirst.Count - 1; at >= 0; --at)
+            {
+                if (!onScreen(innermostFirst[at])) return false;
+                var inner = at > 0 ? innermostFirst[at - 1] : null;
+                for (var outer = at; outer < innermostFirst.Count; ++outer) scrollTo(innermostFirst[outer], inner);
+            }
+            return innermostFirst.Count > 0;
+        }
+
+#if CLUEWREN_UGUI
+        static string DropOn(string id, out Component target)
+        {
+            target = last.FirstOrDefault(x => x.Id == id)?.Target as Component;
+            return target == null ? $"no element {id} on screen to drop on" : ScreenText.OnScreen(target, out _) ? "" : OffScreen(id);
+        }
+#endif
 
         static string Given(Dictionary<string, object> args, params string[] keys)
         {

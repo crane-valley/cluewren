@@ -248,6 +248,18 @@ namespace Cluewren.Tests
         }
 
         [Test]
+        public void ToJsonKeepsATextKeyThatReadsAsATypeAndTheRoomForThePairsOfKeysThatReadTheSame()
+        {
+            var named = Reflect.ToJson(new Dictionary<string, int> { ["System.String"] = 1, ["Gold"] = 2 }, 0);
+            Assert.AreEqual(new Dictionary<string, object> { ["System.String"] = 1.0, ["Gold"] = 2.0 }, named);
+            var rows = Enumerable.Range(0, 900).ToDictionary(n => (object)n, n => new int[100]);
+            rows["0"] = new int[100];
+            var pairs = (List<object>)Reflect.ToJson(rows, 0);
+            Assert.AreEqual(901, pairs.Count, Json.Write(pairs.Last()));
+            Assert.AreEqual(100, Json.List((Dictionary<string, object>)pairs.Last(), "value").Count);
+        }
+
+        [Test]
         public void ToJsonTellsTheTrueCountOfALongList()
         {
             var numbers = Enumerable.Range(0, 1500).ToList();

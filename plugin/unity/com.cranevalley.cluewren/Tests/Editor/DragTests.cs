@@ -154,6 +154,111 @@ namespace Cluewren.Tests
             }, found, string.Join(" | ", found));
         }
 
+        static ScrollRect ListOf(Transform parent, string name, float x, float y)
+        {
+            var view = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(RectMask2D), typeof(ScrollRect));
+            view.transform.SetParent(parent, false);
+            ((RectTransform)view.transform).sizeDelta = new Vector2(200, 200);
+            ((RectTransform)view.transform).anchoredPosition = new Vector2(x, y);
+            var content = (RectTransform)new GameObject("Content", typeof(RectTransform)).transform;
+            content.SetParent(view.transform, false);
+            content.anchorMin = content.anchorMax = content.pivot = new Vector2(0.5f, 1);
+            content.sizeDelta = new Vector2(200, 2000);
+            view.GetComponent<ScrollRect>().content = content;
+            return view.GetComponent<ScrollRect>();
+        }
+
+        static void Below(ScrollRect list, string name) =>
+            ((RectTransform)Element<Button>(list.content, name, 0).transform).anchoredPosition = new Vector2(0, -950);
+
+        [UnityTest]
+        public IEnumerator AListIsScrolledOnlyWhereAPlayerSeesItAndNotForADragThatHasNoTarget()
+        {
+            yield return new EnterPlayMode();
+            var sent = new List<string>();
+            var client = new PlaytestClient(new Playing()) { TestWire = sent.Add };
+            var found = new List<string>();
+            try
+            {
+                client.TestConnected(true);
+                new GameObject("ListEvents", typeof(EventSystem));
+                var canvas = new GameObject("Menu", typeof(Canvas), typeof(GraphicRaycaster));
+                canvas.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
+                var closed = ListOf(canvas.transform, "Closed", 5000, 0);
+                var open = ListOf(canvas.transform, "Open", 0, 0);
+                var nested = ListOf(open.content, "Nested", 0, -500);
+                Below(closed, "Shut");
+                Below(open, "Item");
+                Below(nested, "Deep");
+                Element<Selectable>(canvas.transform, "Parked", 5000);
+                for (var i = 0; i < 3; ++i) yield return null;
+
+                string Scrolled() => string.Join(", ", new[] { closed, open, nested }.Where(l => l.content.anchoredPosition != Vector2.zero).Select(l => l.name));
+                string Dragged(string to) => Json.Str(Drag(client, sent, "Menu.Item", to), "error");
+                found.Add(Click(client, sent, "Menu.Shut"));
+                found.Add(Dragged("Menu.Parked"));
+                found.Add(Dragged("Menu.Gone"));
+                found.Add(Scrolled());
+                found.Add(Click(client, sent, "Menu.Deep"));
+                found.Add(Ids(client, sent));
+                found.Add(Scrolled());
+            }
+            finally
+            {
+                client.Shutdown();
+            }
+            yield return new ExitPlayMode();
+            const string off = " is off the screen, where a player can't reach it: open the menu or panel it is on first";
+            Assert.AreEqual(new[]
+            {
+                "Menu.Shut" + off, "Menu.Parked" + off, "no element Menu.Gone on screen to drop on", "", "clicked", "Menu.Deep", "Open, Nested",
+            }, found, string.Join(" | ", found));
+        }
+
+        [UnityTest]
+        public IEnumerator AClickScrollsAListOfUiToolkitInTheFrameInWhichItsPanelChanged()
+        {
+            yield return new EnterPlayMode();
+            var sent = new List<string>();
+            var client = new PlaytestClient(new Playing()) { TestWire = sent.Add };
+            var found = new List<string>();
+            try
+            {
+                client.TestConnected(true);
+                var screen = new GameObject("Shop").AddComponent<UnityEngine.UIElements.UIDocument>();
+                screen.panelSettings = ScriptableObject.CreateInstance<UnityEngine.UIElements.PanelSettings>();
+                var gold = new UnityEngine.UIElements.Label("1");
+                screen.rootVisualElement.Add(gold);
+                var list = new UnityEngine.UIElements.ScrollView();
+                list.style.width = 200;
+                list.style.height = 200;
+                screen.rootVisualElement.Add(list);
+                var clicks = 0;
+                foreach (var n in Enumerable.Range(0, 20))
+                {
+                    var row = new UnityEngine.UIElements.Button { name = "Row" + n };
+                    row.style.height = 50;
+                    row.style.flexShrink = 0;
+                    row.RegisterCallback<UnityEngine.UIElements.ClickEvent>(_ => ++clicks);
+                    list.Add(row);
+                }
+                for (var i = 0; i < 5; ++i) yield return null;
+
+                found.Add(Ids(client, sent).Contains("Shop.Row15") ? "shown" : "scrolled out");
+                gold.text = "2";
+                found.Add(Click(client, sent, "Shop.Row15"));
+                found.Add(Ids(client, sent).Contains("Shop.Row15") ? "shown" : "scrolled out");
+                yield return null;
+                found.Add(clicks.ToString());
+            }
+            finally
+            {
+                client.Shutdown();
+            }
+            yield return new ExitPlayMode();
+            Assert.AreEqual(new[] { "scrolled out", "clicked", "shown", "1" }, found, string.Join(" | ", found));
+        }
+
         [UnityTest]
         public IEnumerator TextsAreReadWithoutTheirMarkupAndAPasswordIsNotTold()
         {

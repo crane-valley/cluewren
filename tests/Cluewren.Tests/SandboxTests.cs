@@ -390,21 +390,25 @@ public sealed class SandboxTests : IDisposable
     public async Task An_error_logged_before_the_first_episode_is_in_its_result_and_in_no_later_one(bool restart)
     {
         await using var host = Host(new CannedJev("walk"), before: HostOptions.HoldBefore(_game));
-        _game.Raise(new Dictionary<string, object?>
+        void Log(string message) => _game.Raise(new Dictionary<string, object?>
         {
-            ["kind"] = "log", ["t"] = 0.0, ["verbosity"] = "Error", ["category"] = "Exception", ["message"] = "No settings asset",
+            ["kind"] = "log", ["t"] = 0.0, ["verbosity"] = "Error", ["category"] = "Exception", ["message"] = message,
         });
+        Log("No settings asset");
         var harness = Path.Combine(_root, "run", "harness.cs");
         await File.WriteAllTextAsync(harness, "class Broken : Harness { public Broken() => throw new InvalidOperationException(\"not ready\"); }");
         Assert.False((await host.RunHarnessAsync(10, restart)).Played);
+        Log("No save slot");
         await File.WriteAllTextAsync(harness, TwoChoices);
         var first = await host.RunHarnessAsync(10, restart);
         Assert.True(first.Played, first.Text);
         Assert.Contains("x1 before the first episode game_log: [Error] Exception: No settings asset", first.Summary);
+        Assert.Contains("x1 before the first episode game_log: [Error] Exception: No save slot", first.Summary);
         Assert.DoesNotContainSubstring("no errors logged", first.Summary);
         var second = await host.RunHarnessAsync(10, restart);
         Assert.True(second.Played, second.Text);
         Assert.DoesNotContainSubstring("No settings asset", second.Summary);
+        Assert.DoesNotContainSubstring("No save slot", second.Summary);
     }
 
     [Test]

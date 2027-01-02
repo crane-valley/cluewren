@@ -1056,6 +1056,20 @@ namespace Cluewren
             return Counted(pairs, dict.Count);
         }
 
+        static List<string> KeyNames(IDictionary dict, Answer answer)
+        {
+            var names = new List<string>();
+            var taken = new HashSet<string>();
+            foreach (DictionaryEntry e in dict)
+            {
+                if (names.Count >= Math.Min(MaxItems, answer.Left)) break;
+                var name = e.Key is Object o ? Paths.OfObject(o) : Convert.ToString(e.Key, CultureInfo.InvariantCulture) ?? "";
+                if (!taken.Add(name) || !(e.Key is string) && name == e.Key.GetType().ToString()) return null;
+                names.Add(name);
+            }
+            return names;
+        }
+
         static object ToJson(object value, int depth, Answer answer)
         {
             --answer.Left;
@@ -1123,15 +1137,14 @@ namespace Cluewren
             if (depth >= MaxDepth) return value.ToString();
             if (value is IDictionary dict)
             {
+                var names = KeyNames(dict, answer);
+                if (names == null) return Pairs(dict, depth, answer);
                 var o = new Dictionary<string, object>();
                 var n = 0;
                 foreach (DictionaryEntry e in dict)
                 {
                     if (!answer.Takes(n)) break;
-                    ++n;
-                    var key = e.Key is Object ko ? Paths.OfObject(ko) : Convert.ToString(e.Key, CultureInfo.InvariantCulture) ?? "";
-                    if (o.ContainsKey(key) || key == e.Key.GetType().ToString()) return Pairs(dict, depth, answer);
-                    o[key] = ToJson(e.Value, depth + 1, answer);
+                    o[names[n++]] = ToJson(e.Value, depth + 1, answer);
                 }
                 if (dict.Count > n) o["..."] = Cut(n, dict.Count);
                 return o;

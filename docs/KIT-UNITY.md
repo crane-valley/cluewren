@@ -31,7 +31,7 @@ list of `{"key", "value"}`. A multidimensional array is a list of rows. When a v
 setup must move something out of the way (never the player), `game.Set(path, "position", game.ToNative(v),
 why: ...)`; an object with a CharacterController keeps its own position until it is disabled and enabled again. In the
 editor, what `game.Set` writes into an asset (a ScriptableObject, a shared material, a prefab) is put back when play mode
-ends. What a method you call changes in an asset stays in the user's project: don't call one that does.
+ends or the scripts reload. What a method you call changes in an asset stays in the user's project: don't call one that does.
 Only a CharacterController, a Rigidbody, a Rigidbody2D and a NavMeshAgent have a velocity: for anything else, such as a
 platform moved by a script or an animation, `velocity` is null in `transforms` and `game.Velocity` gives zero, so compare
 two `game.Loc`.

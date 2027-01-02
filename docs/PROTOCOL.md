@@ -425,8 +425,9 @@ after the press    the target left the tree during the drag, or its id now names
 `_can_drop_data` and `_drop_data` are given the system pointer's position, not the target's middle: the engine reads
 the pointer itself, and the plugin doesn't move the user's cursor.
 
-A Unity `ui_act` of an element that a ScrollRect or ScrollView holds scrolls it into view first. One that is still off the
-screen, or cut off by a mask, is answered 400 before any event ("<id> is off the screen, ..."), and so is a drag to one.
+A Unity `ui_act` of an element that a ScrollRect or ScrollView holds scrolls it into view first, when that list is on the
+screen itself. One that is still off the screen, or cut off by a mask, is answered 400 before any event ("<id> is off the
+screen, ..."), and so is a drag to one, for which no list is scrolled.
 
 A Unity `ui_act` click, right_click or double_click of a uGUI element is answered 400 before any event when the
 EventSystem's raycast at its middle finds another object in front of it, or another control nested in it ("<id> is

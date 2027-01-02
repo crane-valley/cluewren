@@ -333,7 +333,7 @@ namespace Cluewren.Tests
         }
 
         [UnityTest]
-        public IEnumerator AnAssetARunWroteIntoIsPutBackAfterPlayAndWhatChangedSinceStays()
+        public IEnumerator AnAssetARunWroteIntoIsPutBackAfterPlayAndWhatChangedSinceStays([Values(false, true)] bool reload)
         {
             var folder = SessionState.GetString(FolderKey, "");
             if (!SessionState.GetBool(PreparedKey, false))
@@ -359,9 +359,13 @@ namespace Cluewren.Tests
             Write(Asset("Edited"), "renderQueue", 2000.0);
             Asset("Edited").renderQueue = 2100;
             Write(Door(), "activeSelf", false);
-            var played = (Asset("Written").renderQueue, Door().activeSelf);
+            Assert.AreEqual((2500, false), (Asset("Written").renderQueue, Door().activeSelf));
+            if (reload)
+            {
+                EditorUtility.RequestScriptReload();
+                yield return new WaitForDomainReload();
+            }
             yield return new ExitPlayMode();
-            Assert.AreEqual((2500, false), played);
             Assert.AreEqual((3000, 2100, true), (Asset("Written").renderQueue, Asset("Edited").renderQueue, Door().activeSelf));
         }
 

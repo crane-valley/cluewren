@@ -270,6 +270,7 @@ namespace Cluewren.Editor
             Discovery.Withdraw();
             if (Discovery.Invites != null)
                 SessionState.SetString(RefusedKey, Discovery.Invites.Refused.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            Reflect.RestoreAssets();
             if (Client == null) return;
             var state = Client.SaveState();
             if (Json.Bool(state, "want", false))
@@ -291,7 +292,7 @@ namespace Cluewren.Editor
             {
                 LogCapture.Drain();
                 if (SessionState.GetString(StartedMapKey, NotByARun) == NotByARun) PlayedSinceNow();
-                SessionState.SetString(UnsavedKey, string.Join("\n", NotesOnUnsaved()));
+                SessionState.SetString(UnsavedKey, string.Join("\n", NotesOnUnsavedScenes()));
                 var active = SceneManager.GetActiveScene();
                 SessionState.SetString(EditSceneKey, active.path ?? "");
                 var others = Enumerable.Range(0, EditorSceneManager.playModeStartScene == null ? SceneManager.sceneCount : 0)
@@ -501,7 +502,7 @@ namespace Cluewren.Editor
         internal static void PlayedSinceNow() =>
             SessionState.SetString(PlayedSinceKey, DateTime.UtcNow.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
-        static List<string> NotesOnUnsaved()
+        static List<string> NotesOnUnsavedScenes()
         {
             var notes = new List<string>();
             var start = AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene) ?? "";
@@ -517,14 +518,13 @@ namespace Cluewren.Editor
                           + "and the export may show that state too: " + Listed(played));
             if (others.Count > 0)
                 notes.Add("Not saved, so the run plays them as they were last saved, without what was changed in the editor since: " + Listed(others));
-            var assets = Resources.FindObjectsOfTypeAll<UnityEngine.Object>()
-                .Where(o => o != null && EditorUtility.IsPersistent(o) && EditorUtility.IsDirty(o)).Select(AssetDatabase.GetAssetPath)
-                .Where(p => p.StartsWith("Assets/", StringComparison.Ordinal) || p.StartsWith("Packages/", StringComparison.Ordinal))
-                .Distinct().ToList();
-            if (assets.Count > 0)
-                notes.Add("Not saved, so what the run uses of them is as it is in the editor, and the export may show the saved state: " + Listed(assets));
             return notes;
         }
+
+        static List<string> UnsavedAssets() => Resources.FindObjectsOfTypeAll<UnityEngine.Object>()
+            .Where(o => o != null && EditorUtility.IsPersistent(o) && EditorUtility.IsDirty(o)).Select(AssetDatabase.GetAssetPath)
+            .Where(p => p.StartsWith("Assets/", StringComparison.Ordinal) || p.StartsWith("Packages/", StringComparison.Ordinal))
+            .Distinct().ToList();
 
         static string Listed(List<string> names)
         {
@@ -575,6 +575,9 @@ namespace Cluewren.Editor
             }
             if (refreshExport) RefreshExport(client);
             notes.AddRange(SessionState.GetString(UnsavedKey, "").Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries));
+            var assets = UnsavedAssets();
+            if (assets.Count > 0)
+                notes.Add("Not saved, so what the run uses of them is as it is in the editor, and the export may show the saved state: " + Listed(assets));
             var answer = new Dictionary<string, object> { ["running"] = true, ["scene"] = active };
             if (notes.Count > 0) answer["notes"] = notes;
             client.Respond(id, answer);

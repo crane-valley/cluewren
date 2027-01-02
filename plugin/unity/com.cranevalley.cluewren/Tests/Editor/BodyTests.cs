@@ -66,6 +66,9 @@ namespace Cluewren.Tests
             var sent = new List<string>();
             var client = new PlaytestClient(EditorHost.Instance) { TestWire = sent.Add };
             var problems = new List<string>();
+#if CLUEWREN_AI
+            var walkable = new UnityEngine.AI.NavMeshDataInstance();
+#endif
             try
             {
                 client.TestConnected(true);
@@ -84,7 +87,7 @@ namespace Cluewren.Tests
                 {
                     shape = UnityEngine.AI.NavMeshBuildSourceShape.Box, size = new Vector3(40, 1, 40), transform = Matrix4x4.Translate(new Vector3(0, -0.5f, 0)),
                 };
-                UnityEngine.AI.NavMesh.AddNavMeshData(UnityEngine.AI.NavMeshBuilder.BuildNavMeshData(UnityEngine.AI.NavMesh.GetSettingsByIndex(0),
+                walkable = UnityEngine.AI.NavMesh.AddNavMeshData(UnityEngine.AI.NavMeshBuilder.BuildNavMeshData(UnityEngine.AI.NavMesh.GetSettingsByIndex(0),
                     new List<UnityEngine.AI.NavMeshBuildSource> { ground }, new Bounds(Vector3.zero, new Vector3(50, 10, 50)), Vector3.zero, Quaternion.identity));
                 var guard = new GameObject("Guard", typeof(UnityEngine.AI.NavMeshAgent)).GetComponent<UnityEngine.AI.NavMeshAgent>();
                 guard.SetDestination(new Vector3(0, 0, 18));
@@ -103,6 +106,9 @@ namespace Cluewren.Tests
             }
             finally
             {
+#if CLUEWREN_AI
+                walkable.Remove();
+#endif
                 client.Shutdown();
             }
             yield return new ExitPlayMode();
@@ -126,12 +132,17 @@ namespace Cluewren.Tests
                 Ops.Handle(client, 1, "context", Args(("player", Paths.Of(player))));
                 for (var until = Time.realtimeSinceStartup + 2; Time.realtimeSinceStartup < until;) { client.Tick(); yield return null; }
                 new GameObject("Cellar", typeof(BoxCollider)).transform.position = new Vector3(0, -500, 0);
+                Physics.SyncTransforms();
                 player.transform.position = new Vector3(0, -498, 0);
                 for (var until = Time.realtimeSinceStartup + 2; Time.realtimeSinceStartup < until;) { client.Tick(); yield return null; }
                 if (Told()) problems.Add("reported in the cellar");
                 player.transform.position = new Vector3(0, -900, 0);
                 for (var until = Time.realtimeSinceStartup + 10; Time.realtimeSinceStartup < until && !Told();) { client.Tick(); yield return null; }
                 if (!Told()) problems.Add("not reported far below the cellar");
+                new GameObject("Well", typeof(BoxCollider)).transform.position = new Vector3(0, -950, 0);
+                Physics.SyncTransforms();
+                for (var until = Time.realtimeSinceStartup + 7; Time.realtimeSinceStartup < until;) { client.Tick(); yield return null; }
+                if (sent.Count(m => m.Contains("\"out_of_world\"")) > 1) problems.Add("still reported above the well");
             }
             finally
             {

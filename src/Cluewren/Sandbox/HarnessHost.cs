@@ -64,13 +64,14 @@ public sealed class HarnessHost : IAsyncDisposable
     string? _uncapped;
     string? _progress;
     string? _logOmits;
-    List<Dictionary<string, object?>>? _earlier;
+    HeldEvents? _before;
     int _episodes, _played, _mostDecisions, _decisions, _writesAfterPlay;
     bool _pawnSeen;
 
     public HarnessHost(HostOptions options)
     {
         _options = options;
+        _before = options.Before;
         _link = options.Link;
         _game = new Game(_link);
         _runFolder = Path.GetFullPath(options.RunFolder);
@@ -368,7 +369,8 @@ public sealed class HarnessHost : IAsyncDisposable
                     }
                     return NoEpisode(note + session.RefusedInputs);
                 }
-                _earlier = [];
+                _before?.Dispose();
+                _before = null;
                 var unsaved = Save(Path.Combine(_runFolder, $"harness{n}.cs"), compiled.Source!);
                 // The report's gate rests on this number, so it is no more than the decisions this process saw answered.
                 var decisions = Math.Min(value.GetProperty("decisions").GetInt32(), session.DecisionsServed);
@@ -634,22 +636,15 @@ public sealed class HarnessHost : IAsyncDisposable
         }
     }
 
-    List<Dictionary<string, object?>> Earlier()
-    {
-        if (_earlier is not null)
-            return _earlier;
-        var told = new List<Dictionary<string, object?>>();
-        _options.Before?.HandTo(e => told.Add(new(e.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value))
+    List<Dictionary<string, object?>> Earlier() =>
+        [.. (_before?.SoFar() ?? []).Select(e => new Dictionary<string, object?>(e.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value))
         {
             ["when"] = "before the first episode",
-        }), static _ => { });
-        _options.Before?.Dispose();
-        return _earlier = told;
-    }
+        })];
 
     public ValueTask DisposeAsync()
     {
-        _options.Before?.Dispose();
+        _before?.Dispose();
         _running?.Dispose();
         _one.Dispose();
         if (OperatingSystem.IsWindows() && _claim is not null)

@@ -16,6 +16,12 @@ public sealed class HeldEvents : IDisposable
         _link.Event += Take;
     }
 
+    public List<JsonElement> SoFar()
+    {
+        lock (_held)
+            return [.. _held];
+    }
+
     public void HandTo(Action<JsonElement> held, Action<JsonElement> later)
     {
         lock (_held)

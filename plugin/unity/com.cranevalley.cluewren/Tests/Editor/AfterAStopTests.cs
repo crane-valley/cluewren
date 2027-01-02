@@ -176,6 +176,34 @@ namespace Cluewren.Tests
             }
         }
 
+        [Test]
+        public void AnActionInUseThroughWhatTheBridgeCantPressIsNotPressedThroughAnotherScheme()
+        {
+            var pen = InputSystem.AddDevice<Pen>();
+            var fire = new InputAction("Fire", InputActionType.Button);
+            fire.AddBinding("<Pen>/tip", groups: "Pen");
+            fire.AddBinding("<Keyboard>/f", groups: "Keyboard&Mouse");
+            fire.bindingMask = InputBinding.MaskByGroup("Pen");
+            fire.Enable();
+            try
+            {
+                Ops.Handle(client, 1, "input", Args(("action", "Fire"), ("mode", "hold")));
+                NextFrame();
+                StringAssert.Contains("has no binding the bridge can press", Json.Str(Answer(1), "error"));
+                Assert.IsFalse(Bridge().fKey.isPressed, "pressed the key of a scheme that is not in use");
+
+                InputSystem.RemoveDevice(pen);
+                Ops.Handle(client, 2, "input", Args(("action", "Fire"), ("mode", "hold")));
+                NextFrame();
+                Assert.IsTrue(Bridge().fKey.isPressed, "without any control in use: " + Json.Write(Answer(2)));
+            }
+            finally
+            {
+                fire.Disable();
+                fire.Dispose();
+            }
+        }
+
         [TestCase("key", "SpaceBar", "<Keyboard>/space")]
         [TestCase("key", "LeftMouseButton", "<Mouse>/leftButton")]
         [TestCase("input", "Use", "<Keyboard>/e")]

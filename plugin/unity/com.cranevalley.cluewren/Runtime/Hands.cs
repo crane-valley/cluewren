@@ -1188,6 +1188,7 @@ namespace Cluewren
         // drops what is held when another device is used, and one that doesn't ignores that device.
         static HashSet<int> BindingsInUse(InputAction action)
         {
+            if (action.controls.Count == 0) return null;
             var used = new HashSet<int>();
             foreach (var control in action.controls)
             {
@@ -1201,8 +1202,8 @@ namespace Cluewren
         static List<(Control control, float value)> Plan(InputAction action, Vector3 value, bool preferStick, bool any = false)
         {
             var bindings = action.bindings;
-            var used = any ? new HashSet<int>() : BindingsInUse(action);
-            bool Takes(int index) => used.Count == 0 || used.Contains(index);
+            var used = any ? null : BindingsInUse(action);
+            bool Takes(int index) => used == null || used.Contains(index);
             var simple = new List<(Control, float)>();
             List<(Control, float)> composite = null, stick = null;
             for (var i = 0; i < bindings.Count; ++i)

@@ -113,7 +113,7 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - Unity: an input action goes through the control scheme that the game's `PlayerInput` uses, and `move` through its keys or its stick accordingly. An action with a gamepad binding got the gamepad, which made the game switch its scheme or was ignored.
 - Unity: `Screen` and `Ui` leave out what is off the screen or cut off by a mask or a scroll view. `UiAct` scrolls a row of a list into view first, and refuses an element that is off the screen. It clicked what a player can't see.
 - Unity: the velocity of something the engine doesn't move, such as a platform moved by a script, is null in `transforms` instead of zero. A NavMeshAgent has its own velocity. `on_ground` and `falling` in `View` are null for a player that can't tell.
-- Unity: what `game.Set` writes into an asset is put back when play mode ends. It stayed in the project.
+- Unity: what `game.Set` writes into an asset is put back when play mode ends or scripts reload. It stayed in the project.
 - Unity: a dictionary whose keys have no name of their own gives every entry, as a list of `key` and `value`. It gave one.
 - Unity: `Screen` and `Ui` give texts without their markup and a sprite in a text by its name, and leave other text in angle brackets as it is. `Ui` no longer gives what a password field holds.
 - Unity: errors that the game logs while play mode starts, such as in `Awake`, are in the result of the first episode. They were lost. On every engine, errors logged between `start_run` and the first episode are there too, marked "before the first episode".
