@@ -282,16 +282,17 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCluewrenChangedBlueprintTest, "Cluewren.Sessio
 
 bool FCluewrenChangedBlueprintTest::RunTest(const FString& Parameters)
 {
-	AddExpectedMessage(TEXT("BP_CluewrenChanged|Cluewren_Nothing"), EAutomationExpectedMessageFlags::Contains, -1);
+	AddExpectedMessage(TEXT("BP_CluewrenChanged|cannot be hashed"), EAutomationExpectedMessageFlags::Contains, -1);
 	UBlueprint* Changed = FKismetEditorUtilities::CreateBlueprint(AActor::StaticClass(), CreatePackage(TEXT("/Temp/CluewrenNotes/BP_CluewrenChanged")),
 		TEXT("BP_CluewrenChanged"), BPTYPE_Normal, UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
 	FKismetEditorUtilities::CompileBlueprint(Changed);
-	FEdGraphPinType Nothing;
-	Nothing.PinCategory = TEXT("Cluewren_Nothing");
+	FEdGraphPinType SetOfTexts;
+	SetOfTexts.PinCategory = TEXT("text");
+	SetOfTexts.ContainerType = EPinContainerType::Set;
 	FBPVariableDescription& Variable = Changed->NewVariables.AddDefaulted_GetRef();
 	Variable.VarName = TEXT("Broken");
 	Variable.VarGuid = FGuid::NewGuid();
-	Variable.VarType = Nothing;
+	Variable.VarType = SetOfTexts;
 	Changed->Status = BS_Dirty;
 
 	bool& bCompiles = GetMutableDefault<ULevelEditorPlaySettings>()->AutoRecompileBlueprints;
