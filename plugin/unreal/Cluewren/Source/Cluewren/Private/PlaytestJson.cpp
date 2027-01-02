@@ -519,7 +519,8 @@ namespace
 		UObject* Found = FindPlayed(Path);
 		if (!Found && Path.StartsWith(TEXT("/")) && !Path.Contains(TEXT(":")))
 		{
-			Found = StaticLoadObject(UObject::StaticClass(), nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
+			const UObject* Loaded = StaticLoadObject(UObject::StaticClass(), nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
+			Found = Loaded ? FindPlayed(Loaded->GetPathName()) : nullptr;
 		}
 		return Found;
 	}

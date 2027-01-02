@@ -227,13 +227,14 @@ namespace
 					W->IsA<UComboBoxString>() ? TEXT("combo") :
 					W->IsA<USlider>() ? TEXT("slider") :
 					(W->IsA<UEditableTextBox>() || W->IsA<UEditableText>()) ? TEXT("text_input") : nullptr;
-				if (Kind && Merge(W, Owner, Handler, bReached))
+				const bool bHit = bReached && Widget->GetVisibility().IsHitTestVisible();
+				if (Kind && Merge(W, Owner, Handler, bHit))
 				{
 					Kind = nullptr;  // the button is its user widget's own: clicking the widget clicks it
 				}
 				if (Kind)
 				{
-					Add(Widget, W, Kind, Owner, Handler, bReached);
+					Add(Widget, W, Kind, Owner, Handler, bHit);
 				}
 			}
 			if (FChildren* Children = Widget->GetChildren())

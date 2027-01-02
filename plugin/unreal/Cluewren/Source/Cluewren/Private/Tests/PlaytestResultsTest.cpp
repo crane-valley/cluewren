@@ -306,6 +306,9 @@ namespace
 		Disabled->AddChild(Tree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("InDisabled")));
 		Ignored->AddChild(Tree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("InIgnored")));
 		Passing->AddChild(Tree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("InPassing")));
+		UButton* Unhit = Tree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("Unhit"));
+		Unhit->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		Box->AddChild(Unhit);
 		USlider* Slider = Tree->ConstructWidget<USlider>(USlider::StaticClass(), TEXT("Volume"));
 		UComboBoxString* Combo = Tree->ConstructWidget<UComboBoxString>(UComboBoxString::StaticClass(), TEXT("Quality"));
 		Combo->AddOption(TEXT("Low"));
@@ -394,6 +397,14 @@ bool FCluewrenResultsPlayTest::RunTest(const FString& Parameters)
 				Editor->DestroyActor(Only);
 			}
 			Editor->GetPackage()->SetDirtyFlag(bDirty);
+
+			UPackage* OtherPackage = CreatePackage(TEXT("/Temp/CluewrenResultsTest/Other"));
+			UWorld* Other = NewObject<UWorld>(OtherPackage, TEXT("Other"), RF_Transient);
+			Other->WorldType = EWorldType::Editor;
+			TestNull(TEXT("a level open in the editor while another is played"), PlaytestJson::ResolveObject(OtherPackage->GetName()));
+			Other->WorldType = EWorldType::Inactive;
+			TestTrue(TEXT("the same level, not open"), PlaytestJson::ResolveObject(OtherPackage->GetName()) == Other);
+			Other->MarkAsGarbage();
 		}
 
 		const auto Call = [Bridge](const FString& Path, const FVector& To)
@@ -444,6 +455,7 @@ bool FCluewrenResultsPlayTest::RunTest(const FString& Parameters)
 		Enabled(TEXT("InPassing"), true);
 		Enabled(TEXT("InDisabled"), false);
 		Enabled(TEXT("InIgnored"), false);
+		Enabled(TEXT("Unhit"), false);
 
 		const auto Act = [World](const TCHAR* Name, const TCHAR* Action, const TCHAR* Field, const TSharedPtr<FJsonValue>& Value, FJsonObject& Answer)
 		{

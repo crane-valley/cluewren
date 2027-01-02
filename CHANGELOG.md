@@ -86,7 +86,7 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - Unreal: while the game plays in the editor, a path into the level open in the editor means the played level. It used to read and change your level. Something only your level has is not found.
 - Unreal: a short asset path, such as `/Game/Items/Sword`, gives the asset or the Blueprint's class. Once the asset was loaded it gave the package instead.
 - Unreal: what a harness calls during Play In Editor runs in the played level. Something spawned by such a call could end up in the level open in the editor.
-- Unreal: a control in a disabled panel, or in one the mouse goes through, is listed as not enabled and `UiAct` refuses it.
+- Unreal: a control that is in a disabled panel, or that the mouse goes through by its own setting or its panel's, is listed as not enabled and `UiAct` refuses it.
 - Unreal: `UiAct` on a slider fires its event once instead of twice. A value outside the slider's range is brought into it, and the answer says so.
 - Unreal: a run does not start while a Blueprint has compile errors, and the answer names the Blueprints. It used to fail after two minutes without a reason while the editor waited in a window.
 - Unreal: `UiAct` with `click` and an option the menu does not have is refused, as with `set`. It answered as if it had worked.
