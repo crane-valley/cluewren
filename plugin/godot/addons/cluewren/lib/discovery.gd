@@ -224,7 +224,7 @@ static func _number(value) -> bool:
 ## the owner check said; {"pending": true} when the file is no longer the one it read.
 static func _validate(path: String, said: String) -> Dictionary:
 	var checked := said.split(" ")
-	if checked[0] == "exit":
+	if checked.size() == 2 and checked[0] == "exit":
 		return {"problem": "PowerShell couldn't check who owns %s (exit code %s): refused, see Cluewren's SECURITY.md" % [path, checked[1]]}
 	if checked.size() != 2 or not checked[0].is_valid_int() or checked[1].length() != 64:
 		return {"problem": "%s isn't owned by this user: refused" % path}

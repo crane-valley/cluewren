@@ -1034,6 +1034,25 @@ static func covered_clicks(test) -> void:
 	cover.visible = false
 	test.expect("covered", "the button is clicked once nothing covers it", _ok(_ask(game, "ui_act", {"id": "/root/CoverUI/Under",
 		"action": "click"})) and under.presses == 1, game.sent)
+	var face := Panel.new()
+	face.name = "Face"
+	face.size = under.size
+	under.add_child(face)
+	var faced := _ask(game, "ui_act", {"id": "/root/CoverUI/Under", "action": "click"})
+	test.expect("covered", "a button whose own child stops the mouse is answered 400 with the child", _status(faced) == 400
+		and _error(faced).contains("/root/CoverUI/Under/Face") and under.presses == 1, game.sent)
+	face.mouse_filter = Control.MOUSE_FILTER_PASS
+	test.expect("covered", "one whose child passes it on is clicked", _ok(_ask(game, "ui_act", {"id": "/root/CoverUI/Under",
+		"action": "click"})) and under.presses == 2, game.sent)
+	_ask(game, "key", {"key": "RightMouseButton", "mode": "hold"})
+	var heard := Heard.new()
+	test.root.add_child(heard)
+	_ask(game, "ui_act", {"id": "/root/CoverUI/Under", "action": "click"})
+	var masks := heard.seen.map(func(event): return int(event.button_mask))
+	test.expect("covered", "a click tells of the button held with it", masks.has(MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_RIGHT)
+		and masks.all(func(mask): return mask & MOUSE_BUTTON_MASK_RIGHT != 0), masks)
+	heard.free()
+	game._release_all()
 	var bag := Window.new()
 	bag.name = "CoverBag"
 	bag.position = Vector2i(300, 300)

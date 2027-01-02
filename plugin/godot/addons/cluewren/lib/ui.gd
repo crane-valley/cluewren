@@ -264,7 +264,7 @@ func _find(id: String) -> Control:
 func _push_mouse(c: Control, button: int, double := false) -> void:
 	var vp := c.get_viewport()
 	var pos := c.get_global_transform_with_canvas() * (c.size / 2.0)
-	_push_motion(vp, pos, pos, 0)
+	_push_motion(vp, pos, pos, Input.get_mouse_button_mask())
 	for pressed in [true, false]:
 		_push_button(vp, button, pos, pressed, double and pressed)
 
@@ -287,7 +287,9 @@ func _push_button(vp: Viewport, button: int, pos: Vector2, pressed: bool, double
 	ev.double_click = double
 	ev.position = pos
 	ev.global_position = pos
-	ev.button_mask = (1 << (button - 1)) if pressed else 0
+	var held: int = Input.get_mouse_button_mask()
+	var bit: int = 1 << (button - 1)
+	ev.button_mask = held | bit if pressed else held & ~bit
 	Keys.set_modifiers(ev)
 	vp.push_input(ev, true)
 
@@ -501,7 +503,7 @@ func _reach(c: Control, id: String) -> String:
 	var at := c.get_global_transform_with_canvas() * (c.size / 2.0)
 	var passed_on := _unreached(vp, root) == ""
 	var pointer := _in_window(root, vp, at) if passed_on else at
-	_push_motion(root if passed_on else vp, pointer, pointer, 0)
+	_push_motion(root if passed_on else vp, pointer, pointer, Input.get_mouse_button_mask())
 	if not (is_instance_valid(c) and c.is_inside_tree()):
 		return "%s left the tree when the pointer came over it" % id
 	var over: Node = null
@@ -523,9 +525,18 @@ func _reach(c: Control, id: String) -> String:
 
 ## The engine goes on giving a control an earlier move left as the hovered one: it counts only where the mouse is now.
 static func _takes(over: Control, at: Vector2, c: Control) -> bool:
-	if over == null or over == c or c.is_ancestor_of(over) or over.is_ancestor_of(c):
+	if over == null or over == c or over.is_ancestor_of(c) or c.is_ancestor_of(over) and not (c is BaseButton and _stops(over, c)):
 		return false
 	return Rect2(Vector2.ZERO, over.size).has_point(over.get_global_transform_with_canvas().affine_inverse() * at)
+
+
+static func _stops(child: Control, button: Control) -> bool:
+	var at: Node = child
+	while at != button:
+		if at is Control and at.mouse_filter == Control.MOUSE_FILTER_STOP:
+			return true
+		at = at.get_parent()
+	return false
 
 
 func act(args: Dictionary) -> Array:
