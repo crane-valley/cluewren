@@ -117,7 +117,8 @@ or switched ends at its next await, then all held input is released.
 - `Track(game, target, seconds)`: keep the view on a moving target (e.g. while holding fire).
 - `FaceAndPress(game, target, key)`, `GoAndPress(game, target, key, within: 150)`: the "use X" macros.
 - `KeepAway(game, threat, distance: 800, timeout: 6)`: move away from a threat along an open way, or the one with the
-  most room, and never over a deep drop. Fails with "no way out" between drops and walls, or where the sonar gives no answer.
+  most room, and never over a deep drop. Fails with "no way out" when drops and walls leave only the way past the threat, or
+  where the sonar gives no answer.
 - `await Movement(game)` -> the character's `MovementInfo`: `WalkSpeed`, `JumpZ`, `Gravity`, `HalfHeight`, `Peak` (how
   high a jump lifts the feet), `Step` (the highest step it walks up), `ReachUp` (Peak + Step: about the highest ledge a
   jump gets onto), `ReachUpMax` (ReachUp + 10: a ledge between the two is borderline, reached by perching on the edge: try

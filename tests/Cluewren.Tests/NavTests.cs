@@ -415,7 +415,7 @@ public class NavTests
             if (half > 200)
                 Assert.True(world.Travelled > 50, $"threat {threat}: {world.Travelled}");
             else
-                Assert.Equal("no way out: drops or walls all round", res.Why);
+                Assert.Equal("no way out: drops or walls on every way away from it", res.Why);
         }
     }
 

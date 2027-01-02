@@ -23,8 +23,8 @@ public class Obs : Dictionary<string, object?>
 {
     internal double Begun { get; set; }
 
-    public T? Get<T>(string key) => TryGetValue(key, out var value) && (value is T ? value : Plain(value)) is T typed
-        ? typed : default;
+    public T? Get<T>(string key) => TryGetValue(key, out var value)
+        && (typeof(IRead).IsAssignableFrom(typeof(T)) ? value : Plain(value)) is T typed ? typed : default;
 
     static object? Plain(object? value) => value is IRead read ? read.Value : value;
 

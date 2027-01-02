@@ -807,7 +807,7 @@ public sealed partial class Runtime
         double? firstObs = null;
         var tick = 1.0 / Math.Max(1.0, h.TickHz);
         var consecutive = 0;
-        (double Played, double Wall)? missingSince = null;
+        (double Since, double Played, double Wall)? gone = null;
         var lastObsTrace = -1e9;
         Obs? obs = null;
         List<Option> opts = [];
@@ -850,13 +850,17 @@ public sealed partial class Runtime
                         try
                         {
                             missing = !(await g.Context(fresh: true, ct).ConfigureAwait(false))["character"].Truthy;
-                            missingSince = missing ? missingSince ?? (g.Played, clock.Monotonic()) : null;
+                            var (played0, wall0) = (g.Played, clock.Monotonic());
+                            gone = !missing ? null : gone is not { } before ? (played0, played0, wall0)
+                                : played0 > before.Played ? (before.Since, played0, wall0) : before;
                         }
                         catch (Exception other) when (other is not OperationCanceledException)
                         {
                         }
-                        if (missing && missingSince is { } from && (g.Played - from.Played >= MissingPlayerSeconds
-                            || clock.Monotonic() - from.Wall >= MissingPlayerHeldSeconds))
+                        if (missing)
+                            await StopRunning("the player is gone").ConfigureAwait(false);
+                        if (missing && gone is { } away && (away.Played - away.Since >= MissingPlayerSeconds
+                            || clock.Monotonic() - away.Wall >= MissingPlayerHeldSeconds))
                         {
                             status = new Status(Status.Failed, "the player is gone (died or despawned) and did not come back in "
                                 + "time. If the game brings the player back later, let Observe return without the player's "
@@ -874,7 +878,7 @@ public sealed partial class Runtime
                     }
                     var looked = _seen.Result;
                     (obs, status, opts) = (looked.Obs, looked.Status, looked.Options);
-                    (consecutive, missingSince) = (0, null);
+                    (consecutive, gone) = (0, null);
                     SettleEndings(obs, looked.Begun);
                     _seen = null;
                     if (_progressT is null)

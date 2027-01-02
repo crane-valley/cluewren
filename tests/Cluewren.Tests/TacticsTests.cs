@@ -368,6 +368,23 @@ public class TacticsTests
     }
 
     [Test]
+    public async Task A_check_that_finds_the_target_despawned_means_it_is_down()
+    {
+        async ValueTask<bool> Alive() => _link.WolfHealth > 0 ? true : throw new GameException(404, "no such object");
+        _link.WolfAt = new Vec(100, 0, 100);
+        var r = await Control.Run(_game, ct => Control.Melee(_game, Wolf, Key, alive: Alive, ct: ct), 5);
+        Assert.Equal((true, "target down"), (r.Ok, r.Why));
+    }
+
+    [Test]
+    public async Task A_moving_target_that_cant_be_read_is_not_gone()
+    {
+        var target = Target.Of((Func<ValueTask<Target>>)(() => throw new GameException(400, "no pose now")));
+        var r = await Control.Run(_game, ct => Control.Melee(_game, target, Key, ct: ct), 5);
+        Assert.Equal((false, "can't read: no pose now"), (r.Ok, r.Why));
+    }
+
+    [Test]
     public async Task Aim_and_strike_is_one_volley()
     {
         _link.Pos = new Vec(500, 0, 100);

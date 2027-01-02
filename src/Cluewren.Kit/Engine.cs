@@ -68,9 +68,8 @@ public sealed class Godot : Engine
 
     public override Vec ToKit(Vec native) => new(-100.0 * native.Z, 100.0 * native.X, 100.0 * native.Y);
 
-    public override Vec? ToKit(GameValue value) => value.Has("x") && value.Has("y") && !value.Has("z")
-        ? new Vec(value["x"].Number ?? 0, 0, -(value["y"].Number ?? 0))
-        : base.ToKit(value);
+    public override Vec? ToKit(GameValue value) =>
+        !value.Has("z") && value["x"].Number is { } x && value["y"].Number is { } y ? new Vec(x, 0, -y) : base.ToKit(value);
 
     public override Dictionary<string, object?> ToNative(Vec kit) => new()
     {

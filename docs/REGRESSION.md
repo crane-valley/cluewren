@@ -286,7 +286,7 @@ Use a new job path each time. Publish only `junit.xml`. The script gives it that
 - `isolation_error`. Check AppContainer support, local paths and grants inherited from shared folders. Move the project and output to dedicated private locations. The test command always requires isolation.
 - `persistence_error`. Check which system is writing save data or PlayerPrefs, including package startup logic. Use a separate product identity and empty trial directories. Discard contaminated copies.
 - `definition_mismatch`, `invalid_scene` or `invalid_read_id`. The message names the item, read or scene and says what was expected. Give the harness the same item IDs, order and roles as `suite.json`. Use only the scene, reads and interaction keys the scene is registered with.
-- `forbidden_operation`. The message gives the form that the input must have.
+- `forbidden_operation`. The message, or the `compiler.log` that the command names, gives the form that the input must have.
 - `kit_exception`, `no_policy`, `describe_exception` or `teardown_error`. Open the `compiler.log` that the command names. It has the type and message of the error. Messages from your own code appear only there, not in the console, the JSON report or the JUnit file.
 - `target_mismatch`. Compare the actual resolved target and command with the registered interaction. Pass the correlation ID along the same path as the input, including asynchronous callbacks.
 - `scenario_timeout`. Check for a missing outcome, a held game or a condition that needs another command to resolve. Split the scenario or increase the observation budget if the delay is intentional.

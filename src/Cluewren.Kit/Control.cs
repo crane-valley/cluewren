@@ -873,12 +873,12 @@ public static partial class Control
                     ways = await Sonar(game, turns, 600, ct);
                     if (WayOut(ways, away) is not { } pick)
                         return new Result(false, ways.Count == 0 ? "no way out: the sonar gave no answer"
-                            : "no way out: drops or walls all round", D(("distance", Fmt.Round(d))));
+                            : "no way out: drops or walls on every way away from it", D(("distance", Fmt.Round(d))));
                     heading = Geom.Wrap(p.Yaw + pick.Turn);
                 }
                 var steer = Geom.Wrap(heading.Value - p.Yaw);
                 await FlickToward(game, steer, -p.Pitch, ct);
-                if (Math.Abs(steer) < 60 && !AtEdge())
+                if (Math.Abs(steer) < 30 && !AtEdge())
                 {
                     game.Hold(fwd);
                     if (runKey is not null)
@@ -916,11 +916,39 @@ public static partial class Control
             ? new Result(false, $"no such actor: {actor}", D((counted, 0)))
             : null;
 
+    static async ValueTask<bool> Despawned(Game game, Target target, CancellationToken ct)
+    {
+        try
+        {
+            if (target.Source is { } source)
+                target = await source();
+            return target.Actor is { } actor && !await game.Exists(actor, ct);
+        }
+        catch (GameException)
+        {
+            return false;
+        }
+    }
+
     static async ValueTask<Result> Lost(Game game, Target target, GameException e, Dictionary<string, object?> data,
         CancellationToken ct) =>
-        target.Actor is { } actor && await game.Exists(actor, ct)
-            ? new Result(false, $"can't read: {e.Message}", data)
-            : new Result(true, "target gone", data);
+        await Despawned(game, target, ct)
+            ? new Result(true, "target gone", data)
+            : new Result(false, $"can't read: {e.Message}", data);
+
+    static async ValueTask<bool> Lives(Game game, Target target, Func<ValueTask<bool>> alive, CancellationToken ct)
+    {
+        try
+        {
+            return await alive();
+        }
+        catch (GameException)
+        {
+            if (await Despawned(game, target, ct))
+                return false;
+            throw;
+        }
+    }
 
     public static async Task<Result> Melee(Game game, Target target, string key, double reach = 150, double cooldown = 0.5,
         Func<ValueTask<bool>>? alive = null, double timeout = 12, double tolerance = 8, CancellationToken ct = default)
@@ -938,7 +966,7 @@ public static partial class Control
         {
             while (clock.Monotonic() - t0 < timeout)
             {
-                if (!await alive())
+                if (!await Lives(game, target, alive, ct))
                     return new Result(true, "target down", D(("hits", hits)));
                 Pose p;
                 Vec at;
@@ -995,7 +1023,7 @@ public static partial class Control
             return never;
         while (clock.Monotonic() - t0 < timeout)
         {
-            if (!await alive())
+            if (!await Lives(game, target, alive, ct))
                 return new Result(true, "target down", D(("shots", shots)));
             try
             {

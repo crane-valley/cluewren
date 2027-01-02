@@ -1513,6 +1513,17 @@ public class KitRuntimeTests : TempTests
         }
     }
 
+    sealed class FastClock : IClock
+    {
+        readonly RealClock _real = new();
+
+        public double Monotonic() => 20 * _real.Monotonic();
+
+        public ValueTask Delay(double seconds, CancellationToken ct = default) => _real.Delay(seconds, ct);
+
+        public ITicker Ticker(double seconds) => _real.Ticker(seconds);
+    }
+
     sealed class Waiting : Harness
     {
         public Waiting() => (TickHz, StallSeconds) = (200, 0);
@@ -1539,6 +1550,14 @@ public class KitRuntimeTests : TempTests
         Assert.Equal("failed", res.Status!.State);
         Assert.Contains("game.Pawn()", res.Status.Note);
         Assert.True(link.GameTime >= 6.0, $"{link.GameTime}");
+    }
+
+    [Test]
+    public async Task A_slow_game_has_as_much_of_its_time_to_bring_the_player_back()
+    {
+        var game = new Game(new RespawnLink(back: 4.5), clock: new FastClock());
+        var res = await new Runtime(game, new Waiting(), Tmp("t.jsonl"), maxSeconds: 600).Run();
+        Assert.Equal("done", res.Status!.State);
     }
 
     [Test]
