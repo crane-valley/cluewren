@@ -44,6 +44,7 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 
 ### Fixed
 
+- A frame describer's `frames` call right after one whose answer was too large, or was cut off, is answered. It could say that no run serves frames in this folder.
 - `Actors`, `AllActors` and `Named` give every match, and say so when there are more than 20,000. In Godot they stopped after 1,000 objects, in Unity and Unreal after 10,000, without a word, so `Named` could miss an object of a large level.
 - The Unity regression worker shows the full message when the CLI refuses the test plan, such as which case is invalid. It showed only the error code.
 - `UiAct` with `set` and no value no longer clears a text field or flips a toggle. It is refused with what the control takes.
