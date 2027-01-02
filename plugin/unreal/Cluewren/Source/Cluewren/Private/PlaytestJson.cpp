@@ -402,7 +402,12 @@ TSharedPtr<FJsonValue> PropertyToJson(const FProperty* Property, const void* Val
 		}
 		if (Helper.Num() > MaxItems)
 		{
-			Out->SetStringField(TEXT("..."), Cut(Helper.Num()));
+			FString Note = TEXT("...");
+			while (Out->HasField(Note))
+			{
+				Note += TEXT('.');
+			}
+			Out->SetStringField(Note, Cut(Helper.Num()));
 		}
 		return MakeShared<FJsonValueObject>(Out);
 	}

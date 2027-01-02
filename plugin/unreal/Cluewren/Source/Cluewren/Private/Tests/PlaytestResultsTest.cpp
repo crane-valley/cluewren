@@ -16,6 +16,7 @@
 #include "Dom/JsonValue.h"
 #include "Editor.h"
 #include "Engine/Blueprint.h"
+#include "Engine/UserDefinedEnum.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
@@ -208,6 +209,19 @@ bool FCluewrenResultsLimitsTest::RunTest(const FString& Parameters)
 		FString Said;
 		Object->TryGetStringField(TEXT("..."), Said);
 		TestEqual(FString::Printf(TEXT("a map of %d: the note"), Num), Said, bCut ? Note : FString());
+	}
+
+	TMap<FName, FText> Dotted = {{FName(TEXT("...")), FText::FromString(TEXT("the game's"))}};
+	for (int32 i = 0; i < 4000; ++i)
+	{
+		Dotted.Add(FName(TEXT("Key"), i + 1), FText::GetEmpty());
+	}
+	const FMapProperty* Names = FindFProperty<FMapProperty>(UUserDefinedEnum::StaticClass(), TEXT("DisplayNameMap"));
+	if (TestNotNull(TEXT("a map of the engine with names as keys"), Names))
+	{
+		const TSharedPtr<FJsonObject> Object = PlaytestJson::PropertyToJson(Names, &Dotted)->AsObject();
+		TestEqual(TEXT("a cut map that has the note's key: its own value"), Object->GetStringField(TEXT("...")), FString(TEXT("the game's")));
+		TestEqual(TEXT("a cut map that has the note's key: the note"), Object->GetStringField(TEXT("....")), FString(TEXT("(1 more, 4001 in all)")));
 	}
 
 	const auto Sent = [](const FString& Text)
