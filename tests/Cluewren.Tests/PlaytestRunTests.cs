@@ -299,7 +299,7 @@ public class PlaytestRunTests
     public async Task An_exploration_says_when_its_time_limit_comes_before_the_end_of_its_play()
     {
         await using var editor = await FakeEditor.StartAsync();
-        await using var run = await OpenAsync(editor, new RunRequest("Look for bugs", "explore", TimeLimitMinutes: 0.001));
+        await using var run = await OpenAsync(editor, new RunRequest("Look for bugs", "explore", TimeLimitMinutes: 0.000001));
         Assert.Contains("Time is nearly up", run.Clock());
     }
 
