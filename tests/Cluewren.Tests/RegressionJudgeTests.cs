@@ -189,6 +189,50 @@ public sealed class RegressionJudgeTests
         Assert.ThrowsExactly<TestError>(() => Definitions.Input(TestInput.Key("e", "exit", 30001)));
     }
 
+    static void Refused(Reason reason, string detail, Action match)
+    {
+        var error = Assert.ThrowsExactly<TestError>(match);
+        Assert.Equal(reason, error.Reason);
+        Assert.Contains(detail, error.Detail);
+    }
+
+    [Test]
+    public void A_definition_that_differs_is_told_what_was_expected()
+    {
+        var d = Description.Definition;
+        void Match(Reason reason, string detail, TestDefinition definition, string map = "Assets/Tests/Chest.unity") =>
+            Refused(reason, detail, () => Definitions.Match(Trial.Test, new(map, definition), [Scene]));
+        TestDefinition With(int index, TestItem item) => d with { Items = [.. d.Items[..index], item, .. d.Items[(index + 1)..]] };
+
+        Match(Reason.InvalidScene, "Registered: Assets/Tests/Chest.unity.", d, "Assets/Tests/Chst.unity");
+        Match(Reason.InvalidReadId, "Read 1 is not registered for the scene. Registered: state (bool), count (int).",
+            d with { Reads = [d.Reads[0], TestRead.Int("cuont")] });
+        Match(Reason.InvalidReadId, "Read 1 repeats 'state'.", d with { Reads = [d.Reads[0], d.Reads[0]] });
+        Match(Reason.DefinitionMismatch, "The harness has 4 items, suite.json has 5: ready, open, reward, interacted, reached.",
+            d with { Items = d.Items[..4] });
+        Match(Reason.DefinitionMismatch, "Item 2 of the harness must be 'open'", With(1, TestItem.Given("opened", "chest", 0)));
+        Match(Reason.DefinitionMismatch, "'open' must have the role precondition", With(1, TestItem.Expect("open", "chest", 0)));
+        Match(Reason.DefinitionMismatch, "'open' must name each of its reads once", With(1, TestItem.Given("open", "chest", 2)));
+        Match(Reason.DefinitionMismatch, "item 'open' is not registered for the scene. Registered: chest, exit.",
+            With(1, TestItem.Given("open", "chset", 0)));
+        Match(Reason.DefinitionMismatch, "the interaction key 'chest' again", With(4, TestItem.Expect("reached", "chest", 0)));
+    }
+
+    [Test]
+    public void An_input_that_is_refused_is_told_its_form()
+    {
+        Definitions.Input(TestInput.Action("Player/Jump"));
+        foreach (var name in new[] { "", "/", "Player/", "a/b/c", "Player\\Jump", "../Jump", new string('a', 65) })
+            Refused(Reason.ForbiddenOperation, "Player/Jump", () => Definitions.Input(TestInput.Action(name)));
+        Refused(Reason.ForbiddenOperation, "A key's name", () => Definitions.Input(TestInput.Key("Player/Jump")));
+        Refused(Reason.ForbiddenOperation, "1 to 30000 ms", () => Definitions.Input(TestInput.Key("e", holdMs: 0)));
+        Refused(Reason.ForbiddenOperation, "interaction key", () => Definitions.Input(TestInput.Key("e", "Chest")));
+        Refused(Reason.ForbiddenOperation, "-1000 to 1000", () => Definitions.Input(TestInput.Move(1001, 0, 50)));
+        Refused(Reason.ForbiddenOperation, "key, input, move or pointer", () => Definitions.Input(new("rc", "edit", null, 0, 0, 10)));
+        Play();
+        Refused(Reason.InvalidResult, "item 'open' takes the interaction key chest", () => _judge.Begin(TestInput.Key("e", "exit")));
+    }
+
     [Test]
     [Arguments("describe", "{}")]
     [Arguments("prepareFailed", "{}")]

@@ -51,14 +51,7 @@ public sealed class Trace
         foreach (var (name, value) in fields)
         {
             json.WritePropertyName(name);
-            try
-            {
-                Jsonable.Write(json, value);
-            }
-            catch (Exception e) when (e is InvalidOperationException or ArgumentException)
-            {
-                json.WriteStringValue($"(unwritable: {e.GetType().Name})");
-            }
+            Jsonable.WriteSafe(json, value);
         }
         json.WriteEndObject();
     }
@@ -68,8 +61,14 @@ public sealed class Trace
         if (Interlocked.Exchange(ref _closed, 1) != 0)
             return;
         _events.Writer.TryComplete();
-        await _writer.ConfigureAwait(false);
-        await _file.DisposeAsync().ConfigureAwait(false);
+        try
+        {
+            await _writer.ConfigureAwait(false);
+        }
+        finally
+        {
+            await _file.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     public static List<JsonElement> Read(string path)

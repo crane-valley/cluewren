@@ -350,6 +350,21 @@ public class PlanTests : TempTests
         Assert.Contains("\n3 more not tried (12 at most): [\"way13\",\"way14\",\"way15\"]", text);
     }
 
+    sealed class Twice : LeverHarness
+    {
+        public Twice() => Plan = [new Step("cross_bridge", "Over", _ => true), Plan[0], new Step("cross_bridge", "Back", _ => false)];
+    }
+
+    [Test]
+    public async Task Two_steps_of_one_name_are_an_error_before_the_episode()
+    {
+        const string why = "2 plan steps are named cross_bridge: give each its own name";
+        var res = await new Runtime(_game, new Twice(), Tmp("t.jsonl"), maxSeconds: 5).Run();
+        Assert.Equal(why, res.Reason);
+        Assert.Empty(res.Options);
+        Assert.Contains(why, await Runtime.Check(_game, new Twice(), seconds: 3, restart: false));
+    }
+
     sealed class Loop : LeverHarness
     {
         public Loop()

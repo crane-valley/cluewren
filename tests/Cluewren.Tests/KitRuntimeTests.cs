@@ -419,9 +419,21 @@ public sealed class SlowFrameLink : FakeLink
     protected override Vec VelocityOf() => Held.Contains("W") ? Geom.Forward(Yaw) * 400 : new Vec();
 }
 
-public sealed class RampLink(bool ways = true) : FakeLink
+public sealed class RampLink(bool ways = true, bool hidden = false) : FakeLink
 {
+    static readonly Vec Foot = new(600, -400), Top = new(600, 200, 300);
+
+    bool _climbing;
+
     public List<Vec> Path { get; } = [];
+
+    protected override void Advance()
+    {
+        base.Advance();
+        _climbing |= ways && Pos.Dist2d(Foot) < 130;
+        if (_climbing && Pos.Dist2d(Top) < 130)
+            Pos = new Vec(Pos.X, Pos.Y, 400);
+    }
 
     protected override object? Read(string op, JsonElement args)
     {
@@ -429,9 +441,9 @@ public sealed class RampLink(bool ways = true) : FakeLink
         {
             var body = D(("sonar", D(("ways", new List<object>()))));
             if (ways)
-                body["ways_up"] = new List<object>
+                body["ways_up"] = hidden && Math.Abs(Geom.Bearing(Pos, Yaw, Foot)) > 45 ? [] : new List<object>
                 {
-                    D(("foot", new Vec(600, -400, 0).Ue()), ("top", new Vec(600, 200, 300).Ue()), ("rises_by", 300)),
+                    D(("foot", Foot.Ue()), ("top", Top.Ue()), ("rises_by", 300)),
                 };
             return D(("body", body));
         }
@@ -948,8 +960,32 @@ public class KitRuntimeTests : TempTests
         var link = new RampLink(ways: false);
         var game = Simulated(link);
         var r = await Drive(game, ct => Control.WalkTo(game, new Vec(600, 800, 400), within: 100, timeout: 30, ct: ct), 40);
-        Assert.True(r.Ok, r.ToString());
+        Assert.False(r.Ok, r.ToString());
+        Assert.StartsWith("below the target: it is 300 higher", r.Why);
+        Assert.Equal(300L, r.Data["height"]);
+        Assert.True(link.Pos.Dist2d(new Vec(600, 800)) < 150);
         Assert.True(link.Path.Min(p => p.Dist2d(new Vec(600, -400))) > 300);
+    }
+
+    [Test]
+    [Arguments(400, false)]
+    [Arguments(230, true)]
+    public async Task Walk_to_arrives_beneath_a_goal_within_reach_or_when_told_not_to_climb(double height, bool climb)
+    {
+        var game = Simulated(new RampLink(ways: false));
+        var r = await Drive(game, ct => Control.WalkTo(game, new Vec(600, 0, height), within: 100, climb: climb, ct: ct), 40);
+        Assert.True(r.Ok, r.ToString());
+        Assert.Equal("arrived", r.Why);
+    }
+
+    [Test]
+    public async Task Walk_to_looks_round_for_a_way_up_when_it_stands_beneath_the_goal()
+    {
+        var link = new RampLink(hidden: true);
+        var game = Simulated(link);
+        var r = await Drive(game, ct => Control.WalkTo(game, new Vec(600, 800, 400), within: 100, timeout: 40, ct: ct), 60);
+        Assert.True(r.Ok, r.ToString());
+        Assert.Equal(400, link.Pos.Z);
     }
 
     [Test]
@@ -1377,6 +1413,190 @@ public class KitRuntimeTests : TempTests
         Assert.Equal("done", res.Status!.State);
         Assert.Contains(res.Errors.Keys, key => key.StartsWith("facts: IndexOutOfRangeException"));
         Assert.Equal(true, ((Dictionary<string, object?>)res.LastFacts!)["opened"]);
+    }
+
+    sealed class NoDepth
+    {
+        public int Depth => throw new InvalidOperationException("no depth");
+    }
+
+    sealed class BrokenFacts : Harness
+    {
+        int _seen;
+
+        public override async Task<Obs> Observe(Game game) => new()
+        {
+            ["_pose"] = await game.Pose(), ["coins"] = 5, ["ahead"] = new List<object?> { 1, new NoDepth() },
+            ["where"] = new Dictionary<string, object?> { ["floor"] = 2, ["hole"] = new NoDepth() },
+        };
+
+        public override List<Option> Options(Obs obs) => [new("a", "a", Ticks(2)), new("b", "b", Ticks(2))];
+
+        public override Status Status(Obs obs) => ++_seen > 30 ? new Status("done", "seen") : new Status();
+    }
+
+    [Test]
+    public async Task A_fact_that_cant_be_written_is_named_and_costs_nothing_else()
+    {
+        const string why = "(unwritable: InvalidOperationException: no depth)";
+        var jev = new RecordingJev("a");
+        var res = await new Runtime(_game, new BrokenFacts(), Tmp("t.jsonl"), jev, 20).Run();
+        Assert.Equal("done", res.Status!.State);
+        var traced = OfKind(Tmp("t.jsonl"), "obs").First().GetProperty("facts");
+        foreach (var facts in new[] { res.Progress.LastFacts!.Value, traced, jev.Calls[0].State.GetProperty("situation") })
+        {
+            Assert.Equal(5, facts.GetProperty("coins").GetInt32());
+            Assert.Equal(why, facts.GetProperty("ahead").GetString());
+            Assert.Equal(2, facts.GetProperty("where").GetProperty("floor").GetInt32());
+            Assert.Equal(why, facts.GetProperty("where").GetProperty("hole").GetString());
+        }
+        Assert.Single(OfKind(Tmp("t.jsonl"), "end"));
+    }
+
+    sealed class TraceBreaker : CrateHarness
+    {
+        public override async Task Setup(Game game)
+        {
+            await base.Setup(game);
+            game.Log("note", null!);
+        }
+    }
+
+    [Test]
+    public async Task A_trace_that_cant_be_written_doesnt_cost_the_result()
+    {
+        var res = await new Runtime(_game, new TraceBreaker(), Tmp("t.jsonl"), new PickingJev("open_crate"), 20).Run();
+        Assert.Equal("done", res.Status!.State);
+        Assert.Contains(res.Errors.Keys, key => key.StartsWith("trace: NullReferenceException"));
+    }
+
+    [Test]
+    public void An_observation_reads_through_a_batch_read()
+    {
+        using var number = JsonDocument.Parse("12");
+        var failed = new Read<bool>(new GameException(400, "no property Open"));
+        var obs = new Obs
+        {
+            ["shut"] = new Read<bool>(false), ["hp"] = new Read<GameValue>(GameValue.Of(number.RootElement)),
+            ["name"] = new Read<string>("Gate"), ["bad"] = failed,
+        };
+        Assert.False(obs.Bool("shut"));
+        Assert.Equal(12.0, obs.Num("hp"));
+        Assert.Equal("Gate", obs.Text("name"));
+        Assert.Equal("Gate", obs.Get<string>("name"));
+        Assert.Equal(failed, obs.Get<Read<bool>>("bad"));
+        foreach (var read in new Action[] { () => obs.Bool("bad"), () => obs.Num("bad"), () => obs.Text("bad"), () => obs.Get<bool>("bad") })
+            Assert.Equal("no property Open", Assert.ThrowsExactly<GameException>(read).Message);
+        Assert.Equal("{\"shut\":false,\"hp\":12,\"name\":\"Gate\",\"bad\":\"(unreadable: no property Open)\"}", Fmt.Json(obs));
+        Assert.ThrowsExactly<GameException>(() => { Jsonable.Encode(obs, round: false); });
+    }
+
+    sealed class RespawnLink(double back, double stands = double.MaxValue) : FakeLink
+    {
+        protected override void Advance()
+        {
+            var passed = 2 * Elapse();
+            if (GameTime < stands)
+                Pass(passed);
+        }
+
+        protected override object? Read(string op, JsonElement args)
+        {
+            if (GameTime is not > 1.0 || GameTime >= back)
+                return base.Read(op, args);
+            return op switch
+            {
+                "context" => D(("world", "Main:/"), ("character", "")),
+                "pose" => throw new GameException(400, "No player"),
+                _ => base.Read(op, args),
+            };
+        }
+    }
+
+    sealed class FastClock : IClock
+    {
+        readonly RealClock _real = new();
+
+        public double Monotonic() => 20 * _real.Monotonic();
+
+        public ValueTask Delay(double seconds, CancellationToken ct = default) => _real.Delay(seconds, ct);
+
+        public ITicker Ticker(double seconds) => _real.Ticker(seconds);
+    }
+
+    sealed class Waiting : Harness
+    {
+        public Waiting() => (TickHz, StallSeconds) = (200, 0);
+
+        public override async Task<Obs> Observe(Game game) => new() { ["_pose"] = await game.Pose(), ["t"] = game.T };
+
+        public override Status Status(Obs obs) => obs.Num("t") > 5.0 ? new Status("done", "played on") : new Status();
+    }
+
+    [Test]
+    public async Task An_episode_waits_for_a_player_the_game_brings_back()
+    {
+        var res = await new Runtime(new Game(new RespawnLink(back: 4.5)), new Waiting(), Tmp("t.jsonl"), maxSeconds: 60).Run();
+        Assert.Equal("done", res.Status!.State);
+        Assert.True(res.Errors.Values.Sum() > Runtime.MaxConsecutiveErrors, $"{res.Errors.Values.Sum()} errors");
+    }
+
+    [Test]
+    public async Task An_episode_ends_when_the_player_stays_away()
+    {
+        var link = new RespawnLink(back: double.MaxValue);
+        var res = await new Runtime(new Game(link), new Waiting(), Tmp("t.jsonl"), maxSeconds: 60).Run();
+        Assert.Equal("the player is gone", res.Reason);
+        Assert.Equal("failed", res.Status!.State);
+        Assert.Contains("game.Pawn()", res.Status.Note);
+        Assert.True(link.GameTime >= 6.0, $"{link.GameTime}");
+    }
+
+    [Test]
+    public async Task A_slow_game_has_as_much_of_its_time_to_bring_the_player_back()
+    {
+        var game = new Game(new RespawnLink(back: 4.5), clock: new FastClock());
+        var res = await new Runtime(game, new Waiting(), Tmp("t.jsonl"), maxSeconds: 600).Run();
+        Assert.Equal("done", res.Status!.State);
+    }
+
+    [Test]
+    public async Task An_episode_ends_when_the_game_stands_still_without_a_player()
+    {
+        var clock = new VirtualClock();
+        var link = new RespawnLink(back: double.MaxValue, stands: 2.0) { Clock = clock };
+        var res = await new Runtime(new Game(link, clock: clock), new Waiting(), Tmp("t.jsonl"), maxSeconds: 60).Run();
+        Assert.Equal("the player is gone", res.Reason);
+    }
+
+    [Test]
+    [Arguments(true, "worked")]
+    [Arguments(false, "failed")]
+    [Arguments(null, "failed")]
+    public async Task An_option_at_its_time_limit_is_judged_by_its_effect(bool? effect, string how)
+    {
+        var option = new Option("hold", "Hold the point", Ticks(100000))
+        {
+            MaxSeconds = 0.3, Effect = effect is null ? null : (_, _) => effect,
+        };
+        var res = await new Runtime(_game, new Solo(option) { StallSeconds = 0 }, Tmp("t.jsonl"), maxSeconds: 1.5).Run();
+        var counted = res.Options["hold"];
+        Assert.True(counted.Get("timed_out") >= 1, string.Join(", ", counted));
+        Assert.Equal(counted.Get("timed_out"), counted.Get(how));
+        Assert.True(counted.Get("interrupted") <= 1, string.Join(", ", counted));
+        Assert.Contains(OfKind(Tmp("t.jsonl"), "option_end"), e => e.GetProperty("why").GetString() == "took longer than 0s"
+            && !e.GetProperty("ok").GetBoolean());
+    }
+
+    [Test]
+    public async Task Keep_away_doesnt_run_where_it_feels_nothing()
+    {
+        var link = new FakeLink { Clock = new VirtualClock() };
+        var game = Looking(link, link.Clock);
+        var r = await Drive(game, ct => Control.KeepAway(game, new Vec(-200, 0, 100), ct: ct));
+        Assert.Equal("no way out: the sonar gave no answer", r.Why);
+        Assert.False(r.Ok);
+        Assert.Equal(new Vec(0, 0, 100), link.Pos);
     }
 
     sealed class TidyUp(Option option) : Harness

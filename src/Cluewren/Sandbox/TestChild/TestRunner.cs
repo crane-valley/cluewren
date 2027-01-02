@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Reflection;
 using System.Text.Json;
 using Cluewren.Kit;
 
@@ -46,6 +47,13 @@ sealed class TestRunner(JsonElement init, LineReader input, LineWriter output)
         finally { ArrayPool<byte>.Shared.Return(line.Rented); }
     }
 
+    static void Tell(string what, Exception e)
+    {
+        if (e is TargetInvocationException { InnerException: { } inner })
+            e = inner;
+        Console.Error.WriteLine($"{what}: {e.GetType().Name}: {Fmt.Cut(e.Message, 1000)}");
+    }
+
     void Fault(string reason) => Ask("terminal", new { endKind = "fault", reasonCode = reason, item = (object?)null });
 
     public int Run()
@@ -58,7 +66,7 @@ sealed class TestRunner(JsonElement init, LineReader input, LineWriter output)
             try { _harness.Teardown(); return 0; }
             catch (Exception e)
             {
-                Console.Error.WriteLine($"teardown_error: {e.GetType().Name}");
+                Tell("teardown_error", e);
                 return 1;
             }
         }
@@ -79,19 +87,19 @@ sealed class TestRunner(JsonElement init, LineReader input, LineWriter output)
                     if (definition?.Reads == null || definition.Items == null ||
                         definition.Reads.Any(r => r?.Id == null || r.Type == null) ||
                         definition.Items.Any(i => i?.Id == null || i.Role == null || i.Reads == null))
-                        throw new InvalidDataException();
+                        throw new InvalidDataException("Describe must return its reads and items, each with its ID, type, role and reads.");
                     var proposed = new TestDescription(map ?? "", definition);
                     // Keep malformed definitions on the preparation path so the parent can request cleanup.
                     if (definition.Reads.Length > 64 || definition.Items.Length > 33 ||
                         definition.Items.Any(i => i.Reads.Length > 64) ||
                         JsonSerializer.SerializeToUtf8Bytes(proposed, Format).Length > 65536 - 256)
-                        throw new InvalidDataException();
+                        throw new InvalidDataException("Describe returned more than 64 reads, 33 items or 64 KiB.");
                     description = proposed;
                 }
             }
             catch (Exception e)
             {
-                Console.Error.WriteLine($"{reason}: {e.GetType().Name}");
+                Tell(reason, e);
             }
             if (description == null)
                 Ask("prepareFailed", new { reasonCode = reason });
@@ -137,17 +145,26 @@ sealed class TestRunner(JsonElement init, LineReader input, LineWriter output)
                         ? _harness!.Options(item.Id, sample, response.GetProperty("navigation")
                             .Deserialize<TestNavigation>(Format)).Take(2).ToArray() : [];
                     // A faulty check is local to its case. The parent still verifies every report independently.
-                    if (state is CheckState.Met or CheckState.Mismatch &&
-                        (item.Reads.Any(i => sample.Values[definition.Reads[i].Id].ValueKind == JsonValueKind.Null) ||
-                         item.InteractionKey != null && operationId == null &&
-                         (state == CheckState.Met || item.Role != "precondition" || item.Reads.Length == 0)))
-                        throw new InvalidOperationException();
-                    if (!Enum.IsDefined(state) || options.Any(o => o?.Kind == null || o.Control == null))
-                        throw new InvalidOperationException();
+                    if (state is CheckState.Met or CheckState.Mismatch)
+                    {
+                        var missing = item.Reads.Select(i => definition.Reads[i].Id)
+                            .FirstOrDefault(id => sample.Values[id].ValueKind == JsonValueKind.Null);
+                        if (missing != null)
+                            throw new InvalidOperationException(
+                                $"Check answered {state} while the read {missing} has no value: answer Unknown.");
+                        if (item.InteractionKey != null && operationId == null &&
+                            (state == CheckState.Met || item.Role != "precondition" || item.Reads.Length == 0))
+                            throw new InvalidOperationException(
+                                $"Check answered {state} before the interaction {item.InteractionKey} had an outcome: answer Pending.");
+                    }
+                    if (!Enum.IsDefined(state))
+                        throw new InvalidOperationException("Check must answer Pending, Met, Mismatch or Unknown.");
+                    if (options.Any(o => o?.Kind == null || o.Control == null))
+                        throw new InvalidOperationException("Options returned an input without a kind or a control.");
                 }
                 catch (Exception e)
                 {
-                    Console.Error.WriteLine($"kit_exception: {item.Id}: {e.GetType().Name}");
+                    Tell($"kit_exception: {item.Id}", e);
                     _observationErrors++;
                     Fault("kit_exception");
                     return;
@@ -160,6 +177,7 @@ sealed class TestRunner(JsonElement init, LineReader input, LineWriter output)
                         return;
                     if (options.Length > 1)
                     {
+                        Console.Error.WriteLine($"no_policy: {item.Id}: Options returned more than one input.");
                         Fault("no_policy");
                         return;
                     }
@@ -169,6 +187,7 @@ sealed class TestRunner(JsonElement init, LineReader input, LineWriter output)
                         // Reject unbounded strings before an oversized frame can prevent the stop handshake.
                         if (option.Kind.Length > 64 || option.Control.Length > 64 || option.InteractionKey?.Length > 64)
                         {
+                            Console.Error.WriteLine($"forbidden_operation: {item.Id}: an input's names take up to 64 characters.");
                             Fault("forbidden_operation");
                             return;
                         }

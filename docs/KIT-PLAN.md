@@ -7,7 +7,7 @@ A goal that takes steps in order (gather, then make, then use; open, then cross,
 current step's options (plus urgent ones), tells it the plan's standing (`plan.done`, `plan.now`, `plan.next`), ends
 an episode that stands still (no step advancing, no option working, for `StallSeconds`; or one step taking
 `StepSeconds` though options work) as STALLED, and on a continuation (run_harness restart=false) hands `Resume` the
-progress so the steps done stay done.
+progress so the steps done stay done. Give each step its own name: an episode doesn't start with two of one name.
 
 ```csharp
 class RepairHarness : Harness {

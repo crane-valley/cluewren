@@ -35,12 +35,15 @@ A probe of a fight is a few shots or swings, enough to read the damage per hit: 
 - `Shoot(game, target, key: "LeftMouseButton", every: 0.3, closeTo: 500, alive: null, timeout: 10)`: ranged: turns to
   the actor and walks toward it while it is out of sight, aims, presses `key` every `every` seconds (the weapon's refire
   time) while the crosshair is on it, and walks in to `closeTo` while the crosshair misses, until alive() is false or the
-  actor is gone. Fails with "no line of sight" when it still can't see the actor from beside it. `.Data`: shots.
+  actor is gone. Fails with "no line of sight" when it still can't see the actor from beside it, with "no such actor" when
+  there was none at the start, and with "can't read" when the player, the camera or the actor can't be read. An error in
+  alive() is thrown on. `.Data`: shots.
 - `await Foes(game, cls, health: "Health")` -> `List<Foe>`, the living ones, nearest first, each with `Actor`, `At`,
-  `Distance`, `Health`, `Visible`, `CrosshairOn`. Made for Observe.
+  `Distance`, `Health`, `Visible`, `CrosshairOn`. Made for Observe. An actor whose health can't be read is left out; when
+  none of them has a number in that property, it throws: pass the game's own name with `health:`.
 - `Melee(game, target, key, reach: 150, cooldown: 0.5, alive: null, timeout: 12)`: close in and strike every cooldown
   while in reach and aimed, until alive() is false. alive is a `Func<ValueTask<bool>>`, as in
-  `alive: async () => await game.Get(wolf, "Health") > 0`.
+  `alive: async () => await game.Get(wolf, "Health") > 0`. Fails like `Shoot` with "no such actor" and "can't read".
 - `StrikeAndRetreat(game, target, key, reach: 150, strikes: 1, cooldown: 0.5, retreat: null, recover: 2.0, alive: null,
   health: null, timeout: 30)`: hit and run, for a fight a straight `Melee` loses (the enemy out-trades the player in
   reach): close in, strike `strikes` times, back off to `retreat` (3 x reach) and wait `recover` (its attack's recovery:

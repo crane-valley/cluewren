@@ -15,7 +15,8 @@ public sealed class TrialEntry(Attempt attempt)
     public Reason Reason { get; private set; } = Reason.None;
     public TrialExecution? Execution { get; private set; }
     public string? Diagnostics => Execution?.Result.Reasons.Any(r => r is
-        Reason.CompileError or Reason.DescribeException or Reason.KitException or Reason.TeardownError or Reason.ChildExit) == true
+        Reason.CompileError or Reason.DescribeException or Reason.KitException or Reason.NoPolicy or
+        Reason.TeardownError or Reason.ChildExit || r == Reason.ForbiddenOperation && Execution.Detail == null) == true
         ? $".cluewren/runs/{attempt.Id:D}/work/compiler.log" : null;
 
     public void NotRun(Reason reason)

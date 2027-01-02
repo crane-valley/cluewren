@@ -118,6 +118,13 @@ public static class Jsonable
                     Write(json, item, depth + 1, round);
                 json.WriteEndArray();
                 break;
+            // Unrounded is what goes to the game: there the failed read itself is thrown, not its text written as a value.
+            case IRead { Error: { } error } when round:
+                json.WriteStringValue($"(unreadable: {error.Message})");
+                break;
+            case IRead read:
+                Write(json, read.Value, depth, round);
+                break;
             default:
                 WriteObject(json, value, depth, round);
                 break;
@@ -240,11 +247,55 @@ public static class Jsonable
     static string Snake(string name) =>
         name.Length == 0 || !char.IsUpper(name[0]) ? name : JsonNamingPolicy.SnakeCaseLower.ConvertName(name);
 
-    public static byte[] Encode(object? value, bool round = true)
+    public static byte[] Encode(object? value, bool round = true) => Encode(Plain, json => Write(json, value, 0, round));
+
+    static byte[] Encode(JsonWriterOptions options, Action<Utf8JsonWriter> write)
     {
         using var stream = new MemoryStream();
-        using (var json = new Utf8JsonWriter(stream, Plain))
-            Write(json, value, 0, round);
+        using (var json = new Utf8JsonWriter(stream, options))
+            write(json);
         return stream.ToArray();
+    }
+
+    // The value gets a buffer of its own: a writer can't take back the half of an object written before an exception.
+    internal static void WriteSafe(Utf8JsonWriter json, object? value) =>
+        json.WriteRawValue(EncodeSafe(value, json.Options, 0), skipInputValidation: true);
+
+    internal static byte[] EncodeSafe(object? value) => EncodeSafe(value, Plain, 0);
+
+    static byte[] EncodeSafe(object? value, JsonWriterOptions options, int depth)
+    {
+        try
+        {
+            return Encode(options, json => Write(json, value));
+        }
+        catch (Exception e)
+        {
+            if (value is Dictionary<string, object?> map && depth < MaxDepth)
+            {
+                try
+                {
+                    return Encode(options, json => WriteEach(json, map, options, depth + 1));
+                }
+                catch (Exception each)
+                {
+                    e = each;
+                }
+            }
+            while (e is TargetInvocationException { InnerException: { } inner })
+                e = inner;
+            return Encode(options, json => json.WriteStringValue($"(unwritable: {e.GetType().Name}: {e.Message})"));
+        }
+    }
+
+    static void WriteEach(Utf8JsonWriter json, Dictionary<string, object?> map, JsonWriterOptions options, int depth)
+    {
+        json.WriteStartObject();
+        foreach (var (key, value) in map)
+        {
+            json.WritePropertyName(key);
+            json.WriteRawValue(EncodeSafe(value, options, depth), skipInputValidation: true);
+        }
+        json.WriteEndObject();
     }
 }

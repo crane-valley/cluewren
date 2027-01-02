@@ -52,44 +52,75 @@ public static class Definitions
         Require(scenes.Length > 0 && scenes.DistinctBy(s => s.Path, StringComparer.OrdinalIgnoreCase).Count() == scenes.Length &&
             scenes.DistinctBy(s => s.Guid).Count() == scenes.Length, Reason.RegistryMismatch);
         var match = scenes.SingleOrDefault(s => s.Path == description.StartMap);
-        Require(ScenePath(description.StartMap) && match != null, Reason.InvalidScene);
+        Require(ScenePath(description.StartMap) && match != null, Reason.InvalidScene,
+            $"StartMap is not a registered scene. Registered: {List(scenes.Select(s => s.Path))}.");
         var definition = description.Definition;
-        Require(!definition.UseNavigation || match!.ChecksTargets, Reason.DefinitionMismatch);
+        Require(!definition.UseNavigation || match!.ChecksTargets, Reason.DefinitionMismatch,
+            "UseNavigation needs a scene with target checks.");
         var reads = definition.Reads;
-        Require(reads.Length <= 64 && reads.All(Read) && reads.DistinctBy(r => r.Id).Count() == reads.Length &&
-            reads.All(r => match!.Reads.Contains(r)), Reason.InvalidReadId);
+        Require(reads.Length <= 64, Reason.InvalidReadId, "A harness declares at most 64 reads.");
+        for (int i = 0; i < reads.Length; i++)
+        {
+            Require(Read(reads[i]) && match!.Reads.Contains(reads[i]), Reason.InvalidReadId,
+                $"Read {i} is not registered for the scene. Registered: {List(match!.Reads.Select(r => $"{r.Id} ({r.Type})"))}.");
+            Require(!reads[..i].Any(r => r.Id == reads[i].Id), Reason.InvalidReadId, $"Read {i} repeats '{reads[i].Id}'.");
+        }
         var names = test.Items.ToArray();
-        Require(definition.Items.Length == names.Length, Reason.DefinitionMismatch);
+        Require(definition.Items.Length == names.Length, Reason.DefinitionMismatch,
+            $"The harness has {definition.Items.Length} items, suite.json has {names.Length}: {List(names)}.");
         HashSet<string> keys = [];
         string? previous = null;
         for (int i = 0; i < names.Length; i++)
         {
             var item = definition.Items[i];
             string role = test.Role(i);
-            Require(item != null && item.Id == names[i] && item.Role == role &&
-                (item.Reads.Length > 0 || item.InteractionKey != null) &&
-                item.Reads.All(index => index >= 0 && index < reads.Length) &&
-                item.Reads.Distinct().Count() == item.Reads.Length, Reason.DefinitionMismatch);
-            if (item!.InteractionKey is { } key)
-                Require(i != 0 && (key == previous || keys.Add(key)) && match!.ChecksTargets &&
-                    match.Interactions.Any(op => op.Key == key), Reason.DefinitionMismatch);
+            Require(item != null && item.Id == names[i], Reason.DefinitionMismatch,
+                $"Item {i + 1} of the harness must be '{names[i]}', as in suite.json.");
+            Require(item!.Role == role, Reason.DefinitionMismatch, $"Item '{names[i]}' must have the role {role}.");
+            Require(item.Reads.Length > 0 || item.InteractionKey != null, Reason.DefinitionMismatch,
+                $"Item '{names[i]}' needs a read or an interaction key.");
+            Require(item.Reads.All(index => index >= 0 && index < reads.Length) &&
+                item.Reads.Distinct().Count() == item.Reads.Length, Reason.DefinitionMismatch,
+                $"Item '{names[i]}' must name each of its reads once, by its index in the harness's {reads.Length} reads, from 0.");
+            if (item.InteractionKey is { } key)
+            {
+                Require(i != 0, Reason.DefinitionMismatch, $"The initial item '{names[i]}' takes no interaction key.");
+                Require(match!.ChecksTargets && match.Interactions.Any(op => op.Key == key), Reason.DefinitionMismatch,
+                    $"The interaction key of item '{names[i]}' is not registered for the scene. "
+                    + $"Registered: {List(match.Interactions.Select(op => op.Key))}.");
+                Require(key == previous || keys.Add(key), Reason.DefinitionMismatch,
+                    $"Item '{names[i]}' takes up the interaction key '{key}' again: only adjacent items can share one.");
+            }
             previous = item.InteractionKey;
         }
         return match!;
     }
 
+    static string List(IEnumerable<string> names) => string.Join(", ", names) is { Length: > 0 } text ? text : "none";
+
+    static bool Name(string? name) => name is { Length: >= 1 and <= 64 } &&
+        name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+
     public static void Input(TestInput input)
     {
-        Require(input.HoldMs is >= 1 and <= 30000 && (input.InteractionKey == null || TestSuite.Id(input.InteractionKey)) &&
-            input.Kind switch
-            {
-                "key" or "input" => input.Control is { Length: >= 1 and <= 64 } &&
-                    input.Control.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') && input.X == 0 && input.Y == 0,
-                "move" => input.Control == "" && input.InteractionKey == null &&
+        Require(input.HoldMs is >= 1 and <= 30000, Reason.ForbiddenOperation, "An input is held for 1 to 30000 ms.");
+        Require(input.InteractionKey == null || TestSuite.Id(input.InteractionKey), Reason.ForbiddenOperation,
+            "The interaction key of an input must be one that its item declares.");
+        var (valid, form) = input.Kind switch
+        {
+            "key" => (Name(input.Control) && input.X == 0 && input.Y == 0,
+                "A key's name takes 1 to 64 letters, digits, '-' or '_'."),
+            "input" => (input.Control is { Length: <= 64 } && input.Control.Split('/') is { Length: <= 2 } parts &&
+                    parts.All(Name) && input.X == 0 && input.Y == 0,
+                "An action is named as Jump or Player/Jump, in up to 64 letters, digits, '-' or '_'."),
+            "move" => (input.Control == "" && input.InteractionKey == null &&
                     input.X is >= -1000 and <= 1000 && input.Y is >= -1000 and <= 1000,
-                "pointer" => input.Control == "" && input.X is >= 0 and <= 65535 && input.Y is >= 0 and <= 65535,
-                _ => false,
-            }, Reason.ForbiddenOperation);
+                "A move takes x and y from -1000 to 1000 and no interaction key."),
+            "pointer" => (input.Control == "" && input.X is >= 0 and <= 65535 && input.Y is >= 0 and <= 65535,
+                "A pointer takes x and y from 0 to 65535."),
+            _ => (false, "An input's kind is key, input, move or pointer."),
+        };
+        Require(valid, Reason.ForbiddenOperation, form);
     }
 }
 

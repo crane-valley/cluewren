@@ -9,7 +9,14 @@ public readonly record struct Pose(Vec At, Vec Eye, double Yaw, double Pitch, Ve
     public bool OnGround => Ground is true;
 }
 
-public readonly struct Read<T>
+interface IRead
+{
+    object? Value { get; }
+
+    GameException? Error { get; }
+}
+
+public readonly struct Read<T> : IRead
 {
     readonly T _value;
 
@@ -30,6 +37,8 @@ public readonly struct Read<T>
     public bool Ok => Error is null;
 
     public T Value => Error is null ? _value : throw Error;
+
+    object? IRead.Value => Value;
 
     public T? OrDefault => Error is null ? _value : default;
 
@@ -67,6 +76,7 @@ public sealed partial class Game
     readonly WaitCounter _rootWaits = new();
     GameValue? _context;
     double _contextAt;
+    bool _flat;
     double _calibratedAt = -1e9;
     const int StillAfter = 3;
     int _stillX, _stillY, _stillLevels;
@@ -413,6 +423,7 @@ public sealed partial class Game
         {
             _context = await Request("context", (Action<Utf8JsonWriter>?)null, null, ct).ConfigureAwait(false);
             _contextAt = Clock.Monotonic();
+            _flat = Engine is Godot && _context.Value["dimension"].Text == "2d";
         }
         return _context.Value;
     }
@@ -623,7 +634,7 @@ public sealed partial class Game
 
     public Vec? ToKit(GameValue value) => Engine.ToKit(value);
 
-    public Dictionary<string, object?> ToNative(Vec value) => Engine.ToNative(value);
+    public Dictionary<string, object?> ToNative(Vec value) => _flat ? Godot.ToNative2D(value) : Engine.ToNative(value);
 
     public async ValueTask<Vec> Me(CancellationToken ct = default) =>
         (await Pose(ct).ConfigureAwait(false)).At;

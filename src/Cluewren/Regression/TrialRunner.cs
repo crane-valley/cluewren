@@ -79,8 +79,7 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
         catch (Exception e)
         {
             result.Record(Failure(e));
-            if (e is TestError { Reason: Reason.IsolationError or Reason.CleanupError, Detail.Length: > 0 } problem)
-                detail = problem.Detail[..Math.Min(512, problem.Detail.Length)];
+            detail = Detail(e);
         }
         finally
         {
@@ -135,6 +134,7 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
                         {
                             // A complete envelope still has an acknowledgement slot for the stop signal.
                             result.Record(e.Reason);
+                            detail ??= Detail(e);
                         }
                     }
                     await child.Finish(finishing.Token);
@@ -169,6 +169,13 @@ public sealed class TrialRunner(ITestEditor editor, TestBaseline baseline, strin
         }
         return new(result, judge?.Evidence ?? [], watch.Elapsed.TotalSeconds, scene, cleanup, detail);
     }
+
+    static string? Detail(Exception e) => e is TestError
+    {
+        Reason: Reason.IsolationError or Reason.CleanupError or Reason.DefinitionMismatch or Reason.InvalidScene or
+            Reason.InvalidReadId or Reason.ForbiddenOperation or Reason.InvalidResult,
+        Detail.Length: > 0
+    } problem ? problem.Detail[..Math.Min(512, problem.Detail.Length)] : null;
 
     public static Reason Failure(Exception e) => e switch
     {

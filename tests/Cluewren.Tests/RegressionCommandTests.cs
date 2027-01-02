@@ -431,7 +431,8 @@ public sealed class RegressionCommandTests : IDisposable
             Assert.Equal("kit_exception", entry.GetProperty("reason").GetString());
             var log = entry.GetProperty("diagnostics").GetString()!;
             Assert.Equal($".cluewren/runs/{entry.GetProperty("trialId").GetGuid():D}/work/compiler.log", log);
-            Assert.Contains("kit_exception:", File.ReadAllText(Path.Combine(Project, log)));
+            Assert.Contains(problem == "premature" ? "Check answered Met before the interaction chest had an outcome"
+                : "while the read state has no value", File.ReadAllText(Path.Combine(Project, log)));
             Assert.DoesNotContainSubstring(Path.GetFileName(log), xml);
         });
         Assert.Equal(2, _editor.Starts);
@@ -549,6 +550,30 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.All(attempts, attempt => Assert.Equal(reason, attempt.GetProperty("reason").GetString()));
         Assert.Equal(starts, _editor.Starts);
         Assert.Equal(2, _editor.Verified);
+    }
+
+    [Test, RequiresWindows(windows11X64: true)]
+    public async Task A_definition_that_differs_from_the_plan_says_where()
+    {
+        File.WriteAllText(Harness, RegressionChildTests.Source.Replace("TestItem.Given(\"open\"", "TestItem.Given(\"private-diagnostic\""));
+        Assert.Equal(2, await Invoke("--junit", Xml));
+        const string detail = "Item 2 of the harness must be 'open', as in suite.json.";
+        var attempt = Report().GetProperty("attempts")[0];
+        Assert.Equal("definition_mismatch", attempt.GetProperty("reason").GetString());
+        Assert.Equal(detail, attempt.GetProperty("detail").GetString());
+        Assert.Contains($"chest: {detail}", _error.ToString());
+        Assert.DoesNotContainSubstring("private-diagnostic", $"{Report()} {_error} {_output} {File.ReadAllText(Xml)}");
+    }
+
+    [Test, RequiresWindows(windows11X64: true)]
+    public async Task The_text_of_a_harness_exception_stays_in_the_private_log()
+    {
+        File.WriteAllText(Harness, RegressionChildTests.Source.Replace("if (item == \"ready\")",
+            "if (item == \"ready\") throw new Exception(\"private diagnostic\"); if (item == \"ready\")"));
+        Assert.Equal(2, await Invoke("--junit", Xml));
+        var log = Report().GetProperty("attempts")[0].GetProperty("diagnostics").GetString()!;
+        Assert.Contains("kit_exception: ready: Exception: private diagnostic", File.ReadAllText(Path.Combine(Project, log)));
+        Assert.DoesNotContainSubstring("private diagnostic", $"{Report()} {_error} {_output} {File.ReadAllText(Xml)}");
     }
 
     [Test, RequiresWindows(windows11X64: true)]
