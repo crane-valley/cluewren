@@ -756,11 +756,11 @@ public sealed partial class PlaytestRun : IAsyncDisposable
 
     public ToolResult AfterEnd(string tool, JsonObject args)
     {
-        if (_report is not null)
+        if (_report is not null && _unsaved is null)
             return ToolResult.Say($"Run {RunId} has ended ({Ended}); its report is {ReportFile}. Tell the user its outcome; "
                 + "start_run starts another.", true);
         if (tool != "report")
-            return ToolResult.Say($"Run {RunId} has ended ({Ended}) without a report. Call report with what its episodes "
+            return ToolResult.Say($"Run {RunId} has ended ({Ended}) without a saved report. Call report with what its episodes "
                 + $"showed: {ReportFile} says only that it ended. Then tell the user the outcome. No other tool works on this run; "
                 + "start_run starts another.", true);
         if (Unfounded(args) is { } problem)

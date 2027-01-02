@@ -452,7 +452,7 @@ public class PlaytestRunTests
     }
 
     [Test]
-    public async Task A_run_whose_report_cannot_be_saved_still_ends_and_says_so()
+    public async Task A_run_whose_report_cannot_be_saved_still_ends_says_so_and_takes_it_again()
     {
         await using var editor = await FakeEditor.StartAsync();
         await using var run = await OpenAsync(editor, new RunRequest("Open the gate", "verify"));
@@ -463,6 +463,10 @@ public class PlaytestRunTests
         });
         Assert.Contains("its report couldn't be saved", answer.Text);
         Assert.Equal("reported", run.Ended);
+
+        Directory.Delete(Path.Combine(run.RunFolder, "report.json"));
+        Assert.StartsWith("Reported.", (await run.CallAsync("report", Report("INCONCLUSIVE", "the gate never showed"))).Text);
+        Assert.Equal("the gate never showed", (string?)(await SavedAsync(run))["summary"]);
     }
 
     [Test]

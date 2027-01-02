@@ -35,9 +35,11 @@ request that started the run for its report. The name is self-reported and grant
 - `frames` requires the existing `frame_run`. A frame describer can work in another process under
   the same user, as in ADR 0021. It needs neither of the other handles.
 
-These identifiers select live operations. The process still owns one playtest at a time, and a
-second playtest must wait. The plugin bridge, the game and the saved report never receive the new
-handles. Losing the server process loses its live operations.
+These identifiers select live operations. One exception: the `run_handle` of the last run that
+ended without a report, such as when the game was closed, still takes one `report`, even while the
+next run goes on. The process still owns one playtest at a time, and a second playtest must wait.
+The plugin bridge, the game and the saved report never receive the new handles. Losing the server
+process loses its live operations.
 
 ## Consequences
 
