@@ -131,6 +131,8 @@ public sealed partial class Connect(Action<string> say, Func<string[], (int? Cod
         }
         info.RedirectStandardOutput = true;
         info.RedirectStandardError = true;
+        info.StandardOutputEncoding = Utf8;
+        info.StandardErrorEncoding = Utf8;
         info.UseShellExecute = false;
         try
         {

@@ -68,6 +68,7 @@ public sealed partial class PlaytestRun : IAsyncDisposable
     JsonObject? _report;
     int _described;
     string? _lookFailed;
+    string? _unsaved;
     bool _busy;
 
     PlaytestRun(BridgeLink link, RunRequest request, HarnessHost host, FrameRecorder recorder, string project, string memory,
@@ -75,8 +76,8 @@ public sealed partial class PlaytestRun : IAsyncDisposable
     {
         (_link, _request, _host, _recorder, _project, _memory, RunFolder, RunId, _client) =
             (link, request, host, recorder, project, memory, runFolder, runId, client);
-        _budget = request.TimeLimitMinutes is > 0 ? request.TimeLimitMinutes.Value * 60 : DefaultBudget;
         _playSeconds = request.Kind == "explore" ? (request.Minutes ?? double.Parse(DefaultExploreMinutes, CultureInfo.InvariantCulture)) * 60 : null;
+        _budget = request.TimeLimitMinutes is > 0 ? request.TimeLimitMinutes.Value * 60 : DefaultBudget + (_playSeconds ?? 0);
     }
 
     public string RunId { get; }
@@ -400,7 +401,7 @@ public sealed partial class PlaytestRun : IAsyncDisposable
                 outcome = report.RootElement.TryGetProperty("outcome", out var o) ? o.GetString() ?? outcome : outcome;
                 summary = report.RootElement.TryGetProperty("summary", out var s) ? s.GetString() ?? "" : "";
             }
-            catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+            catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException or InvalidOperationException)
             {
             }
             lines.Add($"- runs/{id}: {prompt} -> {outcome}: {(summary.Length > 300 ? summary[..300] : summary)}");
@@ -678,7 +679,7 @@ public sealed partial class PlaytestRun : IAsyncDisposable
         }
         else
             line += "]";
-        if (left is { } remainingPlay)
+        if (left is { } remainingPlay && remainingPlay < _budget - used)
         {
             if (_report is null && remainingPlay < 5)
                 line += $" The exploration's play time is up: call report now with what the episodes so far showed (the run ends in {F(Math.Max(0, PlayGrace + remainingPlay), 0)} s).";
@@ -810,6 +811,8 @@ public sealed partial class PlaytestRun : IAsyncDisposable
 
     async Task<string> ReportAsync(JsonObject args, CancellationToken ct)
     {
+        if (Text(args, "summary") is null)
+            return "Not reported: summary must be a string.";
         var outcome = (Text(args, "outcome") ?? "").Trim();
         var upper = outcome.ToUpperInvariant();
         if (_host.Episodes == 0 && upper != "INCONCLUSIVE")
@@ -830,7 +833,8 @@ public sealed partial class PlaytestRun : IAsyncDisposable
             if (args[field] is { } value)
                 _report[field] = value.DeepClone();
         await FinishAsync(null, ct).ConfigureAwait(false);
-        return "Reported. You can stop now.";
+        return _unsaved is null ? "Reported. You can stop now."
+            : $"The run has ended, but its report couldn't be saved ({_unsaved}). Tell the user the outcome and the evidence. You can stop now.";
     }
 
     public void StopPlaying() => _host.EndEpisode();
@@ -896,9 +900,17 @@ public sealed partial class PlaytestRun : IAsyncDisposable
         report["kit"] = KitVersion;
         report["level_modified"] = inPlay;
         report["research_modified"] = research;
-        File.WriteAllText(Path.Combine(RunFolder, "report.json"),
-            report.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), Utf8);
-        File.WriteAllText(Path.Combine(_memory, KitFile), KitVersion, Utf8);
+        try
+        {
+            File.WriteAllText(Path.Combine(RunFolder, "report.json"),
+                report.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), Utf8);
+            File.WriteAllText(Path.Combine(_memory, KitFile), KitVersion, Utf8);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _unsaved = e.Message;
+            Console.Error.WriteLine($"report of run {RunId} not saved: {e.Message}");
+        }
         Ended = stopped ?? "reported";
         try
         {

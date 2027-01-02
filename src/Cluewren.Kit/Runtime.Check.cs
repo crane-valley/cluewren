@@ -27,6 +27,22 @@ public sealed partial class Runtime
         IReadOnlyList<string>? only = null, CancellationToken ct = default)
     {
         var text = new List<string>();
+        try
+        {
+            await Check(text, game, harness, seconds, restart, only, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            text.Add("\nTHE CHECK WAS STOPPED HERE: what it found until then is above.");
+        }
+        return string.Join("\n", text);
+    }
+
+    static async Task Check(List<string> text, Game game, Harness harness, double seconds, bool restart,
+        IReadOnlyList<string>? only, CancellationToken ct)
+    {
+        bool Failed(Exception e) => e is not OperationCanceledException || !ct.IsCancellationRequested;
+
         var done = new Dictionary<string, double?>();
         var noted = new HashSet<string>();
         List<Step> plan = [];
@@ -62,10 +78,10 @@ public sealed partial class Runtime
         {
             await harness.Setup(game).ConfigureAwait(false);
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e) when (Failed(e))
         {
             text.Add("setup() failed:\n" + e);
-            return string.Join("\n", text);
+            return;
         }
         text.Add("setup() ran.");
         plan = harness.Plan?.ToList() ?? [];
@@ -77,10 +93,10 @@ public sealed partial class Runtime
         {
             (obs, status, opts, step) = await Look().ConfigureAwait(false);
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e) when (Failed(e))
         {
             text.Add("observe/status/options failed on the first observation:\n" + e);
-            return string.Join("\n", text);
+            return;
         }
         text.Add($"First observation: status={status.State}{(status.Note.Length > 0 ? $" ({status.Note})" : "")}");
         if (status.Over)
@@ -104,7 +120,7 @@ public sealed partial class Runtime
             {
                 (obs, status, opts, step) = await Look().ConfigureAwait(false);
             }
-            catch (Exception e) when (e is not OperationCanceledException)
+            catch (Exception e) when (Failed(e))
             {
                 text.Add($"\n{name}: observe failed before it:\n" + e);
                 continue;
@@ -143,7 +159,7 @@ public sealed partial class Runtime
                     await game.Clock.Delay(1.0 / Math.Max(1.0, harness.TickHz), ct).ConfigureAwait(false);
                 }
             }
-            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+            catch (Exception e) when (Failed(e))
             {
                 error = e.ToString();
             }
@@ -154,7 +170,7 @@ public sealed partial class Runtime
                 {
                     game.ReleaseAll();
                 }
-                catch (Exception e) when (e is not OperationCanceledException)
+                catch (Exception e) when (Failed(e))
                 {
                 }
             }
@@ -170,7 +186,7 @@ public sealed partial class Runtime
                 f1 = FactsOf(harness, after);
                 effect = Fmt.Json(option.Effect?.Invoke(before, after));
             }
-            catch (Exception e) when (e is not OperationCanceledException)
+            catch (Exception e) when (Failed(e))
             {
                 after = null;
                 effect = $"(effect failed: {e.GetType().Name}: {e.Message})";
@@ -211,12 +227,11 @@ public sealed partial class Runtime
         {
             await harness.Teardown(game).ConfigureAwait(false);
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e) when (Failed(e))
         {
             text.Add($"teardown() failed: {e.GetType().Name}: {e.Message}");
         }
         text.Add("\n(Options were run one after another, each from where the one before left the game. The level is "
                  + "restarted by the next run_harness.)");
-        return string.Join("\n", text);
     }
 }
