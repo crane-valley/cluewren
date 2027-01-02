@@ -197,8 +197,8 @@ namespace Cluewren
                 var grounded = Player.Grounded(player, out var velocity);
                 body["velocity"] = Frame.Point(velocity, 0);
                 body["feet_z"] = Math.Round(feet.y * Frame.Scale);
-                body["on_ground"] = grounded ?? false;
-                body["falling"] = grounded == false && velocity.y < -0.05f;
+                body["on_ground"] = grounded;
+                body["falling"] = grounded == null ? null : (object)(grounded == false && velocity.y < -0.05f);
                 body["crouched"] = false;
                 if (standingOn != null)
                 {
@@ -276,14 +276,14 @@ namespace Cluewren
             if (parts.Count > 0) look["parts"] = parts.Select(p => (object)p).ToList();
             var texts = new List<object>();
             foreach (var tm in s.Thing.GetComponentsInChildren<TextMesh>())
-                if (texts.Count < 4 && !string.IsNullOrWhiteSpace(tm.text)) texts.Add(Cut(tm.text));
+                if (texts.Count < 4 && ScreenText.Read(tm) is { Length: > 0 } text) texts.Add(Cut(text));
 #if CLUEWREN_TMP
             foreach (var t in s.Thing.GetComponentsInChildren<TMPro.TMP_Text>())
-                if (texts.Count < 4 && t.isActiveAndEnabled && !string.IsNullOrWhiteSpace(t.text)) texts.Add(Cut(t.text));
+                if (texts.Count < 4 && t.isActiveAndEnabled && ScreenText.Read(t) is { Length: > 0 } text) texts.Add(Cut(text));
 #endif
 #if CLUEWREN_UGUI
             foreach (var t in s.Thing.GetComponentsInChildren<UnityEngine.UI.Text>())
-                if (texts.Count < 4 && t.isActiveAndEnabled && !string.IsNullOrWhiteSpace(t.text)) texts.Add(Cut(t.text));
+                if (texts.Count < 4 && t.isActiveAndEnabled && ScreenText.Read(t) is { Length: > 0 } text) texts.Add(Cut(text));
 #endif
             if (texts.Count > 0) look["texts"] = texts;
             var animator = s.Thing.GetComponentInChildren<Animator>();
@@ -297,7 +297,6 @@ namespace Cluewren
 
         static string Cut(string s)
         {
-            s = s.Trim();
             return s.Length > 40 ? s.Substring(0, 40) : s;
         }
 

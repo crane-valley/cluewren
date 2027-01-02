@@ -707,7 +707,11 @@ public sealed partial class Runtime
         LogEvent(e, e["t"]);
     }
 
-    void OnEarlier(JsonElement raw) => LogEvent(GameValue.Of(raw), null);
+    void OnEarlier(JsonElement raw)
+    {
+        var e = GameValue.Of(raw);
+        LogEvent(e, e["when"].Text);
+    }
 
     void LogEvent(GameValue e, object? t)
     {

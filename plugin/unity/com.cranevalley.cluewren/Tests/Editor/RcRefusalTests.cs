@@ -233,6 +233,20 @@ namespace Cluewren.Tests
             Assert.AreEqual(1.0, ((Dictionary<string, object>)Reflect.ToJson(new Dictionary<string, int> { ["a"] = 1 }, 0))["a"]);
         }
 
+        struct Slot
+        {
+            public int Id;
+        }
+
+        [Test]
+        public void ToJsonKeepsEveryEntryOfADictionaryWhoseKeysHaveNoNameOfTheirOwn()
+        {
+            var pairs = (List<object>)Reflect.ToJson(new Dictionary<Slot, int> { [new Slot { Id = 3 }] = 5, [new Slot { Id = 4 }] = 6 }, 0);
+            Assert.AreEqual("[{\"key\":{\"Id\":3},\"value\":5},{\"key\":{\"Id\":4},\"value\":6}]", Json.Write(pairs).Replace(" ", ""));
+            var many = (List<object>)Reflect.ToJson(Enumerable.Range(0, 1500).ToDictionary(n => new Slot { Id = n }), 0);
+            Assert.AreEqual("(500 more, 1500 in all)", many.Last());
+        }
+
         [Test]
         public void ToJsonTellsTheTrueCountOfALongList()
         {

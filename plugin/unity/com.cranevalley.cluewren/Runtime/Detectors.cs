@@ -213,7 +213,7 @@ namespace Cluewren
             }
         }
 
-        double Bottom()
+        double Bottom(GameObject player)
         {
             if (killY.HasValue) return killY.Value;
             if (double.IsNaN(levelBottom))
@@ -223,7 +223,8 @@ namespace Cluewren
 #if CLUEWREN_PHYSICS
                 foreach (var c in Loaded.All<Collider>(FindObjectsInactive.Exclude))
                 {
-                    if (c == null || c.isTrigger || c.attachedRigidbody != null && !c.attachedRigidbody.isKinematic) continue;
+                    if (c == null || c.isTrigger || c is CharacterController || c.attachedRigidbody != null && !c.attachedRigidbody.isKinematic
+                        || player != null && c.transform.IsChildOf(player.transform)) continue;
                     lowest = Math.Min(lowest, c.bounds.min.y);
                 }
 #endif
@@ -243,7 +244,8 @@ namespace Cluewren
             foreach (var rb in Loaded.All<Rigidbody>(FindObjectsInactive.Exclude))
                 if (rb != null && !rb.isKinematic && bodies.Count < 2000) bodies.Add(rb.gameObject);
 #endif
-            var bottom = Bottom();
+            var bottom = Bottom(player);
+            var lookedAgain = false;
             foreach (var go in bodies)
             {
                 if (go == null) continue;
@@ -255,6 +257,12 @@ namespace Cluewren
                     continue;
                 }
                 var p = t.position;
+                if (p.y < bottom && !lookedAgain)
+                {
+                    lookedAgain = true;
+                    levelBottom = double.NaN;
+                    bottom = Bottom(player);
+                }
                 if (p.y < bottom)
                 {
                     var label = Label(go);

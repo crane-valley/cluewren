@@ -361,7 +361,8 @@ shown. The brain puts it in the briefing and after each episode's summary. Godot
 editor: the engine gives an exception of C# code to the editor's debugger alone.
 
 `velocity` in `transforms`, `pose` and the body of `view` is null when the engine knows none (Godot, for anything but a
-CharacterBody or a RigidBody), and `on_ground` is null for a body that can't tell.
+CharacterBody or a RigidBody; Unity, in `transforms`, for anything but a CharacterController, a Rigidbody, a Rigidbody2D or
+a NavMeshAgent, and for a kinematic body that reads zero), and `on_ground` is null for a body that can't tell.
 
 A `key` is an Unreal FKey name on every engine, or a name the engine or an input action of the game has (Unity, Godot).
 One that is none of these is looked up without the spaces around it, in any case, and by other common names: Space,
@@ -376,8 +377,11 @@ outside its range as the nearest end of the range and answers {value, note}: the
 Unreal adds `truncated: true` to the answer of `find` when more objects match than `limit`. In the editor its `name`
 matches an actor's label in the Outliner as well as the object's name.
 
-Unreal and Unity give a text_input's `text` in `ui`. Unreal leaves it out for a password field, and its `screen` has the
-text of every other field.
+Unreal and Unity give a text_input's `text` in `ui`, and leave it out for a password field. Unreal's `screen` has the text of
+every other field.
+
+Unity's `screen` and `ui` leave out what is off the screen or cut off by a mask or a scroll view. Its texts come without
+their markup, a sprite in them as its name in brackets.
 
 While an Unreal game gives its input to its UI only (the input mode UI Only), a `key` or a legacy `input` is answered
 409 and the keys held are let go: a player's keys don't reach the game then either. A release is always taken.
@@ -420,6 +424,9 @@ after the press    the target left the tree during the drag, or its id now names
 
 `_can_drop_data` and `_drop_data` are given the system pointer's position, not the target's middle: the engine reads
 the pointer itself, and the plugin doesn't move the user's cursor.
+
+A Unity `ui_act` of an element that a ScrollRect or ScrollView holds scrolls it into view first. One that is still off the
+screen, or cut off by a mask, is answered 400 before any event ("<id> is off the screen, ..."), and so is a drag to one.
 
 A Unity `ui_act` click, right_click or double_click of a uGUI element is answered 400 before any event when the
 EventSystem's raycast at its middle finds another object in front of it, or another control nested in it ("<id> is
@@ -487,6 +494,10 @@ Before a start, or a restart that enters play mode, the Unity editor imports the
 scripts compile. Scripts that don't compile are answered 409 with the first errors. A start not done after 110 s, or a
 restart after 50 s, is answered 500 with what Unity is still doing, and can be sent again.
 
+A start that finds a game a run had started, with a file under Assets or Packages changed since, starts that game again in
+the Unity editor: it leaves play mode, imports and enters it again. A game the user started is kept, as a start never ends
+the user's own play. Either is said in `notes`.
+
 The Godot editor scans the project for changed files before it starts a game process, for at most 20 s, and then plays. A
 start that finds a game a run had started, with a project file (script, scene, resource or shader) changed since, starts
 that game again. A game the user started is kept, as a start never ends the user's own play. Either is said in the answer.
@@ -498,11 +509,17 @@ its scenes are compiled: `ready` when the project's folder holds a summary, whic
 
 `notes` in the answer to a session start is a list of short sentences on how the game that plays differs from what is on
 disk. It is left out when there is nothing to say. Unreal names the assets and levels that are not saved (up to 10, then
-"and N more") and the C++ modules with source files newer than the code in the editor. The brain puts the notes in the
+"and N more") and the C++ modules with source files newer than the code in the editor. Unity names the scenes and the assets
+that are not saved, each up to 10 and with which version plays, says when the open scene was never saved and so can't start
+over, and says what changed since the game was started. The brain puts the notes in the
 run's briefing: up to 10, each on one line and cut after 1000 characters.
 
 An Unreal editor keeps the errors logged between the request for play and the first frame of the game, and sends them as
-log events with that frame.
+log events with that frame. The Unity editor keeps them from entering play mode until the session goes on after the script
+reload.
+
+The brain keeps the log events and findings that come between the request for a session start and the first episode of the
+run (the first 1000), and puts them in that episode's result, marked "before the first episode".
 
 Without `export_state` (Unity, Godot run from its project's folder, and Unreal plugins that send none) the brain takes a
 summary.txt that is there and otherwise waits up to 90 s for it. On Unreal one that was there before the session start

@@ -534,7 +534,7 @@ namespace Cluewren
             {
                 try
                 {
-                    read = owner.Special != null ? owner.Special() : Get(member, owner.Instance);
+                    read = Read(owner, member);
                 }
                 catch (Exception e)
                 {
@@ -587,7 +587,65 @@ namespace Cluewren
             return (new Owner { Instance = target.Instance }, member);
         }
 
+#if UNITY_EDITOR
+        static readonly List<(Owner owner, MemberInfo member, object before, object written)> assetWrites =
+            new List<(Owner, MemberInfo, object, object)>();
+
+        /// <summary>Unity keeps what was written into an asset after play mode: put it back, but for what changed again since.</summary>
+        public static void RestoreAssets()
+        {
+            for (var i = assetWrites.Count - 1; i >= 0; --i)
+            {
+                var (owner, member, before, written) = assetWrites[i];
+                try
+                {
+                    if ((Object)owner.Instance == null || !Equals(Read(owner, member), written)) continue;
+                    if (owner.SpecialSet != null) owner.SpecialSet(before);
+                    else if (member is FieldInfo f) f.SetValue(owner.Instance, before);
+                    else ((PropertyInfo)member).SetValue(owner.Instance, before);
+                }
+                catch (Exception e)
+                {
+                    Debug.LogWarning($"Cluewren could not put {member.Name} of {owner.Instance} back: {Inner(e).Message}");
+                }
+            }
+            assetWrites.Clear();
+        }
+#endif
+
+        static object Read(Owner owner, MemberInfo member) => owner.Special != null ? owner.Special() : Get(member, owner.Instance);
+
+#if UNITY_EDITOR
+        static bool Reads(Owner owner, MemberInfo member, out object value)
+        {
+            try
+            {
+                value = Read(owner, member);
+                return true;
+            }
+            catch
+            {
+                value = null;
+                return false;
+            }
+        }
+#endif
+
         static void SetMember(Owner owner, MemberInfo member, object json)
+        {
+#if UNITY_EDITOR
+            if (Application.isPlaying && owner.Instance is Object o && o != null && UnityEditor.EditorUtility.IsPersistent(o))
+            {
+                var kept = Reads(owner, member, out var before);
+                WriteMember(owner, member, json);
+                if (kept && Reads(owner, member, out var written)) assetWrites.Add((owner, member, before, written));
+                return;
+            }
+#endif
+            WriteMember(owner, member, json);
+        }
+
+        static void WriteMember(Owner owner, MemberInfo member, object json)
         {
             if (owner.SpecialSet != null)
             {
@@ -987,6 +1045,17 @@ namespace Cluewren
             return Counted(a, array.GetLength(dimension));
         }
 
+        static List<object> Pairs(IDictionary dict, int depth, Answer answer)
+        {
+            var pairs = new List<object>();
+            foreach (DictionaryEntry e in dict)
+            {
+                if (!answer.Takes(pairs.Count)) break;
+                pairs.Add(new Dictionary<string, object> { ["key"] = ToJson(e.Key, depth + 1, answer), ["value"] = ToJson(e.Value, depth + 1, answer) });
+            }
+            return Counted(pairs, dict.Count);
+        }
+
         static object ToJson(object value, int depth, Answer answer)
         {
             --answer.Left;
@@ -1061,6 +1130,7 @@ namespace Cluewren
                     if (!answer.Takes(n)) break;
                     ++n;
                     var key = e.Key is Object ko ? Paths.OfObject(ko) : Convert.ToString(e.Key, CultureInfo.InvariantCulture) ?? "";
+                    if (o.ContainsKey(key) || key == e.Key.GetType().ToString()) return Pairs(dict, depth, answer);
                     o[key] = ToJson(e.Value, depth + 1, answer);
                 }
                 if (dict.Count > n) o["..."] = Cut(n, dict.Count);

@@ -5,12 +5,14 @@ namespace Cluewren.Kit;
 public sealed class HeldEvents : IDisposable
 {
     readonly IGameLink _link;
+    readonly int _most;
     readonly List<JsonElement> _held = [];
     Action<JsonElement>? _listener;
 
-    public HeldEvents(IGameLink link)
+    public HeldEvents(IGameLink link, IEnumerable<JsonElement>? earlier = null, int most = int.MaxValue)
     {
-        _link = link;
+        (_link, _most) = (link, most);
+        _held.AddRange((earlier ?? []).Select(e => e.Clone()));
         _link.Event += Take;
     }
 
@@ -30,10 +32,10 @@ public sealed class HeldEvents : IDisposable
     {
         lock (_held)
         {
-            if (_listener is null)
-                _held.Add(e.Clone());
-            else
+            if (_listener is not null)
                 _listener(e);
+            else if (_held.Count < _most && GameValue.Of(e)["kind"].Text is "log" or "finding")
+                _held.Add(e.Clone());
         }
     }
 }

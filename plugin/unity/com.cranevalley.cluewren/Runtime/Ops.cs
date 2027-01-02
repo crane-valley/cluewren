@@ -326,16 +326,21 @@ namespace Cluewren
                 else if (!paused) timeScaleBefore = 1f;
                 Time.timeScale = 0f;
                 AudioListener.pause = true;
+                paused = true;
+                return;
             }
-            else if (!value && paused)
-            {
-                if (Time.timeScale == 0f) Time.timeScale = timeScaleBefore;
-                AudioListener.pause = false;
-            }
+            LiftPause();
 #if UNITY_EDITOR
-            if (!value) UnityEditor.EditorApplication.isPaused = false;
+            UnityEditor.EditorApplication.isPaused = false;
 #endif
-            paused = value;
+        }
+
+        public static void LiftPause()
+        {
+            if (!paused) return;
+            if (Time.timeScale == 0f) Time.timeScale = timeScaleBefore;
+            AudioListener.pause = false;
+            paused = false;
         }
 
         static void Pause(PlaytestClient client, long id, Dictionary<string, object> args)
@@ -421,6 +426,26 @@ namespace Cluewren
             return box;
         }
 
+        // (a kinematic body that a script moves by its transform reads zero)
+        static Vector3? Velocity(GameObject go)
+        {
+#if CLUEWREN_AI
+            var agent = go.GetComponent<UnityEngine.AI.NavMeshAgent>();
+            if (agent != null && agent.enabled && agent.isOnNavMesh && agent.updatePosition) return agent.velocity;
+#endif
+#if CLUEWREN_PHYSICS
+            var cc = go.GetComponent<CharacterController>();
+            if (cc != null && cc.enabled) return cc.velocity;
+            var rb = go.GetComponent<Rigidbody>();
+            if (rb != null && !(rb.isKinematic && rb.linearVelocity == Vector3.zero)) return rb.linearVelocity;
+#endif
+#if CLUEWREN_PHYSICS2D
+            var body = go.GetComponent<Rigidbody2D>();
+            if (body != null && !(body.bodyType == RigidbodyType2D.Kinematic && body.linearVelocity == Vector2.zero)) return body.linearVelocity;
+#endif
+            return null;
+        }
+
         static Dictionary<string, object> Transforms(Dictionary<string, object> args)
         {
             var result = new Dictionary<string, object>();
@@ -435,23 +460,13 @@ namespace Cluewren
                     continue;
                 }
                 var t = go.transform;
-                var velocity = Vector3.zero;
-#if CLUEWREN_PHYSICS
-                var cc = go.GetComponent<CharacterController>();
-                var rb = go.GetComponent<Rigidbody>();
-                if (cc != null && cc.enabled) velocity = cc.velocity;
-                else if (rb != null) velocity = rb.linearVelocity;
-#endif
-#if CLUEWREN_PHYSICS2D
-                var body = go.GetComponent<Rigidbody2D>();
-                if (body != null) velocity = body.linearVelocity;
-#endif
+                var velocity = Velocity(go);
                 var box = BoundsOf(go);
                 result[path] = new Dictionary<string, object>
                 {
                     ["location"] = Frame.Point(t.position),
                     ["rotation"] = Frame.Rotation(t.rotation),
-                    ["velocity"] = Frame.Point(velocity),
+                    ["velocity"] = velocity.HasValue ? Frame.Point(velocity.Value) : null,
                     ["center"] = Frame.Point(box?.center ?? t.position),
                     ["extent"] = Frame.Size(box?.extents ?? Vector3.zero),
                     ["active"] = go.activeInHierarchy,

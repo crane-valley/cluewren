@@ -23,6 +23,10 @@ public sealed record HostOptions(IGameLink Link, string RunFolder)
     public double ProbeSeconds { get; init; } = 120;
 
     public IEpisodeRecorder? Recorder { get; init; }
+
+    public HeldEvents? Before { get; init; }
+
+    public static HeldEvents HoldBefore(IGameLink link) => new(link, most: 1000);
 }
 
 public sealed record ProbeResult(string Text, string Sandbox, IReadOnlyList<CompileProblem> Problems)
@@ -60,6 +64,7 @@ public sealed class HarnessHost : IAsyncDisposable
     string? _uncapped;
     string? _progress;
     string? _logOmits;
+    List<Dictionary<string, object?>>? _earlier;
     int _episodes, _played, _mostDecisions, _decisions, _writesAfterPlay;
     bool _pawnSeen;
 
@@ -349,7 +354,7 @@ public sealed class HarnessHost : IAsyncDisposable
                 {
                     ["assembly"] = compiled.Assembly, ["type"] = compiled.Type, ["n"] = n, ["seconds"] = seconds,
                     ["restart"] = restart, ["pawn_seen"] = _pawnSeen, ["most_decisions"] = _mostDecisions,
-                    ["progress"] = progress, ["frames_fps"] = framesFps,
+                    ["progress"] = progress, ["frames_fps"] = framesFps, ["before"] = Earlier(),
                 }, seconds * 3 + 150, CancellationToken.None).ConfigureAwait(false);
                 Keep(value);
                 var note = value.GetProperty("text").GetString() ?? "";
@@ -363,6 +368,7 @@ public sealed class HarnessHost : IAsyncDisposable
                     }
                     return NoEpisode(note + session.RefusedInputs);
                 }
+                _earlier = [];
                 var unsaved = Save(Path.Combine(_runFolder, $"harness{n}.cs"), compiled.Source!);
                 // The report's gate rests on this number, so it is no more than the decisions this process saw answered.
                 var decisions = Math.Min(value.GetProperty("decisions").GetInt32(), session.DecisionsServed);
@@ -628,8 +634,22 @@ public sealed class HarnessHost : IAsyncDisposable
         }
     }
 
+    List<Dictionary<string, object?>> Earlier()
+    {
+        if (_earlier is not null)
+            return _earlier;
+        var told = new List<Dictionary<string, object?>>();
+        _options.Before?.HandTo(e => told.Add(new(e.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value))
+        {
+            ["when"] = "before the first episode",
+        }), static _ => { });
+        _options.Before?.Dispose();
+        return _earlier = told;
+    }
+
     public ValueTask DisposeAsync()
     {
+        _options.Before?.Dispose();
         _running?.Dispose();
         _one.Dispose();
         if (OperatingSystem.IsWindows() && _claim is not null)

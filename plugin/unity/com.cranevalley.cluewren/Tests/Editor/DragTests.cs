@@ -76,6 +76,151 @@ namespace Cluewren.Tests
             return go;
         }
 
+        static List<object> Elements(PlaytestClient client, List<string> sent)
+        {
+            Ops.Handle(client, 1, "ui", new Dictionary<string, object>());
+            return Json.List(Json.Obj(Json.ParseObject(sent.Last()), "result"), "elements");
+        }
+
+        static string Ids(PlaytestClient client, List<string> sent) =>
+            string.Join(", ", Elements(client, sent).Select(e => Json.Str((Dictionary<string, object>)e, "id")).OrderBy(id => id, System.StringComparer.Ordinal));
+
+        static string Texts(PlaytestClient client, List<string> sent)
+        {
+            Ops.Handle(client, 1, "screen", new Dictionary<string, object>());
+            return string.Join(", ", Json.Obj(Json.Obj(Json.ParseObject(sent.Last()), "result"), "texts")
+                .Select(t => $"{t.Key}={t.Value}").OrderBy(t => t, System.StringComparer.Ordinal));
+        }
+
+        static string Click(PlaytestClient client, List<string> sent, string id)
+        {
+            Ops.Handle(client, 1, "ui_act", new Dictionary<string, object> { ["id"] = id, ["action"] = "click" });
+            return Json.Str(Json.ParseObject(sent.Last()), "error", "clicked");
+        }
+
+        [UnityTest]
+        public IEnumerator WhatIsCutOffOrBesideTheScreenIsNotSeenAndAClickScrollsItsList([Values(typeof(RectMask2D), typeof(Mask))] System.Type mask)
+        {
+            yield return new EnterPlayMode();
+            var sent = new List<string>();
+            var client = new PlaytestClient(new Playing()) { TestWire = sent.Add };
+            var seen = new List<string>();
+            var found = new List<string>();
+            try
+            {
+                client.TestConnected(true);
+                new GameObject("ListEvents", typeof(EventSystem));
+                var canvas = new GameObject("Menu", typeof(Canvas), typeof(GraphicRaycaster));
+                canvas.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
+                var view = new GameObject("View", typeof(RectTransform), typeof(Image), mask, typeof(ScrollRect));
+                view.transform.SetParent(canvas.transform, false);
+                ((RectTransform)view.transform).sizeDelta = new Vector2(200, 200);
+                var content = (RectTransform)new GameObject("Content", typeof(RectTransform)).transform;
+                content.SetParent(view.transform, false);
+                content.anchorMin = content.anchorMax = content.pivot = new Vector2(0.5f, 1);
+                content.sizeDelta = new Vector2(200, 2000);
+                view.GetComponent<ScrollRect>().content = content;
+                GameObject Row(Transform parent, string name, float x, float y)
+                {
+                    var row = Element<Button>(parent, name, x);
+                    ((RectTransform)row.transform).anchoredPosition = new Vector2(x, y);
+                    if (name == "Far") row.AddComponent<Pressed>().Seen = seen;
+                    var label = new GameObject(name + "Text", typeof(RectTransform), typeof(Text));
+                    label.transform.SetParent(row.transform, false);
+                    label.GetComponent<Text>().text = name;
+                    return row;
+                }
+                Row(content, "Near", 0, 950);
+                Row(content, "Far", 0, -950);
+                Row(canvas.transform, "Parked", 5000, 0);
+                for (var i = 0; i < 3; ++i) yield return null;
+
+                found.Add(Ids(client, sent));
+                found.Add(Texts(client, sent));
+                found.Add(Click(client, sent, "Menu.Far"));
+                found.Add(Ids(client, sent));
+                found.Add(Click(client, sent, "Menu.Parked"));
+                found.Add(string.Join(", ", seen));
+            }
+            finally
+            {
+                client.Shutdown();
+            }
+            yield return new ExitPlayMode();
+            Assert.AreEqual(new[]
+            {
+                "Menu.Near", "Menu.NearText=Near", "clicked", "Menu.Far",
+                "Menu.Parked is off the screen, where a player can't reach it: open the menu or panel it is on first", "enter, down, click",
+            }, found, string.Join(" | ", found));
+        }
+
+        [UnityTest]
+        public IEnumerator TextsAreReadWithoutTheirMarkupAndAPasswordIsNotTold()
+        {
+            yield return new EnterPlayMode();
+            var sent = new List<string>();
+            var client = new PlaytestClient(new Playing()) { TestWire = sent.Add };
+            string texts = "", fields = "";
+            try
+            {
+                client.TestConnected(true);
+                var canvas = new GameObject("Hud", typeof(Canvas), typeof(GraphicRaycaster));
+                canvas.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
+                Text Label(Transform parent, string name, string text, bool rich)
+                {
+                    var label = new GameObject(name, typeof(RectTransform), typeof(Text)).GetComponent<Text>();
+                    label.transform.SetParent(parent, false);
+                    label.supportRichText = rich;
+                    label.text = text;
+                    return label;
+                }
+                Label(canvas.transform, "Gold", "<b>Gold</b> <color=#ffcc00>12</color> <3 <Shift>", true);
+                Label(canvas.transform, "Raw", "<b>x</b>", false);
+                foreach (var (name, type) in new[] { ("Name", InputField.ContentType.Standard), ("Secret", InputField.ContentType.Password) })
+                {
+                    var field = Element<InputField>(canvas.transform, name, 0).GetComponent<InputField>();
+                    field.textComponent = Label(field.transform, name + "Text", "", false);
+                    field.contentType = type;
+                    field.text = "abc";
+                }
+                var screen = new GameObject("Panel").AddComponent<UnityEngine.UIElements.UIDocument>();
+                screen.panelSettings = ScriptableObject.CreateInstance<UnityEngine.UIElements.PanelSettings>();
+                var root = screen.rootVisualElement;
+                T Placed<T>(T element, string name) where T : UnityEngine.UIElements.VisualElement
+                {
+                    element.name = name;
+                    element.style.width = 100;
+                    element.style.height = 20;
+                    root.Add(element);
+                    return element;
+                }
+                Placed(new UnityEngine.UIElements.Label("<b>Hp</b> 3<br><sprite name=\"Key_E\"> <Shift>"), "Hp");
+                Placed(new UnityEngine.UIElements.Label("<b>y</b>") { enableRichText = false }, "Plain");
+                Placed(new UnityEngine.UIElements.TextField { value = "abc" }, "Nick");
+                Placed(new UnityEngine.UIElements.TextField { value = "abc", isPasswordField = true }, "Pin");
+                var aside = Placed(new UnityEngine.UIElements.Label("aside"), "Aside");
+                aside.style.position = UnityEngine.UIElements.Position.Absolute;
+                aside.style.left = 5000;
+                for (var i = 0; i < 5; ++i) yield return null;
+
+                texts = Texts(client, sent);
+                fields = string.Join(", ", Elements(client, sent).Cast<Dictionary<string, object>>().Where(e => e.ContainsKey("text"))
+                    .Select(e => e["id"] + "=" + e["text"]).OrderBy(e => e, System.StringComparer.Ordinal));
+            }
+            finally
+            {
+                client.Shutdown();
+            }
+            yield return new ExitPlayMode();
+            StringAssert.Contains("Hud.Gold=Gold 12 <3 <Shift>", texts);
+            StringAssert.Contains("Hud.Raw=<b>x</b>", texts);
+            StringAssert.Contains("Panel.Hp=Hp 3\n[Key_E] <Shift>", texts);
+            StringAssert.Contains("Panel.Plain=<b>y</b>", texts);
+            StringAssert.DoesNotContain("aside", texts);
+            Assert.AreEqual("Hud.Name=abc, Panel.Nick=abc", fields);
+            Assert.AreEqual(1, System.Text.RegularExpressions.Regex.Matches(texts, "Panel\\.[^=]*=abc").Count, texts);
+        }
+
         static Dictionary<string, object> Drag(PlaytestClient client, List<string> sent, string id, string to)
         {
             Ops.Handle(client, 1, "ui_act", new Dictionary<string, object> { ["id"] = id, ["action"] = "drag", ["to"] = to });

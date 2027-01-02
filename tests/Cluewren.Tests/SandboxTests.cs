@@ -144,10 +144,10 @@ public sealed class SandboxTests : IDisposable
     }
 
     HarnessHost Host(IDecisionRelay? jev = null, long memory = 2L << 30, SandboxMode mode = SandboxMode.Contained,
-        IGameLink? link = null, IEpisodeRecorder? recorder = null) =>
+        IGameLink? link = null, IEpisodeRecorder? recorder = null, HeldEvents? before = null) =>
         new(new HostOptions(link ?? _game, Path.Combine(_root, "run"))
         {
-            Decider = jev, MemoryLimitBytes = memory, Mode = mode, Say = _ => { }, Recorder = recorder,
+            Decider = jev, MemoryLimitBytes = memory, Mode = mode, Say = _ => { }, Recorder = recorder, Before = before,
         });
 
     static string Literal(string text) => "@\"" + text.Replace("\"", "\"\"") + "\"";
@@ -382,6 +382,29 @@ public sealed class SandboxTests : IDisposable
         Assert.True(result.Played, result.Text);
         Assert.Contains("x1 while the level started over game_log: [Error] LogScript: No save game", result.Summary);
         Assert.DoesNotContainSubstring("no errors logged", result.Summary);
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task An_error_logged_before_the_first_episode_is_in_its_result_and_in_no_later_one(bool restart)
+    {
+        await using var host = Host(new CannedJev("walk"), before: HostOptions.HoldBefore(_game));
+        _game.Raise(new Dictionary<string, object?>
+        {
+            ["kind"] = "log", ["t"] = 0.0, ["verbosity"] = "Error", ["category"] = "Exception", ["message"] = "No settings asset",
+        });
+        var harness = Path.Combine(_root, "run", "harness.cs");
+        await File.WriteAllTextAsync(harness, "class Broken : Harness { public Broken() => throw new InvalidOperationException(\"not ready\"); }");
+        Assert.False((await host.RunHarnessAsync(10, restart)).Played);
+        await File.WriteAllTextAsync(harness, TwoChoices);
+        var first = await host.RunHarnessAsync(10, restart);
+        Assert.True(first.Played, first.Text);
+        Assert.Contains("x1 before the first episode game_log: [Error] Exception: No settings asset", first.Summary);
+        Assert.DoesNotContainSubstring("no errors logged", first.Summary);
+        var second = await host.RunHarnessAsync(10, restart);
+        Assert.True(second.Played, second.Text);
+        Assert.DoesNotContainSubstring("No settings asset", second.Summary);
     }
 
     [Test]

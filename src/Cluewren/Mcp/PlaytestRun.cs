@@ -116,6 +116,21 @@ public sealed partial class PlaytestRun : IAsyncDisposable
     public static async Task<PlaytestRun> OpenAsync(BridgeLink link, RunRequest request, IDecisionRelay jev, string client,
         SandboxMode sandbox, CancellationToken ct = default)
     {
+        var before = HostOptions.HoldBefore(link);
+        try
+        {
+            return await OpenAsync(link, request, jev, client, sandbox, before, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            before.Dispose();
+            throw;
+        }
+    }
+
+    static async Task<PlaytestRun> OpenAsync(BridgeLink link, RunRequest request, IDecisionRelay jev, string client,
+        SandboxMode sandbox, HeldEvents before, CancellationToken ct)
+    {
         var (project, exportState, previousSummary, differences) = await StartSessionAsync(link, request.Level, ct).ConfigureAwait(false);
         MakeHome(project);
         var memory = MemoryFolder(project);
@@ -127,7 +142,7 @@ public sealed partial class PlaytestRun : IAsyncDisposable
         var recorder = new FrameRecorder(link);
         var host = new HarnessHost(new HostOptions(link, runFolder)
         {
-            Decider = jev, ProjectFolder = memory, Recorder = recorder, Mode = sandbox,
+            Decider = jev, ProjectFolder = memory, Recorder = recorder, Mode = sandbox, Before = before,
         });
         if (!string.IsNullOrEmpty(request.Level))
             host.Game.Level = request.Level;

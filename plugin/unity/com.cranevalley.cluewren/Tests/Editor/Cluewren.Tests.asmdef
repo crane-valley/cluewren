@@ -44,6 +44,11 @@
             "name": "com.unity.modules.imageconversion",
             "expression": "1.0.0",
             "define": "CLUEWREN_IMAGECONVERSION"
+        },
+        {
+            "name": "com.unity.modules.ai",
+            "expression": "1.0.0",
+            "define": "CLUEWREN_AI"
         }
     ],
     "noEngineReferences": false
