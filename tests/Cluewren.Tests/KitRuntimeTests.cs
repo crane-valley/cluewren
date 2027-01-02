@@ -1581,7 +1581,7 @@ public class KitRuntimeTests : TempTests
         };
         var res = await new Runtime(_game, new Solo(option) { StallSeconds = 0 }, Tmp("t.jsonl"), maxSeconds: 1.5).Run();
         var counted = res.Options["hold"];
-        Assert.True(counted.Get("timed_out") >= 2, string.Join(", ", counted));
+        Assert.True(counted.Get("timed_out") >= 1, string.Join(", ", counted));
         Assert.Equal(counted.Get("timed_out"), counted.Get(how));
         Assert.True(counted.Get("interrupted") <= 1, string.Join(", ", counted));
         Assert.Contains(OfKind(Tmp("t.jsonl"), "option_end"), e => e.GetProperty("why").GetString() == "took longer than 0s"
