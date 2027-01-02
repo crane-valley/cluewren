@@ -25,7 +25,7 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - The output of `probe`, `check_harness` and `run_harness` lists the inputs the game refused, each once with the reason. A misspelled key or an unknown action used to do nothing without a word.
 - Keys can be named `Space`, `Ctrl`, `Shift`, `Alt`, `Esc`, `Return`, `LMB`, `RMB`, `MMB` and `0` to `9` on every engine. An input action of the game with such a name comes first.
 - `check_harness` lists the options it did not try and why.
-- Unreal: the briefing of a run names the assets and levels that are not saved, as the run plays them and the export does not show them. It also names the C++ modules that may be older than their source files, and how to compile them.
+- Unreal: the briefing of a run names the assets and levels that are not saved. A run uses them as they are in the editor, and the export shows the saved state. It also names the C++ modules that may be older than their source files, and how to compile them.
 
 ### Changed
 
@@ -107,7 +107,7 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - Unreal: a run does not start while a Blueprint has compile errors, and the answer names the Blueprints. It used to fail after two minutes without a reason while the editor waited in a window.
 - Unreal: `UiAct` with `click` and an option the menu does not have is refused, as with `set`. It answered as if it had worked.
 - Unreal: the answer to `find` says when it left out matches because of its limit.
-- Errors that the game logs while its level starts over are in the episode's result, marked "as the level started", on all three engines. They were lost, and the summary could say that no errors were logged. Unreal also reports those logged before the level is there.
+- Errors that the game logs while its level starts over are in the episode's result, marked "while the level started over", on all three engines. They were lost, and the summary could say that no errors were logged. Unreal also reports those logged before the level is there.
 - Unreal: while no game runs, a path into the level open in the editor is answered "No game is running". It used to read and change your level.
 - Unreal: a run goes on after the Pause button has paused the editor, and `pause` says why when the game still stands.
 - Unreal: `Screen` has rich text without its markup and what text fields hold, and `Ui` gives the text of a text field. Password fields stay out of both.

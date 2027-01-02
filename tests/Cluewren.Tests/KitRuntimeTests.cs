@@ -595,7 +595,7 @@ public class KitRuntimeTests : TempTests
         await new Runtime(_game, new Reporting(_link), path, new PickingJev("open_crate"), 20, before: before).Run();
         _link.Raise(Logged("After the end", 30));
         var text = Runtime.Summarize(path, errorLog: true);
-        Assert.Contains("x1 as the level started game_log: [Error] LogScript: No save game", text);
+        Assert.Contains("x1 while the level started over game_log: [Error] LogScript: No save game", text);
         Assert.Contains("x1 t=0.0 finding: HUD shows 6/5", text);
         Assert.DoesNotContainSubstring("After the end", text);
         Assert.DoesNotContainSubstring("no errors logged", text);

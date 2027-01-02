@@ -102,7 +102,7 @@ TArray<FString> CluewrenSessionNotes(const FDateTime& Reloaded)
 	const TArray<FString> Assets = Unsaved();
 	if (Assets.Num() > 0)
 	{
-		Notes.Add(TEXT("Not saved (the run plays them as they are in the editor; the export shows the saved state): ") + Listed(Assets));
+		Notes.Add(TEXT("Not saved, so what the run uses of them is as it is in the editor, and the export shows the saved state: ") + Listed(Assets));
 	}
 	const TArray<FString> Modules = OutdatedCode(Reloaded);
 	if (Modules.Num() > 0)

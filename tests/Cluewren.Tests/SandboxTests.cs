@@ -379,7 +379,7 @@ public sealed class SandboxTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(_root, "run", "harness.cs"), TwoChoices);
         var result = await host.RunHarnessAsync(10);
         Assert.True(result.Played, result.Text);
-        Assert.Contains("x1 as the level started game_log: [Error] LogScript: No save game", result.Summary);
+        Assert.Contains("x1 while the level started over game_log: [Error] LogScript: No save game", result.Summary);
         Assert.DoesNotContainSubstring("no errors logged", result.Summary);
     }
 

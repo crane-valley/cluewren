@@ -290,7 +290,7 @@ public sealed partial class Runtime
             {
                 var e = group.First;
                 var what = TextOrNull(e, "summary") ?? $"[{Show(Field(e, "verbosity"))}] {Show(Field(e, "category"))}: {Show(Field(e, "message"))}";
-                var when = Num(e, "t") is { } t ? $"t={Fmt.F(t - tFirst)}" : "as the level started";
+                var when = Num(e, "t") is { } t ? $"t={Fmt.F(t - tFirst)}" : "while the level started over";
                 text.Add($"  x{group.Count} {when} {Text(e, "kind")}: {Fmt.Cut(what, 220)}");
             }
         }
