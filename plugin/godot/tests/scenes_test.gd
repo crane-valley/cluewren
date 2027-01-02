@@ -254,7 +254,7 @@ static func _editor_plays_changed_files(test) -> void:
 	editor.playing = true
 	editor.stops = 0
 	editor._started_by_run = true
-	editor._played_since_unix = 1.0
+	editor._played_since_unix = 10.0
 	editor._session(2, {"action": "start"}, "")
 	test.expect("changed", "one a run started before they changed is started again in its scene", editor.stops == 1
 		and editor.launched == TEXT)

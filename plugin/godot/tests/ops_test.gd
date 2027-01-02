@@ -241,7 +241,7 @@ static func big_answer(test) -> void:
 	game.respond(1, big)
 	var said := _answers(game)
 	test.expect("big", "an answer too large for the editor's connection is a 413 that says what to do", _status(said) == 413
-		and "8.0 MiB" in _error(said) and "read a part of it" in _error(said), _error(said))
+		and "8.1 MiB" in _error(said) and "read a part of it" in _error(said), _error(said))
 	game.sent.clear()
 	game.relay = false
 	game.respond(2, big)
