@@ -46,11 +46,13 @@ public sealed class FramesRelay : IAsyncDisposable
     {
         while (!ct.IsCancellationRequested)
         {
+            var connected = false;
             try
             {
                 await using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
                     PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 await pipe.WaitForConnectionAsync(ct).ConfigureAwait(false);
+                connected = true;
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 limit.CancelAfter(AnswerPatience);
                 var args = await ReadLineAsync<JsonObject>(pipe, MaxRequestBytes, limit.Token).ConfigureAwait(false);
@@ -70,6 +72,8 @@ public sealed class FramesRelay : IAsyncDisposable
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
+                if (connected)
+                    continue;
                 try
                 {
                     await Task.Delay(1000, ct).ConfigureAwait(false);
