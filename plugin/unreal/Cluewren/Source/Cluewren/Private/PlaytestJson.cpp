@@ -3,7 +3,12 @@
 #include "PlaytestJson.h"
 
 #include "PlaytestRefusal.h"
+#include "PlaytestSubsystem.h"
 
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "Misc/PackageName.h"
+#include "Misc/Parse.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/EnumProperty.h"
@@ -29,6 +34,13 @@ namespace PlaytestJson
 {
 namespace
 {
+	constexpr int32 MaxItems = 4000;
+
+	FString Cut(int32 Num)
+	{
+		return FString::Printf(TEXT("(%d more, %d in all)"), Num - MaxItems, Num);
+	}
+
 	FString EnumText(const UEnum* Enum, int64 Value)
 	{
 		if (!Enum || !Enum->IsValidEnumValue(Value))
@@ -350,11 +362,15 @@ TSharedPtr<FJsonValue> PropertyToJson(const FProperty* Property, const void* Val
 	{
 		FScriptArrayHelper Helper(Array, ValuePtr);
 		TArray<TSharedPtr<FJsonValue>> Out;
-		Out.Reserve(Helper.Num());
-		for (int32 i = 0; i < Helper.Num(); ++i)
+		Out.Reserve(FMath::Min(Helper.Num(), MaxItems + 1));
+		for (int32 i = 0; i < Helper.Num() && i < MaxItems; ++i)
 		{
 			TSharedPtr<FJsonValue> Element = PropertyToJson(Array->Inner, Helper.GetRawPtr(i));
 			Out.Add(Element.IsValid() ? Element : MakeShared<FJsonValueNull>());
+		}
+		if (Helper.Num() > MaxItems)
+		{
+			Out.Add(MakeShared<FJsonValueString>(Cut(Helper.Num())));
 		}
 		return MakeShared<FJsonValueArray>(Out);
 	}
@@ -362,10 +378,14 @@ TSharedPtr<FJsonValue> PropertyToJson(const FProperty* Property, const void* Val
 	{
 		FScriptSetHelper Helper(Set, ValuePtr);
 		TArray<TSharedPtr<FJsonValue>> Out;
-		for (FScriptSetHelper::FIterator It(Helper); It; ++It)
+		for (FScriptSetHelper::FIterator It(Helper); It && Out.Num() < MaxItems; ++It)
 		{
 			TSharedPtr<FJsonValue> Element = PropertyToJson(Set->ElementProp, Helper.GetElementPtr(PLAYTEST_CONTAINER_INDEX(It)));
 			Out.Add(Element.IsValid() ? Element : MakeShared<FJsonValueNull>());
+		}
+		if (Helper.Num() > MaxItems)
+		{
+			Out.Add(MakeShared<FJsonValueString>(Cut(Helper.Num())));
 		}
 		return MakeShared<FJsonValueArray>(Out);
 	}
@@ -373,11 +393,21 @@ TSharedPtr<FJsonValue> PropertyToJson(const FProperty* Property, const void* Val
 	{
 		FScriptMapHelper Helper(Map, ValuePtr);
 		TSharedRef<FJsonObject> Out = MakeShared<FJsonObject>();
-		for (FScriptMapHelper::FIterator It(Helper); It; ++It)
+		int32 Written = 0;
+		for (FScriptMapHelper::FIterator It(Helper); It && Written < MaxItems; ++It, ++Written)
 		{
 			const FString Key = KeyText(Map->KeyProp, Helper.GetKeyPtr(PLAYTEST_CONTAINER_INDEX(It)));
 			TSharedPtr<FJsonValue> Value = PropertyToJson(Map->ValueProp, Helper.GetValuePtr(PLAYTEST_CONTAINER_INDEX(It)));
 			Out->SetField(Key, Value.IsValid() ? Value : MakeShared<FJsonValueNull>());
+		}
+		if (Helper.Num() > MaxItems)
+		{
+			FString Note = TEXT("...");
+			while (Out->HasField(Note))
+			{
+				Note += TEXT('.');
+			}
+			Out->SetStringField(Note, Cut(Helper.Num()));
 		}
 		return MakeShared<FJsonValueObject>(Out);
 	}
@@ -423,28 +453,136 @@ TSharedRef<FJsonObject> StructToJson(const UStruct* Struct, const void* Containe
 	return Out;
 }
 
+FString OneSlash(const FString& Text)
+{
+	if (!Text.Contains(TEXT("//")))
+	{
+		return Text;
+	}
+	FString Out;
+	Out.Reserve(Text.Len());
+	for (const TCHAR C : Text)
+	{
+		const bool bRepeated = C == TEXT('/') && Out.EndsWith(TEXT("/"));
+		if (!bRepeated || (Out.Len() > 1 && Out[Out.Len() - 2] == TEXT(':')))
+		{
+			Out.AppendChar(C);
+		}
+	}
+	return Out;
+}
+
+namespace
+{
+	FString AssetPath(const FString& Path, bool bClass = false)
+	{
+		FString Clean = OneSlash(Path);
+		// Accept Class'/Path.Obj' style references too
+		int32 Quote = INDEX_NONE;
+		if (Clean.FindChar(TEXT('\''), Quote) && Clean.EndsWith(TEXT("'")))
+		{
+			Clean = Clean.Mid(Quote + 1, Clean.Len() - Quote - 2);
+		}
+		if (Clean.StartsWith(TEXT("/")) && !Clean.Contains(TEXT(".")) && !Clean.Contains(TEXT(":")))
+		{
+			Clean += TEXT(".") + FPackageName::GetShortName(Clean) + (bClass ? TEXT("_C") : TEXT(""));
+		}
+		return Clean;
+	}
+
+	UObject* FindPlayed(const FString& Path)
+	{
+		UObject* Found = StaticFindObject(UObject::StaticClass(), nullptr, *Path);
+		const UPlaytestSubsystem* Bridge = UPlaytestSubsystem::Get();
+		const UWorld* Game = Bridge ? Bridge->GetGameWorld() : nullptr;
+		const FWorldContext* Context = Game ? GEngine->GetWorldContextFromWorld(Game) : nullptr;
+		if (!Context || Context->WorldType != EWorldType::PIE || Context->PIEInstance == INDEX_NONE)
+		{
+			return Found;
+		}
+		const FString Full = Found ? Found->GetPathName() : Path;
+		int32 Dot = INDEX_NONE;
+		if (!Full.StartsWith(TEXT("/")) || !Full.FindChar(TEXT('.'), Dot))
+		{
+			return Found;
+		}
+		const FString Copy = UWorld::ConvertToPIEPackageName(Full.Left(Dot), Context->PIEInstance) + Full.Mid(Dot);
+		if (UObject* Played = FitsName(Copy) ? StaticFindObject(UObject::StaticClass(), nullptr, *Copy) : nullptr)
+		{
+			return Played;
+		}
+		const UWorld* World = Cast<UWorld>(Found);
+		if (Found && !World)
+		{
+			World = Found->GetTypedOuter<UWorld>();
+		}
+		return World && World->WorldType == EWorldType::Editor ? nullptr : Found;
+	}
+
+	UObject* FindOrLoad(const FString& Path)
+	{
+		UObject* Found = FindPlayed(Path);
+		if (!Found && Path.StartsWith(TEXT("/")) && !Path.Contains(TEXT(":")))
+		{
+			const UObject* Loaded = StaticLoadObject(UObject::StaticClass(), nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
+			Found = Loaded ? FindPlayed(Loaded->GetPathName()) : nullptr;
+		}
+		return Found;
+	}
+
+	// The text can name an object, which the import loads, and its quoted strings may write a slash as an escape.
+	bool ImportText(const FProperty* Property, void* ValuePtr, const FString& Text)
+	{
+		const FString Clean = OneSlash(Text);
+		if (!FitsName(Clean))
+		{
+			return false;
+		}
+		for (int32 i = 0; i < Clean.Len(); ++i)
+		{
+			FString Quoted;
+			if (Clean[i] == TEXT('"') && FParse::QuotedString(*Clean + i, Quoted) && Quoted != OneSlash(Quoted))
+			{
+				return false;
+			}
+		}
+		return Property->ImportText_Direct(*Clean, ValuePtr, nullptr, PPF_None, GLog) != nullptr;
+	}
+
+	bool BoolOf(const TSharedPtr<FJsonValue>& Json, bool& bOut)
+	{
+		static const TMap<FString, bool> Words = {
+			{TEXT("true"), true}, {TEXT("yes"), true}, {TEXT("on"), true}, {TEXT("1"), true},
+			{TEXT("false"), false}, {TEXT("no"), false}, {TEXT("off"), false}, {TEXT("0"), false},
+		};
+		FString Text;
+		const bool* Word = Json->TryGetString(Text) ? Words.Find(Text) : nullptr;
+		bOut = Word && *Word;
+		return Word != nullptr;
+	}
+}
+
 UObject* ResolveObject(const FString& Path)
 {
-	if (Path.IsEmpty() || Path == TEXT("None") || !FitsName(Path) || PlaytestRefusal::DataPath(Path))
+	const FString Clean = OneSlash(Path);
+	if (Clean.IsEmpty() || Clean.EndsWith(TEXT("/")) || Clean == TEXT("None") || !FitsName(Clean) || PlaytestRefusal::DataPath(Clean))
 	{
 		return nullptr;
 	}
-	FString Clean = Path;
-	// Accept Class'/Path.Obj' style references too
-	int32 Quote = INDEX_NONE;
-	if (Clean.FindChar(TEXT('\''), Quote) && Clean.EndsWith(TEXT("'")))
+	const FString Full = AssetPath(Clean);
+	const FString AsClass = AssetPath(Clean, true);
+	if (!FitsName(AsClass))
 	{
-		Clean = Clean.Mid(Quote + 1, Clean.Len() - Quote - 2);
+		return nullptr;
 	}
-	if (UObject* Found = StaticFindObject(UObject::StaticClass(), nullptr, *Clean))
-	{
-		return Found;
-	}
-	if (Clean.StartsWith(TEXT("/")) && !Clean.Contains(TEXT(":")))
-	{
-		return StaticLoadObject(UObject::StaticClass(), nullptr, *Clean, nullptr, LOAD_NoWarn | LOAD_Quiet);
-	}
-	return nullptr;
+	UObject* Found = FindOrLoad(Full);
+	return Found || AsClass == Full ? Found : FindOrLoad(AsClass);
+}
+
+UClass* ResolveClass(const FString& Path)
+{
+	UClass* Class = Cast<UClass>(ResolveObject(Path));
+	return Class || Path.EndsWith(TEXT("/")) ? Class : Cast<UClass>(ResolveObject(AssetPath(Path) + TEXT("_C")));
 }
 
 bool JsonToProperty(const FProperty* Property, void* ValuePtr, const TSharedPtr<FJsonValue>& Json, FString& OutError)
@@ -457,18 +595,10 @@ bool JsonToProperty(const FProperty* Property, void* ValuePtr, const TSharedPtr<
 	if (const FBoolProperty* Bool = CastField<FBoolProperty>(Property))
 	{
 		bool B = false;
-		if (!Json->TryGetBool(B))
+		if (!BoolOf(Json, B))
 		{
-			double N = 0;
-			FString S;
-			if (Json->TryGetNumber(N))
-			{
-				B = N != 0;
-			}
-			else if (Json->TryGetString(S))
-			{
-				B = S.ToBool();
-			}
+			OutError = FString::Printf(TEXT("%s: expected true or false, not %s"), *Property->GetName(), *Write(Json).Left(200));
+			return false;
 		}
 		Bool->SetPropertyValue(ValuePtr, B);
 		return true;
@@ -548,7 +678,7 @@ bool JsonToProperty(const FProperty* Property, void* ValuePtr, const TSharedPtr<
 			OutError = FString::Printf(TEXT("%s: a name has fewer than %d characters"), *Property->GetName(), NAME_SIZE);
 			return false;
 		}
-		Name->SetPropertyValue(ValuePtr, FName(*Text));
+		Name->SetPropertyValue(ValuePtr, FName(*OneSlash(Text)));
 		return true;
 	}
 	if (const FTextProperty* TextProp = CastField<FTextProperty>(Property))
@@ -570,6 +700,7 @@ bool JsonToProperty(const FProperty* Property, void* ValuePtr, const TSharedPtr<
 			OutError = FString::Printf(TEXT("%s: expected an object path"), *Property->GetName());
 			return false;
 		}
+		Path = AssetPath(Path, Property->IsA<FSoftClassProperty>());
 		if (!FitsName(Path))
 		{
 			OutError = FString::Printf(TEXT("%s: an object path has fewer than %d characters"), *Property->GetName(), NAME_SIZE);
@@ -601,12 +732,13 @@ bool JsonToProperty(const FProperty* Property, void* ValuePtr, const TSharedPtr<
 		{
 			if (const FClassProperty* ClassProp = CastField<FClassProperty>(Property))
 			{
-				UClass* AsClass = Cast<UClass>(Value);
+				UClass* AsClass = ResolveClass(Path);
 				if (!AsClass || (ClassProp->MetaClass && !AsClass->IsChildOf(ClassProp->MetaClass)))
 				{
 					OutError = FString::Printf(TEXT("%s: %s is not a suitable class"), *Property->GetName(), *Path);
 					return false;
 				}
+				Value = AsClass;
 			}
 			else if (Obj->PropertyClass && !Value->IsA(Obj->PropertyClass))
 			{
@@ -676,12 +808,9 @@ bool JsonToProperty(const FProperty* Property, void* ValuePtr, const TSharedPtr<
 			return true;
 		}
 		FString S;
-		if (Json->TryGetString(S) && FitsName(S))
+		if (Json->TryGetString(S) && ImportText(Property, ValuePtr, S))
 		{
-			if (Property->ImportText_Direct(*S, ValuePtr, nullptr, PPF_None, GLog))
-			{
-				return true;
-			}
+			return true;
 		}
 		OutError = FString::Printf(TEXT("%s: expected an object for struct %s"), *Property->GetName(), *Struct->Struct->GetName());
 		return false;
@@ -749,7 +878,7 @@ bool JsonToProperty(const FProperty* Property, void* ValuePtr, const TSharedPtr<
 		return true;
 	}
 	FString S;
-	if (Json->TryGetString(S) && FitsName(S) && Property->ImportText_Direct(*S, ValuePtr, nullptr, PPF_None, GLog))
+	if (Json->TryGetString(S) && ImportText(Property, ValuePtr, S))
 	{
 		return true;
 	}

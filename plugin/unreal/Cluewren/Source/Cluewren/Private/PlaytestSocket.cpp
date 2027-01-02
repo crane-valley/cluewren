@@ -55,6 +55,25 @@ int32 FPlaytestSocket::GetPeerClose(FString& OutReason) const
 	return PeerCode;
 }
 
+TArray<uint8> FPlaytestSocket::Encode(const TSharedRef<FJsonObject>& Message)
+{
+	const FTCHARToUTF8 Text(*PlaytestJson::Write(Message));
+	FString Type;
+	if (Text.Length() > MaxMessageBytes && Message->TryGetStringField(TEXT("type"), Type) && Type == TEXT("response"))
+	{
+		// 500, not 400: a call whose answer doesn't fit has run.
+		TSharedRef<FJsonObject> Error = MakeShared<FJsonObject>();
+		Error->SetStringField(TEXT("type"), Type);
+		Error->SetField(TEXT("id"), Message->TryGetField(TEXT("id")));
+		Error->SetBoolField(TEXT("ok"), false);
+		Error->SetNumberField(TEXT("status"), 500);
+		Error->SetStringField(TEXT("error"), TEXT("The answer is larger than 16 MiB: read a part of it"));
+		Error->SetField(TEXT("t"), Message->TryGetField(TEXT("t")));
+		return Encode(Error);
+	}
+	return TArray<uint8>(reinterpret_cast<const uint8*>(Text.Get()), Text.Length());
+}
+
 void FPlaytestSocket::Send(const TSharedRef<FJsonObject>& Message)
 {
 	{
@@ -251,16 +270,11 @@ void FPlaytestSocket::WriteLoop()
 		{
 			for (FOutgoing& Item : Sending)
 			{
-				DWORD Error;
 				if (Item.Json.IsValid())
 				{
-					const FTCHARToUTF8 Text(*PlaytestJson::Write(Item.Json.ToSharedRef()));
-					Error = WinHttpWebSocketSend(W, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE, const_cast<ANSICHAR*>(Text.Get()), Text.Length());
+					Item.Bytes = Encode(Item.Json.ToSharedRef());
 				}
-				else
-				{
-					Error = WinHttpWebSocketSend(W, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE, Item.Bytes.GetData(), Item.Bytes.Num());
-				}
+				const DWORD Error = WinHttpWebSocketSend(W, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE, Item.Bytes.GetData(), Item.Bytes.Num());
 				if (Error != ERROR_SUCCESS)
 				{
 					break;  // (the reader sees the connection go and says why)
