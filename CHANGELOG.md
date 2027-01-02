@@ -58,6 +58,17 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - A run ends even if its report cannot be saved, and the agent is asked to tell you the outcome. Until now the run stayed open and blocked the next one.
 - `cluewren connect claude` recognises its own entry when Cluewren is in a folder with a non-ASCII name, such as a Japanese user name.
 - The instructions of a run name the `stop` tool, and say what `move` does on each engine.
+- In Unity, a run imports the files changed on disk and waits for the scripts to compile before it plays. It could play the old code after an agent had edited a script.
+- A Unity project whose scripts don't compile answers a run at once with the first errors. It used to wait 90 seconds and report a timeout.
+- When Stop is pressed in Unity during a run, the harness is told that no game is running. Until now its reads and changes went to the scene open in the editor.
+- `MouseWheelAxis` is one wheel notch in a Unity game on the Input System. It was 120 notches with the default settings.
+- A run goes on after Error Pause or the Pause button has paused the Unity editor. The pause is lifted when Cluewren next resumes the game, and is reported until then.
+- In Unity, an input action bound to down or left on a stick pushes the stick that way. It went up or right.
+- `Restart` in the Unity editor reopens every scene that was open when play mode started. It reopened only the active one.
+- In Unity, a list of more than 1000 entries says how many were left out and how many there are. A multidimensional array keeps its rows.
+- In Unity, `UiAct` no longer clicks a uGUI element that another one covers. It is refused with the name of what covers it. A click on a canvas drawn by a camera has the right position.
+- `game.Velocity` gives the velocity of a 2D body in Unity, and `move` stops a 2D player at walls.
+- In Unity, time spent paused no longer counts as part of a long fall.
 
 ## [0.3.4] - 2026-12-31
 

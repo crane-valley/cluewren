@@ -94,6 +94,7 @@ namespace Cluewren
         double nextHud, nextBodies;
         double fallingSince = -1;
         double levelBottom = double.NaN;
+        int editorPausedAt;
 
         static readonly Regex Fraction = new Regex(@"(?<![\d.])(\d{1,9})\s*/\s*(\d{1,9})(?![\d.])", RegexOptions.Compiled);
 
@@ -192,8 +193,10 @@ namespace Cluewren
             if (!enabled || !Application.isPlaying) return;
             var now = PlaytestClient.Now;
             var settled = now - sessionStart > 2.0;
-            // hitch: a frame that took too long while the game plays
-            if (settled && !Ops.IsPaused && Time.unscaledDeltaTime > hitchSeconds)
+            if (Media.EditorPaused) editorPausedAt = Time.frameCount;
+            // hitch: a frame that took too long while the game plays (the first one after the editor's own pause is as
+            // long as that pause)
+            if (settled && !Ops.IsPaused && Time.frameCount != editorPausedAt + 1 && Time.unscaledDeltaTime > hitchSeconds)
             {
                 Report("hitch", "warning", $"A frame took {Time.unscaledDeltaTime:0.00} s (hitch)", "hitch", null,
                     new Dictionary<string, object> { ["seconds"] = Json.Round(Time.unscaledDeltaTime, 3) });
@@ -201,7 +204,7 @@ namespace Cluewren
             if (now >= nextBodies)
             {
                 nextBodies = now + bodyEvery;
-                CheckBodies(now);
+                CheckBodies();
             }
             if (now >= nextHud && hudEvery > 0)
             {
@@ -231,7 +234,7 @@ namespace Cluewren
 
         readonly List<GameObject> bodies = new List<GameObject>();
 
-        void CheckBodies(double now)
+        void CheckBodies()
         {
             bodies.Clear();
             var player = Player.Find();
@@ -267,6 +270,7 @@ namespace Cluewren
             // long_fall: the player falling for a long time (fell through the floor or off the level)
             if (player != null)
             {
+                var now = Time.timeAsDouble;
                 var pose = Player.Grounded(player, out var velocity);
                 if (pose == false && velocity.y < -0.5f)
                 {

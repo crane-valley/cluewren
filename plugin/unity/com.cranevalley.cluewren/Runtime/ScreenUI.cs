@@ -310,15 +310,11 @@ namespace Cluewren
                         if (s is TMP_Dropdown td && Json.Has(args, "option"))
                             return SetDropdown(id, Json.Str(args, "option"), td.options.Select(o => o.text).ToList(), i => td.value = i);
 #endif
-                        Click(go, PointerEventData.InputButton.Left, 1);
-                        return "";
+                        return Click(go, id, PointerEventData.InputButton.Left, 1);
                     case "right_click":
-                        Click(go, PointerEventData.InputButton.Right, 1);
-                        return "";
+                        return Click(go, id, PointerEventData.InputButton.Right, 1);
                     case "double_click":
-                        Click(go, PointerEventData.InputButton.Left, 1);
-                        Click(go, PointerEventData.InputButton.Left, 2);
-                        return "";
+                        return Click(go, id, PointerEventData.InputButton.Left, 2);
                     case "set":
                         switch (s)
                         {
@@ -456,8 +452,14 @@ namespace Cluewren
 #if CLUEWREN_UGUI
         static PointerEventData Pointer(GameObject go, PointerEventData.InputButton button, int clicks)
         {
-            var data = new PointerEventData(EventSystem.current)
+            var at = Middle(go);
+            var hit = Hit(go, at);
+            return new PointerEventData(EventSystem.current)
             {
+                position = at,
+                pressPosition = at,
+                pointerCurrentRaycast = hit,
+                pointerPressRaycast = hit,
                 button = button,
                 clickCount = clicks,
                 clickTime = Time.unscaledTime,
@@ -466,14 +468,26 @@ namespace Cluewren
                 pointerEnter = go,
                 eligibleForClick = true,
             };
-            if (go.transform is RectTransform rt)
-            {
-                var corners = new Vector3[4];
-                rt.GetWorldCorners(corners);
-                data.position = (corners[0] + corners[2]) / 2f;
-                data.pressPosition = data.position;
-            }
-            return data;
+        }
+
+        /// <summary>What a mouse at the element's middle reaches in its place, or null. Also null when the raycast doesn't find
+        /// the element at all: its canvas may have no GraphicRaycaster, or its middle nothing that takes raycasts.</summary>
+        static GameObject Over(GameObject go)
+        {
+            var system = EventSystem.current;
+            if (system == null) return null;
+            var hits = new List<RaycastResult>();
+            system.RaycastAll(new PointerEventData(system) { position = Middle(go) }, hits);
+            hits.RemoveAll(h => !h.isValid);
+            return hits.FindIndex(h => h.gameObject.transform.IsChildOf(go.transform)) > 0 ? hits[0].gameObject : null;
+        }
+
+        static string Click(GameObject go, string id, PointerEventData.InputButton button, int times)
+        {
+            var over = Over(go);
+            if (over != null) return $"{id} is covered by {Paths.Of(over)} at its middle";
+            for (var clicks = 1; clicks <= times; ++clicks) Click(go, button, clicks);
+            return "";
         }
 
         /// <summary>As a player's mouse: over it, pressed, released, clicked (the events the input module sends).</summary>

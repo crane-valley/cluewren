@@ -32,6 +32,7 @@ namespace Cluewren
         const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
         const BindingFlags Static = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
         const int MaxItems = 1000;
+        const int MaxValues = 100000;
         const int MaxDepth = 5;
 
         static readonly string[] RefusedNamespaces =
@@ -647,19 +648,22 @@ namespace Cluewren
                     result["localScale"] = Frame.Native(go.transform.localScale);
                     result["components"] = go.GetComponents<Component>().Where(c => c != null).Select(c => (object)Paths.Of(c)).ToList();
                     var children = new List<object>();
-                    for (var i = 0; i < go.transform.childCount && i < MaxItems; ++i)
+                    var count = 0;
+                    for (var i = 0; i < go.transform.childCount; ++i)
                     {
                         var child = go.transform.GetChild(i).gameObject;
-                        if (!Paths.Hidden(child)) children.Add(Paths.Of(child));
+                        if (!Paths.Hidden(child) && ++count <= MaxItems) children.Add(Paths.Of(child));
                     }
-                    result["children"] = children;
+                    result["children"] = Counted(children, count);
                     return result;
                 }
+                var answer = new Answer();
                 foreach (var (name, _, member) in Members(target.Type, target.Instance == null, true))
                 {
                     try
                     {
-                        result[name] = ToJson(Get(member, target.Instance), 0);
+                        answer.Visiting = null;
+                        result[name] = ToJson(Get(member, target.Instance), 0, answer);
                     }
                     catch
                     {
@@ -952,11 +956,39 @@ namespace Cluewren
 
         public static object ToJson(object value, int depth)
         {
-            return ToJson(value, depth, null);
+            return ToJson(value, depth, new Answer());
         }
 
-        static object ToJson(object value, int depth, HashSet<object> visiting)
+        sealed class Answer
         {
+            public HashSet<object> Visiting;
+            public int Left = MaxValues;
+
+            public bool Takes(int listed) => listed < MaxItems && Left > 0;
+        }
+
+        static string Cut(int listed, int count) => $"({count - listed} more, {count} in all)";
+
+        static List<object> Counted(List<object> list, int count)
+        {
+            if (count > list.Count) list.Add(Cut(list.Count, count));
+            return list;
+        }
+
+        static List<object> Row(Array array, int[] at, int dimension, int depth, Answer answer)
+        {
+            var a = new List<object>();
+            for (var i = 0; i < array.GetLength(dimension) && answer.Takes(a.Count); ++i)
+            {
+                at[dimension] = array.GetLowerBound(dimension) + i;
+                a.Add(dimension + 1 < array.Rank ? Row(array, at, dimension + 1, depth, answer) : ToJson(array.GetValue(at), depth, answer));
+            }
+            return Counted(a, array.GetLength(dimension));
+        }
+
+        static object ToJson(object value, int depth, Answer answer)
+        {
+            --answer.Left;
             switch (value)
             {
                 case null:
@@ -1002,7 +1034,7 @@ namespace Cluewren
                 case Rect r:
                     return new Dictionary<string, object> { ["x"] = r.x, ["y"] = r.y, ["width"] = r.width, ["height"] = r.height };
                 case Bounds bo:
-                    return new Dictionary<string, object> { ["center"] = ToJson(bo.center, depth + 1, visiting), ["extents"] = ToJson(bo.extents, depth + 1, visiting) };
+                    return new Dictionary<string, object> { ["center"] = ToJson(bo.center, depth + 1, answer), ["extents"] = ToJson(bo.extents, depth + 1, answer) };
                 case LayerMask lm:
                     return lm.value;
                 case Matrix4x4 mx:
@@ -1025,51 +1057,45 @@ namespace Cluewren
                 var n = 0;
                 foreach (DictionaryEntry e in dict)
                 {
-                    if (++n > MaxItems) break;
+                    if (!answer.Takes(n)) break;
+                    ++n;
                     var key = e.Key is Object ko ? Paths.OfObject(ko) : Convert.ToString(e.Key, CultureInfo.InvariantCulture) ?? "";
-                    o[key] = ToJson(e.Value, depth + 1, visiting);
+                    o[key] = ToJson(e.Value, depth + 1, answer);
                 }
+                if (dict.Count > n) o["..."] = Cut(n, dict.Count);
                 return o;
             }
-            if (value is Array array)
-            {
-                var a = new List<object>();
-                foreach (var item in array)
-                {
-                    if (a.Count >= MaxItems) break;
-                    a.Add(ToJson(item, depth + 1, visiting));
-                }
-                return a;
-            }
+            if (value is Array array) return Row(array, new int[array.Rank], 0, depth + 1, answer);
             // By index: an IEnumerable's enumerator can be a lazy iterator, which would run game code on a read.
             if (value is IList list)
             {
                 var a = new List<object>();
-                for (var i = 0; i < list.Count && i < MaxItems; ++i) a.Add(ToJson(list[i], depth + 1, visiting));
-                return a;
+                for (var i = 0; i < list.Count && answer.Takes(i); ++i) a.Add(ToJson(list[i], depth + 1, answer));
+                return Counted(a, list.Count);
             }
             if (IsMaterializedCollection(type))
             {
                 var a = new List<object>();
+                var count = 0;
                 foreach (var item in (IEnumerable)value)
                 {
-                    if (a.Count >= MaxItems) break;
-                    a.Add(ToJson(item, depth + 1, visiting));
+                    ++count;
+                    if (answer.Takes(a.Count)) a.Add(ToJson(item, depth + 1, answer));
                 }
-                return a;
+                return Counted(a, count);
             }
             // A struct or a class: its fields (public, and serialized private ones)
             if (!type.IsValueType)
             {
-                visiting ??= new HashSet<object>(ReferenceEqualityComparer.Instance);
-                if (!visiting.Add(value)) return "(cycle)";
+                answer.Visiting ??= new HashSet<object>(ReferenceEqualityComparer.Instance);
+                if (!answer.Visiting.Add(value)) return "(cycle)";
             }
             var fields = new Dictionary<string, object>();
             foreach (var f in JsonFields(type))
             {
                 try
                 {
-                    fields[MemberName(f)] = ToJson(f.GetValue(value), depth + 1, visiting);
+                    fields[MemberName(f)] = ToJson(f.GetValue(value), depth + 1, answer);
                 }
                 catch
                 {
@@ -1078,7 +1104,7 @@ namespace Cluewren
             }
             if (fields.Count == 0 && type.IsValueType == false && type.Namespace != null && type.Namespace.StartsWith("System", StringComparison.Ordinal))
                 return value.ToString();
-            if (!type.IsValueType) visiting.Remove(value);
+            if (!type.IsValueType) answer.Visiting.Remove(value);
             return fields;
         }
 

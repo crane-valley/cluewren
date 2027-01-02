@@ -180,6 +180,50 @@ namespace Cluewren.Tests
             Assert.AreEqual("stale", ProjectExport.Needed(EditorHost.Instance.ProjectDir));
         }
 
+        [UnityTest]
+        public IEnumerator ARestartReopensEverySceneThatWasOpenAtTheStart()
+        {
+            if (!Application.isBatchMode) Assert.Ignore("Run this test in an isolated batch project.");
+            if (!SessionState.GetBool(PreparedKey, false))
+            {
+                EditorSceneManager.playModeStartScene = null;
+                EditorSceneManager.OpenScene(ScenePath("Preferred"), OpenSceneMode.Single);
+                EditorSceneManager.OpenScene(ScenePath("Requested"), OpenSceneMode.Additive);
+                SessionState.SetBool(PreparedKey, true);
+            }
+
+            yield return new EnterPlayMode();
+            var sent = new List<string>();
+            var client = new PlaytestClient(EditorHost.Instance) { TestWire = sent.Add };
+            var found = new List<string>();
+            try
+            {
+                client.TestConnected(true);
+                foreach (var map in new[] { "", ScenePath("Requested") })
+                {
+                    sent.Clear();
+                    EditorApplication.isPaused = map.Length > 0;
+                    Ops.Handle(client, 7, "session", new Dictionary<string, object> { ["action"] = "restart", ["map"] = map });
+                    Dictionary<string, object> answer = null;
+                    for (var i = 0; i < 600 && answer == null; ++i)
+                    {
+                        yield return null;
+                        answer = sent.Select(Json.ParseObject).FirstOrDefault(m => Json.Num(m, "id", 0) == 7);
+                    }
+                    found.Add(answer == null ? "no answer" : string.Join(", ", Enumerable.Range(0, SceneManager.sceneCount)
+                        .Select(SceneManager.GetSceneAt).Where(s => s.isLoaded).Select(s => s.name)));
+                }
+            }
+            finally
+            {
+                EditorApplication.isPaused = false;
+                client.Shutdown();
+            }
+            yield return new ExitPlayMode();
+            EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+            Assert.AreEqual(new[] { "Preferred, Requested", "Requested" }, found);
+        }
+
         static void PrepareTestStart(string path, bool export = false)
         {
             // The test runner repeats the code before the yield when the editor reloads scripts.

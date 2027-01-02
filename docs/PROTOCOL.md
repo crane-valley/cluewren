@@ -391,6 +391,10 @@ after the press    the target left the tree during the drag, or its id now names
 `_can_drop_data` and `_drop_data` are given the system pointer's position, not the target's middle: the engine reads
 the pointer itself, and the plugin doesn't move the user's cursor.
 
+A Unity `ui_act` click, right_click or double_click of a uGUI element is answered 400 before any event when the
+EventSystem's raycast at its middle finds another object in front of it ("<id> is covered by <path> at its middle"). An
+element the raycast does not find at all (a canvas without a GraphicRaycaster) is clicked.
+
 A Unity `ui_act` drag sends the uGUI events a mouse drag gets from the input module, to the listed elements themselves
 (no raycast): over the source, press and potential drag at its middle, one move to the target's middle (exit, enter,
 begin drag, drag), and the release there (pointer up, drop on the target or the first parent that takes it, end drag),
@@ -448,6 +452,10 @@ after the drop     the target's nearest user widget that handles input didn't ta
 A successful session start with an explicit map means that map is playing. A host that is already playing a
 different map may refuse the start; the caller can stop and start again with the requested map.
 
+Before a start, or a restart that enters play mode, the Unity editor imports the files changed on disk and lets the
+scripts compile. Scripts that don't compile are answered 409 with the first errors. A start not done after 110 s, or a
+restart after 50 s, is answered 500 with what Unity is still doing, and can be sent again.
+
 Unreal reports `export_state` on session start and status. The brain polls while the state is `pending`. It uses the
 export when the editor reports `ready` and the summary exists. On `unavailable` or timeout it proceeds without the
 export. A standalone Unreal game reports `unavailable`. An exported Godot game reports it too and writes no export, as
@@ -465,7 +473,8 @@ Failure statuses:
 400  unknown op
 403  a refusal (rc's refusal categories, a map or path under .cluewren), error text "<what> is refused: <why>"
 404  something that is not there
-409  no picture to record or capture, or a conflicting play session
+409  no picture to record or capture, a conflicting play session, scripts that don't compile (Unity), or an op that
+     needs a running game sent to a Unity or Godot editor that runs none
 500  a failure inside the plugin
 ```
 

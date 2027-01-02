@@ -688,15 +688,20 @@ namespace Cluewren.Tests
     /// in the session that asked, and only while the editor is connected.</summary>
     public class SessionWaitTests
     {
-        static PlaytestClient AskedForAFreshRestart()
+        static PlaytestClient Connected(List<string> sent)
         {
-            var sent = new List<string>();
             var client = Cluewren.Editor.EditorHost.Ensure();
             client.TestWire = sent.Add;
             client.Connect();
             client.TestOpen(BindingInputTests.Range(0));
             client.TestReceive(BindingInputTests.Welcome(sent.Single(), "first"));
             Assert.IsTrue(client.Connected);
+            return client;
+        }
+
+        static PlaytestClient AskedForAFreshRestart()
+        {
+            var client = Connected(new List<string>());
             Assert.IsTrue(Cluewren.Editor.EditorHost.Instance.Session(client, 7, "restart", new Dictionary<string, object> { ["fresh"] = true }));
             return client;
         }
@@ -730,6 +735,98 @@ namespace Cluewren.Tests
             Hands.RemoveDevices();
             if (again) yield return new ExitPlayMode();
             Assert.IsFalse(again, "into play mode again before the session was known to go on");
+        }
+
+        const string FoundKey = "Cluewren.Tests.Found";
+
+        static string Script => Path.Combine(UnityEngine.Application.dataPath, "CluewrenTestScript.cs");
+
+        static Dictionary<string, object> Answer(List<string> sent) =>
+            sent.Select(Json.ParseObject).FirstOrDefault(m => Json.Str(m, "type") == "response" && Json.Num(m, "id", 0) == 7);
+
+        static void Leave(PlaytestClient client)
+        {
+            client.Disconnect();
+            Hands.RemoveDevices();
+            Discovery.Withdraw();
+        }
+
+        sealed class WaitOverReloads : IEditModeTestYieldInstruction
+        {
+            readonly string what;
+            readonly Func<bool> over;
+
+            public WaitOverReloads(string what, Func<bool> over)
+            {
+                this.what = what;
+                this.over = over;
+            }
+
+            public bool ExpectDomainReload => true;
+            public bool ExpectedPlaymodeState => false;
+
+            public IEnumerator Perform()
+            {
+                EditorApplication.UnlockReloadAssemblies();
+                for (var until = EditorApplication.timeSinceStartup + 90; !over() && EditorApplication.timeSinceStartup < until;) yield return null;
+                EditorApplication.LockReloadAssemblies();
+                if (!over()) throw new Exception($"no {what} within 90 s");
+            }
+        }
+
+        static WaitOverReloads Compiled() => new WaitOverReloads("end of compiling", () => !EditorApplication.isCompiling);
+
+        [UnityTest]
+        public IEnumerator AStartPlaysTheScriptsAsTheyAreOnDisk()
+        {
+            yield return null;
+            File.WriteAllText(Script, "public static class CluewrenTestScript { public const string Text = \"old\"; }\n");
+            AssetDatabase.Refresh();
+            yield return Compiled();
+
+            File.WriteAllText(Script, "public static class CluewrenTestScript { public const string Text = \"new\"; }\n");
+            var sent = new List<string>();
+            var client = Connected(sent);
+            Cluewren.Editor.EditorHost.Instance.Session(client, 7, "start", new Dictionary<string, object>());
+            for (var i = 0; i < 2 && !EditorApplication.isPlaying; ++i)
+            {
+                yield return new WaitOverReloads("play mode", () => EditorApplication.isPlaying);
+                for (var j = 0; j < 600 && Cluewren.Editor.EditorHost.Client == null; ++j) yield return null;
+                sent = new List<string>();
+                client = Connected(sent);
+            }
+            for (var i = 0; i < 600 && Answer(sent) == null; ++i) yield return null;
+            var answer = Answer(sent);
+            var played = Type.GetType("CluewrenTestScript, Assembly-CSharp")?.GetField("Text").GetRawConstantValue();
+            SessionState.SetString(FoundKey, $"{played} {(answer == null ? "unanswered" : Json.Str(answer, "error", "started"))}");
+            Leave(client);
+            if (EditorApplication.isPlaying) yield return new ExitPlayMode();
+
+            AssetDatabase.DeleteAsset("Assets/CluewrenTestScript.cs");
+            yield return Compiled();
+            Assert.AreEqual("new started", SessionState.GetString(FoundKey, ""));
+        }
+
+        [UnityTest]
+        public IEnumerator AStartWithScriptsThatDontCompileIsAnsweredWithTheErrors()
+        {
+            yield return null;
+            LogAssert.ignoreFailingMessages = true;
+            File.WriteAllText(Script, "class CluewrenTestScript { int Nothing = ; }\n");
+            AssetDatabase.Refresh();
+            yield return Compiled();
+
+            var sent = new List<string>();
+            var client = Connected(sent);
+            Cluewren.Editor.EditorHost.Instance.Session(client, 7, "start", new Dictionary<string, object>());
+            for (var until = EditorApplication.timeSinceStartup + 20; Answer(sent) == null && EditorApplication.timeSinceStartup < until;) yield return null;
+            var answer = Answer(sent);
+            SessionState.SetString(FoundKey, answer == null ? "no answer within 20 s" : $"{answer["status"]} {answer["error"]}");
+            Leave(client);
+
+            AssetDatabase.DeleteAsset("Assets/CluewrenTestScript.cs");
+            yield return Compiled();
+            StringAssert.IsMatch(@"^409 The project's scripts don't compile, so Unity can't enter Play mode:\n.*CluewrenTestScript\.cs\(1,\d+\): error CS\d+", SessionState.GetString(FoundKey, ""));
         }
     }
 #endif
