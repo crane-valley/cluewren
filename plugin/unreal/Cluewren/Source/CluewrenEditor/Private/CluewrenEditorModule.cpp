@@ -354,7 +354,14 @@ public:
 			Bridge->SessionRequested = []() { return GEditor && GEditor->IsPlaySessionRequestQueued(); };
 			Bridge->SessionNotes = [this]() { return CluewrenSessionNotes(Reloaded); };
 		}
-		ReloadHandle = FCoreUObjectDelegates::ReloadCompleteDelegate.AddLambda([this](EReloadCompleteReason) { Reloaded = FDateTime::UtcNow(); });
+		// None is Live Coding, which patches every changed module in place. Hot Reload writes a new file, and its own time counts.
+		ReloadHandle = FCoreUObjectDelegates::ReloadCompleteDelegate.AddLambda([this](EReloadCompleteReason Reason)
+		{
+			if (Reason == EReloadCompleteReason::None)
+			{
+				Reloaded = FDateTime::UtcNow();
+			}
+		});
 		if (GEditor)
 		{
 			// While the brain is here the editor doesn't slow down: "Use Less CPU when in Background", on by default, drops an
