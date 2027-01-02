@@ -29,6 +29,7 @@ namespace Cluewren.Editor
         const string PendingKey = "Cluewren.PendingSessions";
         const string StartSceneKey = "Cluewren.PreviousStartScene";
         const string EditSceneKey = "Cluewren.EditScene";
+        const string OtherScenesKey = "Cluewren.OtherScenes";
         public const string HeadlessKey = "Cluewren.Headless";
         const string DisconnectedKey = "Cluewren.Disconnected";
         const string IdKey = "Cluewren.EditorId";
@@ -45,12 +46,19 @@ namespace Cluewren.Editor
             public long Id;
             public string Action;  // start | stop | fresh
             public string Map;
-            public int Stage;
+            public int Stage;  // (of a start) 0 importing, 1 entering play mode
             public double Since;
+            public double Asked;
+            public double Limit;
         }
 
+        // The brain gives up on a start after 120 s, the kit on a restart after 60 s.
+        const double StartLimit = 110;
+        const double RestartLimit = 50;
+
         static readonly List<SessionWait> waits = new List<SessionWait>();
-        static int playFrames;
+        static readonly List<string> compileErrors = new List<string>();
+        static int playFrames, idleUpdates;
 
         static EditorHost()
         {
@@ -62,6 +70,9 @@ namespace Cluewren.Editor
             EditorApplication.update += Update;
             AssemblyReloadEvents.beforeAssemblyReload += BeforeReload;
             EditorApplication.playModeStateChanged += OnPlayMode;
+            CompilationPipeline.compilationStarted += _ => compileErrors.Clear();
+            CompilationPipeline.assemblyCompilationFinished += (_, messages) =>
+                compileErrors.AddRange(messages.Where(m => m.type == CompilerMessageType.Error).Select(m => m.message));
             EditorApplication.quitting += () =>
             {
                 RestoreStartScene();
@@ -74,6 +85,7 @@ namespace Cluewren.Editor
             Bootstrap.InstallTick();
             Ops.EditorLevels = Levels;
             Ops.EditorLoad = LoadInPlayMode;
+            Ops.EditorOtherScenes = () => SessionState.GetString(OtherScenesKey, "").Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
             Reflect.InPlayer = InPlayer;
         }
 
@@ -226,6 +238,8 @@ namespace Cluewren.Editor
                                 Map = Json.Str(w, "map"),
                                 Stage = (int)Json.Num(w, "stage", 0),
                                 Since = Json.Num(w, "since", EditorApplication.timeSinceStartup),
+                                Asked = Json.Num(w, "asked", EditorApplication.timeSinceStartup),
+                                Limit = Json.Num(w, "limit", StartLimit),
                             });
                         }
                     }
@@ -256,6 +270,7 @@ namespace Cluewren.Editor
                 SessionState.SetString(PendingKey, Json.Write(waits.Select(w => (object)new Dictionary<string, object>
                 {
                     ["id"] = w.Id, ["action"] = w.Action, ["map"] = w.Map, ["stage"] = w.Stage, ["since"] = w.Since,
+                    ["asked"] = w.Asked, ["limit"] = w.Limit,
                 }).ToList()));
             }
             Client.CloseForReload();
@@ -264,7 +279,14 @@ namespace Cluewren.Editor
         static void OnPlayMode(PlayModeStateChange change)
         {
             if (change == PlayModeStateChange.EnteredPlayMode || change == PlayModeStateChange.ExitingEditMode) playFrames = 0;
-            if (change == PlayModeStateChange.ExitingEditMode) SessionState.SetString(EditSceneKey, SceneManager.GetActiveScene().path ?? "");
+            if (change == PlayModeStateChange.ExitingEditMode)
+            {
+                var active = SceneManager.GetActiveScene();
+                SessionState.SetString(EditSceneKey, active.path ?? "");
+                var others = Enumerable.Range(0, EditorSceneManager.playModeStartScene == null ? SceneManager.sceneCount : 0)
+                    .Select(SceneManager.GetSceneAt).Where(s => s.isLoaded && s != active).Select(s => s.path);
+                SessionState.SetString(OtherScenesKey, string.Join("\n", others));
+            }
             if (change == PlayModeStateChange.EnteredEditMode)
             {
                 Ops.ResetSession();
@@ -311,10 +333,19 @@ namespace Cluewren.Editor
             {
                 var done = false;
                 var playing = EditorApplication.isPlaying && EditorApplication.isPlayingOrWillChangePlaymode && !EditorApplication.isCompiling;
+                var late = w.Limit > 0 && now - w.Asked > w.Limit;
                 switch (w.Action)
                 {
                     case "start":
-                        if (playing && playFrames >= 3 && SceneManager.GetActiveScene().isLoaded)
+                        if (w.Stage == 0)
+                        {
+                            w.Since = now;
+                            idleUpdates = EditorApplication.isCompiling || EditorApplication.isUpdating ? 0 : idleUpdates + 1;
+                            if (late || idleUpdates < 3) break;
+                            w.Stage = 1;
+                            done = !EnterPlayMode(client, w.Id, w.Map);
+                        }
+                        else if (playing && playFrames >= 3 && SceneManager.GetActiveScene().isLoaded)
                         {
                             RespondStarted(client, w.Id, w.Map);
                             done = true;
@@ -328,22 +359,20 @@ namespace Cluewren.Editor
                         }
                         break;
                     case "fresh":
-                        if (w.Stage == 0 && !EditorApplication.isPlayingOrWillChangePlaymode)
+                        if (!late && !EditorApplication.isPlayingOrWillChangePlaymode)
                         {
-                            w.Stage = 1;
-                            done = !EnterPlayMode(client, w.Id, w.Map);
-                        }
-                        else if (w.Stage == 1 && playing && playFrames >= 3 && SceneManager.GetActiveScene().isLoaded)
-                        {
-                            RespondStarted(client, w.Id, w.Map);
-                            done = true;
+                            w.Action = "start";
+                            Import(client);
                         }
                         break;
                 }
-                if (!done && now - w.Since > 90)
+                if (!done && (late || now - w.Since > 90))
                 {
                     if (!EditorApplication.isPlayingOrWillChangePlaymode) RestoreStartScene();
-                    client.RespondError(w.Id, $"Timed out: session {w.Action}", 500);
+                    var doing = w.Action == "fresh" ? "leaving Play mode" : w.Stage == 0 ? "importing and compiling changed files" : "entering Play mode";
+                    client.RespondError(w.Id, late
+                        ? $"Unity is still {doing} after {w.Limit:0} s and goes on with it. Try again in a while."
+                        : $"Timed out: session {w.Action}", 500);
                     done = true;
                 }
                 if (done) waits.Remove(w);
@@ -371,6 +400,11 @@ namespace Cluewren.Editor
                 // Before anything changes, and before the 404: what is in .cluewren is not told apart from what isn't.
                 if (Ops.RefusesScene(client, id, map)) return true;
                 path = MapScene(map);
+                if (path == null && !EditorApplication.isPlaying && !Ops.MapOutsideProject(map))
+                {
+                    AssetDatabase.Refresh();
+                    path = MapScene(map);
+                }
                 if (path == null)
                 {
                     Ops.NoScene(client, id, map);
@@ -389,8 +423,7 @@ namespace Cluewren.Editor
                             client.RespondError(id, "Wait for Unity to return to Edit mode, then start the session again.", 409);
                         return true;
                     }
-                    if (EnterPlayMode(client, id, path))
-                        waits.Add(new SessionWait { Id = id, Action = "start", Map = path, Since = EditorApplication.timeSinceStartup });
+                    Start(client, id, path, StartLimit);
                     return true;
                 case "stop":
                     if (!EditorApplication.isPlaying)
@@ -405,8 +438,7 @@ namespace Cluewren.Editor
                 case "restart":
                     if (!EditorApplication.isPlaying)
                     {
-                        if (EnterPlayMode(client, id, path))
-                            waits.Add(new SessionWait { Id = id, Action = "start", Map = path, Since = EditorApplication.timeSinceStartup });
+                        Start(client, id, path, RestartLimit);
                         return true;
                     }
                     if (Json.Bool(args, "fresh", false))
@@ -414,13 +446,45 @@ namespace Cluewren.Editor
                         // Out of play mode and in again: everything starts over (static state too, when scripts reload)
                         Hands.ReleaseAll();
                         EditorApplication.ExitPlaymode();
-                        waits.Add(new SessionWait { Id = id, Action = "fresh", Map = path, Since = EditorApplication.timeSinceStartup });
+                        var now = EditorApplication.timeSinceStartup;
+                        waits.Add(new SessionWait { Id = id, Action = "fresh", Map = path, Since = now, Asked = now, Limit = RestartLimit });
                         return true;
                     }
                     Ops.Restart(client, id, map);
                     return true;
             }
             return false;
+        }
+
+        static void Start(PlaytestClient client, long id, string path, double limit)
+        {
+            if (Changing(client, id)) return;
+            var now = EditorApplication.timeSinceStartup;
+            waits.Add(new SessionWait { Id = id, Action = "start", Map = path, Since = now, Asked = now, Limit = limit });
+            Import(client);
+        }
+
+        static void Import(PlaytestClient client)
+        {
+            client.Status("Importing and compiling changed files");
+            idleUpdates = 0;
+            AssetDatabase.Refresh();
+        }
+
+        static bool Changing(PlaytestClient client, long id)
+        {
+            if (!EditorApplication.isPlayingOrWillChangePlaymode) return false;
+            client.RespondError(id, "Wait for Unity to enter Play mode, then start the session again.", 409);
+            return true;
+        }
+
+        static string CompileErrors()
+        {
+            const int told = 5;
+            const string problem = "The project's scripts don't compile, so Unity can't enter Play mode";
+            if (compileErrors.Count == 0) return problem + ". Unity's Console lists the errors.";
+            var more = compileErrors.Count > told ? $"\nand {compileErrors.Count - told} more" : "";
+            return $"{problem}:\n{string.Join("\n", compileErrors.Take(told))}{more}";
         }
 
         static void RespondStarted(PlaytestClient client, long id, string path, bool refreshExport = false)
@@ -453,9 +517,10 @@ namespace Cluewren.Editor
 
         static bool EnterPlayMode(PlaytestClient client, long id, string path)
         {
-            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            if (Changing(client, id)) return false;
+            if (EditorUtility.scriptCompilationFailed)
             {
-                client.RespondError(id, "Wait for Unity to enter Play mode, then start the session again.", 409);
+                client.RespondError(id, CompileErrors(), 409);
                 return false;
             }
             RefreshExport(client);
@@ -522,11 +587,11 @@ namespace Cluewren.Editor
         }
 
         /// <summary>A scene of the project loaded in play mode, in the build list or not (Ops.Restart's `map`).</summary>
-        static bool LoadInPlayMode(string map)
+        static bool LoadInPlayMode(string map, LoadSceneMode mode)
         {
             var path = MapScene(map);
             if (string.IsNullOrEmpty(path) || !EditorApplication.isPlaying) return false;
-            EditorSceneManager.LoadSceneInPlayMode(path, new LoadSceneParameters(LoadSceneMode.Single));
+            EditorSceneManager.LoadSceneInPlayMode(path, new LoadSceneParameters(mode));
             return true;
         }
 

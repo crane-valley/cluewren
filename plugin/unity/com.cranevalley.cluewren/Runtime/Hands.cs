@@ -321,6 +321,19 @@ namespace Cluewren
             }
         }
 
+#if CLUEWREN_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM
+        static float WheelNotch
+        {
+            get
+            {
+#if CLUEWREN_SCROLL_SETTING && CLUEWREN_SCROLL_UNIFORM
+                if (InputSystem.settings.scrollDeltaBehavior == InputSettings.ScrollDeltaBehavior.UniformAcrossAllPlatforms) return 1f;
+#endif
+                return SystemInfo.operatingSystemFamily == OperatingSystemFamily.Windows ? 120f : 1f;
+            }
+        }
+#endif
+
         static void Set(Control c, float value)
         {
             var stick = Mathf.Clamp(value * (c.Sign == 0 ? 1 : c.Sign), -1, 1);
@@ -346,7 +359,7 @@ namespace Cluewren
                     mouseDirty = true;
                     break;
                 case Kind.Scroll:
-                    scrollDelta.y += value * 120f;
+                    scrollDelta.y += value * WheelNotch;
                     mouseDirty = true;
                     break;
                 case Kind.PadButton:
@@ -1225,8 +1238,7 @@ namespace Cluewren
                 if (simple.Count == 0)
                 {
                     var c = found[0];
-                    var v = c.IsAxis ? value.x * (c.Sign == 0 ? 1 : c.Sign) : 1f;
-                    simple.Add((c, v));
+                    simple.Add((c, c.IsAxis ? value.x : 1f));
                 }
             }
             var isValue = action.type == InputActionType.Value && action.expectedControlType != "Button";

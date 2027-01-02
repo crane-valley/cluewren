@@ -170,6 +170,86 @@ namespace Cluewren.Tests
             Assert.IsEmpty(problems, string.Join("; ", problems));
         }
 
+        public sealed class Pressed : MonoBehaviour, IPointerEnterHandler, IPointerDownHandler, IPointerClickHandler
+        {
+            public List<string> Seen;
+
+            public void OnPointerEnter(PointerEventData e) => Seen.Add("enter");
+
+            public void OnPointerDown(PointerEventData e) => Seen.Add("down");
+
+            public void OnPointerClick(PointerEventData e) =>
+                Seen.Add(RectTransformUtility.RectangleContainsScreenPoint((RectTransform)transform, e.position, e.pressEventCamera)
+                    ? "click" : $"click at {e.position}, off the element");
+        }
+
+        [UnityTest]
+        public IEnumerator AClickReachesAnElementUnlessSomethingCoversIt(
+            [Values(RenderMode.ScreenSpaceOverlay, RenderMode.ScreenSpaceCamera)] RenderMode mode)
+        {
+            yield return new EnterPlayMode();
+            var sent = new List<string>();
+            var client = new PlaytestClient(new Playing()) { TestWire = sent.Add };
+            var problems = new List<string>();
+            var seen = new List<string>();
+            try
+            {
+                client.TestConnected(true);
+                new GameObject("ClickEvents", typeof(EventSystem));
+                var camera = mode == RenderMode.ScreenSpaceCamera ? new GameObject("ClickCamera", typeof(Camera)).GetComponent<Camera>() : null;
+                GameObject Surface(string name, params System.Type[] parts)
+                {
+                    var go = new GameObject(name, parts);
+                    go.GetComponent<Canvas>().renderMode = mode;
+                    go.GetComponent<Canvas>().worldCamera = camera;
+                    return go;
+                }
+                var canvas = Surface("ClickCanvas", typeof(Canvas), typeof(GraphicRaycaster));
+                var play = Element<Button>(canvas.transform, "Play", 0);
+                play.AddComponent<Pressed>().Seen = seen;
+                Object.DestroyImmediate(Element<Button>(play.transform, "Label", 0).GetComponent<Button>());
+                var veil = Element<Button>(canvas.transform, "Veil", 0);
+                Object.DestroyImmediate(veil.GetComponent<Button>());
+                var mute = Surface("MuteCanvas", typeof(Canvas));
+                Element<Button>(mute.transform, "Quit", 0).AddComponent<Pressed>().Seen = seen;
+                for (var i = 0; i < 3; ++i) yield return null;
+
+                string Click(string id, string action)
+                {
+                    seen.Clear();
+                    Ops.Handle(client, 1, "ui_act", new Dictionary<string, object> { ["id"] = id, ["action"] = action });
+                    return Json.Str(Json.ParseObject(sent.Last()), "error");
+                }
+
+                foreach (var action in new[] { "click", "right_click", "double_click" })
+                {
+                    var error = Click("ClickCanvas.Play", action);
+                    if (error != $"ClickCanvas.Play is covered by {Paths.Of(veil)} at its middle") problems.Add($"{action} answered '{error}'");
+                    if (seen.Count > 0) problems.Add($"{action} sent " + string.Join(", ", seen));
+                }
+                var quit = Click("MuteCanvas.Quit", "click");
+                if (quit != "" || !seen.SequenceEqual(new[] { "enter", "down", "click" })) problems.Add($"on a canvas without a raycaster: '{quit}' {string.Join(", ", seen)}");
+                veil.GetComponent<Image>().raycastTarget = false;
+                var free = Click("ClickCanvas.Play", "click");
+                if (free != "" || !seen.SequenceEqual(new[] { "enter", "down", "click" })) problems.Add($"with nothing over it but its own label: '{free}' {string.Join(", ", seen)}");
+
+                var close = Element<Button>(play.transform, "Close", 0);
+                Object.DestroyImmediate(Element<Button>(close.transform, "Cross", 0).GetComponent<Button>());
+                for (var i = 0; i < 3; ++i) yield return null;
+                var nested = Click("ClickCanvas.Play", "click");
+                if (nested != $"ClickCanvas.Play is covered by {Paths.Of(close)} at its middle" || seen.Count > 0) problems.Add($"with a button in its middle: '{nested}' {string.Join(", ", seen)}");
+                close.GetComponent<Button>().enabled = false;
+                var off = Click("ClickCanvas.Play", "click");
+                if (off != "" || !seen.SequenceEqual(new[] { "enter", "down", "click" })) problems.Add($"with that button's component off: '{off}' {string.Join(", ", seen)}");
+            }
+            finally
+            {
+                client.Shutdown();
+            }
+            yield return new ExitPlayMode();
+            Assert.IsEmpty(problems, string.Join("; ", problems));
+        }
+
         [UnityTest]
         public IEnumerator WhatCantBeDraggedOrTakeNoDropIsRefusedBeforeAnyInput()
         {

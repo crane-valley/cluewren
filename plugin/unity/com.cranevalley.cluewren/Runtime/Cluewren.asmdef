@@ -22,6 +22,16 @@
             "define": "CLUEWREN_INPUT_SYSTEM"
         },
         {
+            "name": "com.unity.inputsystem",
+            "expression": "1.9.0",
+            "define": "CLUEWREN_SCROLL_SETTING"
+        },
+        {
+            "name": "Unity",
+            "expression": "6000.0.9",
+            "define": "CLUEWREN_SCROLL_UNIFORM"
+        },
+        {
             "name": "com.unity.ugui",
             "expression": "1.0.0",
             "define": "CLUEWREN_UGUI"

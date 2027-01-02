@@ -100,6 +100,43 @@ namespace Cluewren.Tests
         }
 
         [Test]
+        public void WithNoGameRunningTheOpenSceneIsLeftAlone()
+        {
+            var said = new List<string>();
+            var client = new PlaytestClient(new NoHost()) { TestWire = said.Add };
+            try
+            {
+                client.TestConnected(true);
+                Dictionary<string, object> Ask(string op, params (string, object)[] args)
+                {
+                    Ops.Handle(client, 7, op, Body(args));
+                    return Json.ParseObject(said.Last());
+                }
+                var moved = Body(("objectPath", Paths.Of(go.transform)), ("propertyName", "position"),
+                    ("propertyValue", Body(("position", Body(("x", 1.0), ("y", 2.0), ("z", 3.0))))));
+                foreach (var answer in new[]
+                {
+                    Ask("rc", ("verb", "property"), ("body", moved)), Ask("move"), Ask("ui_act"), Ask("find"), Ask("pose"), Ask("pause"),
+                    Ask("key", ("key", "W")), Ask("input", ("action", "Fire"), ("mode", "hold")),
+                })
+                {
+                    Assert.AreEqual("No game is running", Json.Str(answer, "error"));
+                    Assert.AreEqual(409.0, answer["status"]);
+                }
+                Assert.AreEqual(Vector3.zero, go.transform.position);
+                foreach (var answer in new[]
+                {
+                    Ask("context"), Ask("session"), Ask("levels"), Ask("ping"), Ask("detectors"), Ask("timestep"), Ask("key", ("mode", "release_all")),
+                })
+                    Assert.AreEqual(true, answer["ok"], Json.Write(answer));
+            }
+            finally
+            {
+                client.Shutdown();
+            }
+        }
+
+        [Test]
         public void CallsKeepWorkingOnUnityMembers()
         {
             Reflect.Call(Body(("objectPath", Paths.Of(go)), ("functionName", "SetActive"), ("parameters", Body(("value", false)))), null);
@@ -194,6 +231,46 @@ namespace Cluewren.Tests
             Assert.AreEqual(new List<object> { 1.0, 2.0 }, Reflect.ToJson(new List<int> { 1, 2 }, 0));
             Assert.AreEqual(new List<object> { 1.0, 2.0 }, Reflect.ToJson(new[] { 1, 2 }, 0));
             Assert.AreEqual(1.0, ((Dictionary<string, object>)Reflect.ToJson(new Dictionary<string, int> { ["a"] = 1 }, 0))["a"]);
+        }
+
+        [Test]
+        public void ToJsonTellsTheTrueCountOfALongList()
+        {
+            var numbers = Enumerable.Range(0, 1500).ToList();
+            foreach (var value in new object[] { numbers, numbers.ToArray(), new HashSet<int>(numbers) })
+            {
+                var list = (List<object>)Reflect.ToJson(value, 0);
+                Assert.AreEqual(999.0, list[999], value.GetType().Name);
+                Assert.AreEqual("(500 more, 1500 in all)", list.Last(), value.GetType().Name);
+                Assert.AreEqual(1001, list.Count, value.GetType().Name);
+            }
+            var named = (Dictionary<string, object>)Reflect.ToJson(numbers.ToDictionary(n => "n" + n), 0);
+            Assert.AreEqual("(500 more, 1500 in all)", named["..."]);
+            Assert.AreEqual(1000, ((List<object>)Reflect.ToJson(numbers.Take(1000).ToArray(), 0)).Count);
+        }
+
+        [Test]
+        public void ToJsonWritesAnObjectAsOftenAsItIsListed()
+        {
+            var version = new Version(1, 2);
+            Assert.AreEqual(new List<object> { "1.2", "1.2" }, Reflect.ToJson(new[] { version, version }, 0));
+        }
+
+        [Test]
+        public void ToJsonKeepsTheRowsOfAGrid()
+        {
+            var grid = new[,] { { 1, 2, 3 }, { 4, 5, 6 } };
+            Assert.AreEqual(new List<object> { new List<object> { 1.0, 2.0, 3.0 }, new List<object> { 4.0, 5.0, 6.0 } }, Reflect.ToJson(grid, 0));
+        }
+
+        [Test]
+        public void ToJsonKeepsListsInListsWithinAMessage()
+        {
+            var point = new Vector3(0.123456f, 0.123456f, 0.123456f);
+            var lists = Enumerable.Repeat(Enumerable.Repeat(point, 1000).ToArray(), 500).ToArray();
+            var answer = (List<object>)Reflect.ToJson(lists, 0);
+            Assert.Less(Json.Write(answer).Length, 16 * 1024 * 1024);
+            StringAssert.EndsWith("more, 500 in all)", answer.Last() as string);
         }
 
         [Test]
