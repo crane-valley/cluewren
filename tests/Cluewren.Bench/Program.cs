@@ -137,6 +137,18 @@ static class Bench
     {
         var folder = Path.Combine(Path.GetTempPath(), "cluewren-bench-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
+        try
+        {
+            await Contained(folder, seconds);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    static async Task Contained(string folder, double seconds)
+    {
         await File.WriteAllTextAsync(Path.Combine(folder, "harness.cs"), Walker);
         await using var host = new HarnessHost(new HostOptions(new Quick(), folder) { Mode = SandboxMode.Contained, Say = _ => { } });
         var clock = Stopwatch.StartNew();

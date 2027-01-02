@@ -41,6 +41,7 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 
 ### Fixed
 
+- The Unity regression worker shows the full message when the CLI refuses the test plan, such as which case is invalid. It showed only the error code.
 - `UiAct` with `set` and no value no longer clears a text field or flips a toggle. It is refused with what the control takes.
 - An exploration with `minutes` of 0 or less gets the default of 10. It was left with no time for an episode.
 - A built Unity game asked to restart in an unknown scene answers at once instead of after 30 seconds.
