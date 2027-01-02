@@ -9,6 +9,10 @@
 #include "Components/Border.h"
 #include "Components/Button.h"
 #include "Components/ComboBoxString.h"
+#include "Components/EditableText.h"
+#include "Components/EditableTextBox.h"
+#include "Components/MultiLineEditableTextBox.h"
+#include "Components/RichTextBlock.h"
 #include "Components/SceneComponent.h"
 #include "Components/Slider.h"
 #include "Components/VerticalBox.h"
@@ -16,11 +20,15 @@
 #include "Dom/JsonValue.h"
 #include "Editor.h"
 #include "Engine/Blueprint.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/UserDefinedEnum.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/WorldSettings.h"
+#include "InputActionValue.h"
+#include "InputCoreTypes.h"
+#include "Kismet2/EnumEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Materials/Material.h"
 #include "PlaytestInternal.h"
@@ -28,6 +36,7 @@
 #include "PlaytestRefusal.h"
 #include "PlaytestSocket.h"
 #include "PlaytestSubsystem.h"
+#include "StructUtils/InstancedStruct.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
@@ -135,6 +144,83 @@ bool FCluewrenResultsPathsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("a struct as text with a double slash"), Struct.Set(TEXT("(Name=\"/Game//Level\")")));
 	TestTrue(TEXT("the struct's name: ") + Struct.Text(), Struct.Text().Contains(TEXT("\"/Game/Level\"")));
 	TestFalse(TEXT("a struct as text with a double slash as an escape"), Struct.Set(TEXT("(Name=\"/Game/\\x2fLevel\")")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCluewrenResultsValuesTest, "Cluewren.Results.Values",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCluewrenResultsValuesTest::RunTest(const FString& Parameters)
+{
+	FResultArgument Trace(*this, SystemLibrary, TEXT("LineTraceSingle"), TEXT("DrawDebugType"));
+	for (const TCHAR* Name : {TEXT("ForOneFrame"), TEXT("For One Frame")})
+	{
+		TestTrue(FString::Printf(TEXT("a native enum is written as %s: %s"), Name, *Trace.Error), Trace.Set(Name));
+		TestEqual(TEXT("and read by its name in the code"), Trace.Text(), FString(TEXT("ForOneFrame")));
+	}
+	FResultArgument Scale(*this, TEXT("/Script/Engine.GameplayStatics"), TEXT("BeginDeferredActorSpawnFromClass"), TEXT("TransformScaleMethod"));
+	TestTrue(TEXT("an enum class is written"), Scale.Set(TEXT("OverrideRootScale")));
+	TestEqual(TEXT("and read by its name in the code"), Scale.Text(), FString(TEXT("OverrideRootScale")));
+
+	UUserDefinedEnum* Made = Cast<UUserDefinedEnum>(FEnumEditorUtils::CreateUserDefinedEnum(GetTransientPackage(), TEXT("E_CluewrenDoor"), RF_Public | RF_Transient));
+	FByteProperty* Byte = CastField<FByteProperty>(Trace.Property);
+	if (TestNotNull(TEXT("an enum made in the editor"), Made) && TestNotNull(TEXT("a byte argument"), Byte))
+	{
+		FEnumEditorUtils::AddNewEnumeratorForUserDefinedEnum(Made);
+		FEnumEditorUtils::SetEnumeratorDisplayName(Made, 0, FText::FromString(TEXT("Half Open")));
+		UEnum* const Before = Byte->Enum;
+		Byte->Enum = Made;
+		Byte->SetPropertyValue(Trace.Value, 0);
+		TestEqual(TEXT("is read by the name its maker gave it"), Trace.Text(), FString(TEXT("Half Open")));
+		Byte->Enum = Before;
+	}
+
+	FResultArgument Instanced(*this, TEXT("/Script/Engine.BlueprintInstancedStructLibrary"), TEXT("EqualEqual_InstancedStruct"), TEXT("A"));
+	FResultArgument Input(*this, TEXT("/Script/EnhancedInput.EnhancedInputLibrary"), TEXT("Conv_InputActionValueToAxis2D"), TEXT("InValue"));
+	FResultArgument Plain(*this, SystemLibrary, TEXT("SphereTraceSingle"), TEXT("Start"));
+	if (!Instanced.Property || !Input.Property || !Plain.Property)
+	{
+		return false;
+	}
+	static_cast<FInstancedStruct*>(Instanced.Value)->InitializeAs<FVector2D>(3.0, 4.0);
+	TestTrue(TEXT("a struct without fields of its own is read as its text: ") + Instanced.Text(),
+		Instanced.Text().Contains(TEXT("Vector2D")) && Instanced.Text().Contains(TEXT("X=3")));
+	*static_cast<FInputActionValue*>(Input.Value) = FInputActionValue(FVector2D(1.0, -0.5));
+	TestEqual(TEXT("an input action's value"), Input.Text(), FString(TEXT("X=1.000 Y=-0.500")));
+	TestTrue(TEXT("a struct with fields stays an object"), PlaytestJson::PropertyToJson(Plain.Property, Plain.Value)->Type == EJson::Object);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCluewrenResultsNoGameTest, "Cluewren.Results.NoGame",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCluewrenResultsNoGameTest::RunTest(const FString& Parameters)
+{
+	UWorld* Editor = GEditor->GetEditorWorldContext().World();
+	const UPlaytestSubsystem* Bridge = UPlaytestSubsystem::Get();
+	if (!Editor || !Bridge || Bridge->GetGameWorld())
+	{
+		AddError(TEXT("no level open in the editor, or a game is running"));
+		return false;
+	}
+	TestNull(TEXT("an actor of the level open in the editor"), PlaytestJson::ResolveObject(Editor->GetWorldSettings()->GetPathName()));
+	TestNull(TEXT("the level open in the editor"), PlaytestJson::ResolveObject(Editor->GetPathName()));
+	TestNotNull(TEXT("an asset"), PlaytestJson::ResolveObject(TEXT("/Engine/EngineMaterials/DefaultMaterial")));
+	TestNotNull(TEXT("a class"), PlaytestJson::ResolveClass(TEXT("/Script/Engine.Actor")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCluewrenResultsLeakTest, "Cluewren.Results.Leak",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCluewrenResultsLeakTest::RunTest(const FString& Parameters)
+{
+	TestTrue(TEXT("more in every sample"), FPlaytestDetectors::Leaks({10, 20, 40, 60, 90}));
+	TestTrue(TEXT("more in most samples"), FPlaytestDetectors::Leaks({0, 20, 40, 40, 90}));
+	TestFalse(TEXT("one wave"), FPlaytestDetectors::Leaks({0, 0, 200, 200, 200}));
+	TestFalse(TEXT("two waves"), FPlaytestDetectors::Leaks({0, 100, 100, 200, 200}));
+	TestFalse(TEXT("once fewer"), FPlaytestDetectors::Leaks({10, 40, 30, 60, 90}));
+	TestFalse(TEXT("few more"), FPlaytestDetectors::Leaks({1, 10, 20, 30, 40}));
 	return true;
 }
 
@@ -330,10 +416,33 @@ namespace
 		Combo->SetSelectedOption(TEXT("Low"));
 		Box->AddChild(Slider);
 		Box->AddChild(Combo);
+		URichTextBlock* Hint = Tree->ConstructWidget<URichTextBlock>(URichTextBlock::StaticClass(), TEXT("Hint"));
+		Hint->SetText(FText::FromString(TEXT("Press <key>E</> to buy for 5 <img id=\"Coin\"/> &amp; leave")));
+		UEditableTextBox* NameBox = Tree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass(), TEXT("PlayerName"));
+		NameBox->SetText(FText::FromString(TEXT("Ada")));
+		UEditableText* Server = Tree->ConstructWidget<UEditableText>(UEditableText::StaticClass(), TEXT("Server"));
+		Server->SetText(FText::FromString(TEXT("north")));
+		UEditableTextBox* Secret = Tree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass(), TEXT("Secret"));
+		Secret->SetIsPassword(true);
+		Secret->SetText(FText::FromString(TEXT("hidden words")));
+		UMultiLineEditableTextBox* Letter = Tree->ConstructWidget<UMultiLineEditableTextBox>(UMultiLineEditableTextBox::StaticClass(), TEXT("Letter"));
+		Letter->SetText(FText::FromString(TEXT("Dear Ada")));
+		for (UWidget* Added : TArray<UWidget*>{Hint, NameBox, Server, Secret, Letter})
+		{
+			Box->AddChild(Added);
+		}
 		Widget->AddToViewport();
 		Screen.Widget = Widget;
 		Screen.Slider = Slider;
 		Screen.Combo = Combo;
+	}
+
+	void SendKey(const TCHAR* Mode)
+	{
+		TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("key"), TEXT("W"));
+		Args->SetStringField(TEXT("mode"), Mode);
+		PlaytestOps::Handle(*UPlaytestSubsystem::Get(), 0, TEXT("key"), Args);
 	}
 
 	TSharedPtr<FJsonObject> ListedItem(UWorld* World, const FString& Name)
@@ -515,10 +624,79 @@ bool FCluewrenResultsPlayTest::RunTest(const FString& Parameters)
 			TestTrue(FString::Printf(TEXT("%s with an unknown option: %s"), Action, *Why), Why.EndsWith(TEXT("Quality has no option Ultra")));
 			TestEqual(TEXT("the option stays"), Combo->GetSelectedOption(), FString(TEXT("Low")));
 		}
+		TMap<FString, FString> Shown;
+		for (const PlaytestScreen::FShownText& Text : PlaytestScreen::Read(World))
+		{
+			Shown.Add(Text.Key, Text.Text);
+			TestFalse(Text.Key + TEXT(" keeps the password to itself"), Text.Text.Contains(TEXT("hidden words")));
+		}
+		TestEqual(TEXT("a rich text on screen"), Shown.FindRef(TEXT("WBP_Results.Hint")), FString(TEXT("Press E to buy for 5 [Coin] & leave")));
+		TestEqual(TEXT("a text box on screen"), Shown.FindRef(TEXT("WBP_Results.PlayerName")), FString(TEXT("Ada")));
+		TestEqual(TEXT("a text field on screen"), Shown.FindRef(TEXT("WBP_Results.Server")), FString(TEXT("north")));
+		TestEqual(TEXT("a text box of several lines on screen"), Shown.FindRef(TEXT("WBP_Results.Letter")), FString(TEXT("Dear Ada")));
+		const auto Typed = [World](const TCHAR* Name)
+		{
+			const TSharedPtr<FJsonObject> Item = ListedItem(World, Name);
+			FString Text = TEXT("(none)");
+			if (Item.IsValid())
+			{
+				Item->TryGetStringField(TEXT("text"), Text);
+			}
+			return Text;
+		};
+		TestEqual(TEXT("a text box listed"), Typed(TEXT("PlayerName")), FString(TEXT("Ada")));
+		TestEqual(TEXT("a text field listed"), Typed(TEXT("Server")), FString(TEXT("north")));
+		TestEqual(TEXT("a password box listed"), Typed(TEXT("Secret")), FString(TEXT("(none)")));
+
+		GEditor->SetPIEWorldsPaused(true);
+		TestTrue(TEXT("the editor pauses the game"), World->IsPaused());
+		TSharedRef<FJsonObject> Resume = MakeShared<FJsonObject>();
+		Resume->SetBoolField(TEXT("paused"), false);
+		PlaytestOps::Handle(*Bridge, 0, TEXT("pause"), Resume);
+		TestFalse(TEXT("a resume lifts the editor's pause"), World->IsPaused());
+
+		World->GetGameViewport()->SetIgnoreInput(true);
+		SendKey(TEXT("hold"));
+		Screen->Frames = 0;
 		TestEqual(TEXT("click with an option"), Act(TEXT("Quality"), TEXT("click"), TEXT("option"), MakeShared<FJsonValueString>(TEXT("High")), Ignored), FString());
 		TestEqual(TEXT("the option chosen"), Combo->GetSelectedOption(), FString(TEXT("High")));
 		return true;
 	}));
+	const auto AfterFrames = [this, Screen](TFunction<void(UGameViewportClient*, bool)> Check)
+	{
+		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Screen, Check]()
+		{
+			if (++Screen->Frames <= 5)
+			{
+				return false;
+			}
+			Screen->Frames = 0;
+			UWorld* World = GEditor->PlayWorld;
+			const APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+			if (TestNotNull(TEXT("the player"), Player) && World->GetGameViewport())
+			{
+				Check(World->GetGameViewport(), Player->IsInputKeyDown(EKeys::W));
+			}
+			return true;
+		}));
+	};
+	AfterFrames([this](UGameViewportClient* Viewport, bool bDown)
+	{
+		TestFalse(TEXT("a key held while the game's input goes to its UI only"), bDown);
+		Viewport->SetIgnoreInput(false);
+		SendKey(TEXT("hold"));
+	});
+	AfterFrames([this](UGameViewportClient* Viewport, bool bDown)
+	{
+		TestTrue(TEXT("a key held otherwise"), bDown);
+		Viewport->SetIgnoreInput(true);
+		SendKey(TEXT("release"));
+	});
+	AfterFrames([this](UGameViewportClient* Viewport, bool bDown)
+	{
+		TestFalse(TEXT("a key let go while the input goes to the UI only"), bDown);
+		Viewport->SetIgnoreInput(false);
+	});
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([]()
 	{
 		GEditor->RequestEndPlayMap();

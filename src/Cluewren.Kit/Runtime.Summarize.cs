@@ -290,7 +290,8 @@ public sealed partial class Runtime
             {
                 var e = group.First;
                 var what = TextOrNull(e, "summary") ?? $"[{Show(Field(e, "verbosity"))}] {Show(Field(e, "category"))}: {Show(Field(e, "message"))}";
-                text.Add($"  x{group.Count} t={Fmt.F((Num(e, "t") ?? 0) - tFirst)} {Text(e, "kind")}: {Fmt.Cut(what, 220)}");
+                var when = Num(e, "t") is { } t ? $"t={Fmt.F(t - tFirst)}" : "as the level started";
+                text.Add($"  x{group.Count} {when} {Text(e, "kind")}: {Fmt.Cut(what, 220)}");
             }
         }
         if (errorLog && !events.Any(e => Text(e, "kind") == "game_log"))

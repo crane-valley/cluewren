@@ -10,6 +10,7 @@
 class UPlaytestSubsystem;
 class UWorld;
 class AActor;
+class SWidget;
 class UClass;
 class UObject;
 
@@ -51,6 +52,10 @@ namespace PlaytestScreen
 	/** Every visible text in the world's game viewport: UMG text keyed <UserWidget>.<TextBlock>, other
 	 *  Slate text by its place in the widget tree (or its tag). */
 	TArray<FShownText> Read(UWorld* World);
+
+	FString PlainText(const FString& Markup);
+
+	FString TextOf(const TSharedRef<SWidget>& Widget);
 
 	/**
 	 * Without a renderer (-nullrhi), Slate paints nothing, and UMG widgets only tick while they are
@@ -165,6 +170,8 @@ public:
 	void Reset();
 	void Tick(UWorld* World, double RealDelta);
 	void OnLogLines(const TArray<FPlaytestLogCapture::FLine>& Lines, double GameTime);
+
+	static bool Leaks(const TArray<int32>& Counts);
 
 	bool bEnabled = true;
 	double TeleportFactor = 3.0;

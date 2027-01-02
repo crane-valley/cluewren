@@ -273,6 +273,7 @@ sealed class Runner
         var ct = _stop.Token;
         var written = _game.Writes.Count;
         var playing = false;
+        using var before = restart ? new HeldEvents(_link) : null;
         _link.Status($"Trying the harness (run {n})");
         try
         {
@@ -307,7 +308,7 @@ sealed class Runner
                 resume = token => Unpause(token);
             }
             var runtime = new Runtime(_game, harness, trace, _jev, seconds, _link.Status, () => _stopped, resume, progress,
-                maxDecisions: _maxDecisions);
+                maxDecisions: _maxDecisions, before: before);
             await _link.Mark("begin", n).ConfigureAwait(false);
             playing = true;
             try

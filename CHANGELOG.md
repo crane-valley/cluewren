@@ -25,6 +25,7 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - The output of `probe`, `check_harness` and `run_harness` lists the inputs the game refused, each once with the reason. A misspelled key or an unknown action used to do nothing without a word.
 - Keys can be named `Space`, `Ctrl`, `Shift`, `Alt`, `Esc`, `Return`, `LMB`, `RMB`, `MMB` and `0` to `9` on every engine. An input action of the game with such a name comes first.
 - `check_harness` lists the options it did not try and why.
+- Unreal: the briefing of a run names the assets and levels that are not saved, as the run plays them and the export does not show them. It also names the C++ modules that may be older than their source files, and how to compile them.
 
 ### Changed
 
@@ -34,6 +35,7 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - `UiAct` with `set` takes `text` or `value` for a text field, `option`, `text` or `value` for a menu, and `value` for a slider or checkbox, on every engine. Unreal sets checkboxes and menus too.
 - `run_harness` says so when an episode gets another length than the `seconds` asked for.
 - `frames` gives the nearest frames before and after when none falls between `start` and `end`, and says when it returns fewer than asked for.
+- Unreal: an enum declared in C++ reads as its name in the code, such as `ForOneFrame`. It read as its display name, "For One Frame", which changes with the language of the editor. Change a harness that compares such a value. An enum made in the editor still reads as its display name, and both names can be written.
 
 ### Performance
 
@@ -105,6 +107,15 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - Unreal: a run does not start while a Blueprint has compile errors, and the answer names the Blueprints. It used to fail after two minutes without a reason while the editor waited in a window.
 - Unreal: `UiAct` with `click` and an option the menu does not have is refused, as with `set`. It answered as if it had worked.
 - Unreal: the answer to `find` says when it left out matches because of its limit.
+- Errors that the game logs while its level starts over are in the episode's result, marked "as the level started", on all three engines. They were lost, and the summary could say that no errors were logged. Unreal also reports those logged before the level is there.
+- Unreal: while no game runs, a path into the level open in the editor is answered "No game is running". It used to read and change your level.
+- Unreal: a run goes on after the Pause button has paused the editor, and `pause` says why when the game still stands.
+- Unreal: `Screen` has rich text without its markup and what text fields hold, and `Ui` gives the text of a text field. Password fields stay out of both.
+- Unreal: a key is refused, with the reason, while the game gives its input to its UI only. It reached the game behind the menu, as a player's key can't.
+- Unreal: the finding about a possible leak counts only actors spawned in play, and only when their number rises most of the time. A level streamed in or one wave of enemies set it off.
+- Unreal: `Named` finds an actor by its label in the Outliner too, and `maps.txt` gives the object's name beside a label that differs.
+- Unreal: a run answers at once when the editor cancels the play session, and names a changed Blueprint that doesn't compile. It used to wait for the timeout.
+- Unreal: a struct that has no fields to show, such as an input action's value, reads as its text instead of as an empty object. The export says how many changed fields of a struct it leaves out.
 - Unreal: a true or false value is refused, with the value received, unless it is true/false, yes/no, on/off or 1/0 in any case. Other text, such as "locked", counted as false.
 - A file named `appsettings.json` in the folder the agent works in, and environment variables such as `ASPNETCORE_URLS`, no longer reach the connection to the editor. They could keep every run from starting or make Cluewren listen on another address.
 - `harness1.cs` and the files after it hold the harness that played. If the agent wrote the next one during the episode, that one was saved instead. An episode also keeps its result when this file or its summary cannot be saved, and the answer says which file is missing. The result used to be lost.

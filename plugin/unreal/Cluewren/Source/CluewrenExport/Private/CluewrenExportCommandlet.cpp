@@ -410,11 +410,7 @@ int32 UCluewrenExportCommandlet::Main(const FString& Params)
 					}
 					FActorRow Row;
 					Row.Class = Actor->GetClass()->GetName();
-					Row.Name = Actor->GetActorLabel();
-					if (Row.Name.IsEmpty())
-					{
-						Row.Name = Actor->GetName();
-					}
+					Row.Name = ActorTitle(Actor->GetActorLabel(), Actor->GetName());
 					Row.Text = ActorDetails(Actor);
 					Seen.Add(Actor->GetName());
 					Rows.Add(Row);
@@ -455,14 +451,10 @@ int32 UCluewrenExportCommandlet::Main(const FString& Params)
 						const FTopLevelAssetPath Base = Desc->GetBaseClass().IsValid() ? Desc->GetBaseClass() : Desc->GetNativeClass();
 						Row.Class = Base.GetAssetName().ToString();
 #if UE_VERSION_OLDER_THAN(5, 5, 0)
-						Row.Name = Desc->GetActorLabel().IsNone() ? FString() : Desc->GetActorLabel().ToString();
+						Row.Name = ActorTitle(Desc->GetActorLabel().IsNone() ? FString() : Desc->GetActorLabel().ToString(), ActorName);
 #else
-						Row.Name = Desc->GetActorLabelString();
+						Row.Name = ActorTitle(Desc->GetActorLabelString(), ActorName);
 #endif
-						if (Row.Name.IsEmpty())
-						{
-							Row.Name = ActorName;
-						}
 						const FBox Bounds = Desc->GetEditorBounds();
 #if UE_VERSION_OLDER_THAN(5, 4, 0)
 						const FVector Where = Bounds.IsValid ? Bounds.GetCenter() : Desc->GetRuntimeBounds().GetCenter();

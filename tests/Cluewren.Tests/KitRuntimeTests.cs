@@ -583,6 +583,26 @@ public class KitRuntimeTests : TempTests
     }
 
     [Test]
+    public async Task What_the_game_reports_before_the_episode_reaches_the_trace_once_and_without_its_time()
+    {
+        static Dictionary<string, object?> Logged(string message, double t) => new()
+        {
+            ["kind"] = "log", ["t"] = t, ["verbosity"] = "Error", ["category"] = "LogScript", ["message"] = message,
+        };
+        var path = Tmp("t.jsonl");
+        var before = new HeldEvents(_link);
+        _link.Raise(Logged("No save game", 300));
+        await new Runtime(_game, new Reporting(_link), path, new PickingJev("open_crate"), 20, before: before).Run();
+        _link.Raise(Logged("After the end", 30));
+        var text = Runtime.Summarize(path, errorLog: true);
+        Assert.Contains("x1 as the level started game_log: [Error] LogScript: No save game", text);
+        Assert.Contains("x1 t=0.0 finding: HUD shows 6/5", text);
+        Assert.DoesNotContainSubstring("After the end", text);
+        Assert.DoesNotContainSubstring("no errors logged", text);
+        Assert.Equal(0, _link.Listeners);
+    }
+
+    [Test]
     public async Task Summary_says_when_no_errors_were_logged()
     {
         var path = Tmp("t.jsonl");

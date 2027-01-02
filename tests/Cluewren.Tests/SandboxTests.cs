@@ -22,6 +22,7 @@ sealed class StillGame : SimLink
     public double Yaw;
     public bool Paused;
     public bool W;
+    public string? ErrorAtStart;
 
     protected override object? Answer(string op, JsonElement args)
     {
@@ -41,6 +42,11 @@ sealed class StillGame : SimLink
             case "context":
                 return new Dictionary<string, object?> { ["world"] = "Main", ["character"] = "Main:/Player", ["controller"] = "" };
             case "session":
+                if (ErrorAtStart is not null)
+                    Raise(new Dictionary<string, object?>
+                    {
+                        ["kind"] = "log", ["t"] = 0.0, ["verbosity"] = "Error", ["category"] = "LogScript", ["message"] = ErrorAtStart,
+                    });
                 return new Dictionary<string, object?> { ["running"] = true };
             case "pose":
                 return new Dictionary<string, object?>
@@ -363,6 +369,18 @@ public sealed class SandboxTests : IDisposable
         Assert.True(host.DecisionsSpent >= 1);
         Assert.InRange(result.Decisions, 1, jev.Calls);
         Assert.Equal(result.Decisions, host.MostDecisions);
+    }
+
+    [Test]
+    public async Task An_error_logged_while_the_level_starts_over_is_in_the_episodes_result()
+    {
+        _game.ErrorAtStart = "No save game";
+        await using var host = Host(new CannedJev("walk"));
+        await File.WriteAllTextAsync(Path.Combine(_root, "run", "harness.cs"), TwoChoices);
+        var result = await host.RunHarnessAsync(10);
+        Assert.True(result.Played, result.Text);
+        Assert.Contains("x1 as the level started game_log: [Error] LogScript: No save game", result.Summary);
+        Assert.DoesNotContainSubstring("no errors logged", result.Summary);
     }
 
     [Test]

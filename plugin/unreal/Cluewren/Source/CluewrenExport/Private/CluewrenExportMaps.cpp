@@ -14,6 +14,11 @@ namespace CluewrenExport
 		return FString::Printf(TEXT("(%lld, %lld, %lld)"), FMath::RoundToInt64(V.X), FMath::RoundToInt64(V.Y), FMath::RoundToInt64(V.Z));
 	}
 
+	FString ActorTitle(const FString& Label, const FString& Name)
+	{
+		return Label.IsEmpty() || Label == Name ? Name : FString::Printf(TEXT("%s (%s)"), *Label, *Name);
+	}
+
 	bool IsProjectClass(const UClass* C)
 	{
 		for (const UClass* K = C; K; K = K->GetSuperClass())

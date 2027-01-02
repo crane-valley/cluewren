@@ -216,6 +216,11 @@ namespace
 				}
 			}
 		}
+		if (!Bridge.GetGameWorld())
+		{
+			Bridge.RespondError(Id, NoGame, 409);
+			return;
+		}
 		const double Turned = NumberField(Args, TEXT("turned"), 1.0);
 		const double MovedLimit = NumberField(Args, TEXT("moved"), 2.0);
 		const double Resized = NumberField(Args, TEXT("resized"), 0.02);

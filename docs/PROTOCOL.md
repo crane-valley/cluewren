@@ -337,9 +337,9 @@ rc         (harness)  {verb: call|property|describe, body}
 context    (harness)  {player? (Unity)} -> {world, character, controller, engine, engine_version, project_dir, session_running,
                       paused, game_time, controls[], ...}
 session    (harness: restart only)
-                      {action: status|start|stop|restart, map?, fresh?} -> {running, export_state?, ...}
+                      {action: status|start|stop|restart, map?, fresh?} -> {running, export_state?, notes?, ...}
 levels     (harness)  {} -> {levels[], open, playing}
-pause      (harness)  {paused} -> {paused}
+pause      (harness)  {paused} -> {paused, why? (Unreal)}
 timestep              {fixed?, fps?} -> {}
 ping       (harness)  {} -> {game_time, wall_time}
 screen     (harness)  {} -> {texts{}}
@@ -364,7 +364,17 @@ A `ui_act` set takes, by the element's kind: slider, `value` (a number); checkbo
 none of them, or one that can't be read, it is answered 400 and the element stays as it is. An Unreal slider takes a value
 outside its range as the nearest end of the range and answers {value, note}: the value set, and a sentence that says so.
 
-Unreal adds `truncated: true` to the answer of `find` when more objects match than `limit`.
+Unreal adds `truncated: true` to the answer of `find` when more objects match than `limit`. In the editor its `name`
+matches an actor's label in the Outliner as well as the object's name.
+
+Unreal and Unity give a text_input's `text` in `ui`. Unreal leaves it out for a password field, and its `screen` has the
+text of every other field.
+
+While an Unreal game gives its input to its UI only (the input mode UI Only), a `key` or a legacy `input` is answered
+409 and the keys held are let go: a player's keys don't reach the game then either. A release is always taken.
+
+A `pause` with `paused: false` also lifts the editor's own pause (Unity, Unreal). When an Unreal game still stands, or a
+client's server doesn't pause it, `why` says so.
 
 A Godot `ui_act` click, right_click or double_click scrolls the ScrollContainers around the element to it first. `ui`
 lists only what is on screen: a row past the window's edge is named by its path ("/root/..."). When another control or an
@@ -473,6 +483,14 @@ export when the editor reports `ready` and the summary exists. On `unavailable` 
 export. A standalone Unreal game reports `unavailable`. An exported Godot game reports it too and writes no export, as
 its scenes are compiled: `ready` when the project's folder holds a summary, which the editor wrote, else `unavailable`.
 
+`notes` in the answer to a session start is a list of short sentences on how the game that plays differs from what is on
+disk. It is left out when there is nothing to say. Unreal names the assets and levels that are not saved (up to 10, then
+"and N more") and the C++ modules with source files newer than the code in the editor. The brain puts the notes in the
+run's briefing: up to 10, each on one line and cut after 1000 characters.
+
+An Unreal editor keeps the errors logged between the request for play and the first frame of the game, and sends them as
+log events with that frame.
+
 Without `export_state` (Unity, Godot run from its project's folder, and Unreal plugins that send none) the brain takes a
 summary.txt that is there and otherwise waits up to 90 s for it. On Unreal one that was there before the session start
 counts only if it was written again since; else the run goes on without it. The brain does not wait for a Unity or
@@ -485,8 +503,9 @@ Failure statuses:
 400  unknown op
 403  a refusal (rc's refusal categories, a map or path under .cluewren), error text "<what> is refused: <why>"
 404  something that is not there
-409  no picture to record or capture, a conflicting play session, scripts that don't compile (Unity), or an op that
-     needs a running game sent to a Unity or Godot editor that runs none
+409  no picture to record or capture, a conflicting play session, scripts that don't compile (Unity), a key while the
+     game ignores them (Unreal), or an op that needs a running game sent to an editor that runs none (on Unreal: find,
+     transforms, watch, pause, and rc on an object of a level)
 500  a failure inside the plugin
 ```
 

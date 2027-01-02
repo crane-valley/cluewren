@@ -460,12 +460,30 @@ void FPlaytestDetectors::CheckActors(UWorld* InWorld, double GameTime)
 	}
 }
 
+bool FPlaytestDetectors::Leaks(const TArray<int32>& Counts)
+{
+	if (Counts.Num() < 2 || Counts.Last() < 2 * Counts[0] || Counts.Last() - Counts[0] < 50)
+	{
+		return false;
+	}
+	int32 Rises = 0;
+	for (int32 i = 1; i < Counts.Num(); ++i)
+	{
+		if (Counts[i] < Counts[i - 1])
+		{
+			return false;
+		}
+		Rises += Counts[i] > Counts[i - 1] ? 1 : 0;
+	}
+	return 2 * Rises > Counts.Num() - 1;
+}
+
 void FPlaytestDetectors::CheckGrowth(UWorld* InWorld, double GameTime)
 {
 	TMap<FString, int32> Counts;
 	for (TActorIterator<AActor> It(InWorld); It; ++It)
 	{
-		if (IsValid(*It))
+		if (IsValid(*It) && !It->IsNetStartupActor() && It->CreationTime > 0.f)
 		{
 			++Counts.FindOrAdd(ClassLabel(*It));
 		}
@@ -482,17 +500,13 @@ void FPlaytestDetectors::CheckGrowth(UWorld* InWorld, double GameTime)
 	}
 	for (const TPair<FString, int32>& Last : GrowthSamples.Last())
 	{
-		const int32 First = GrowthSamples[0].FindRef(Last.Key);
-		if (Last.Value < 2 * First || Last.Value - First < 50)
+		TArray<int32> Samples;
+		for (const TMap<FString, int32>& Sample : GrowthSamples)
 		{
-			continue;
+			Samples.Add(Sample.FindRef(Last.Key));
 		}
-		bool bRising = true;
-		for (int32 i = 1; i < GrowthSamples.Num() && bRising; ++i)
-		{
-			bRising = GrowthSamples[i].FindRef(Last.Key) >= GrowthSamples[i - 1].FindRef(Last.Key);
-		}
-		if (bRising)
+		const int32 First = Samples[0];
+		if (Leaks(Samples))
 		{
 			TSharedRef<FJsonObject> Details = MakeShared<FJsonObject>();
 			Details->SetNumberField(TEXT("from"), First);

@@ -45,6 +45,7 @@ namespace PlaytestOps
 	FVector VectorField(const TSharedPtr<FJsonObject>& Json, const FString& Name);
 	TSharedPtr<FJsonValue> Obj(const TSharedRef<FJsonObject>& O);
 	FString PathOf(const UObject* Object);
+	const TCHAR* const NoGame = TEXT("No game is running");
 	/** Remote Control's wording for a missing object. */
 	FString Missing(const FString& Path);
 	/** A JSON field by name, case-insensitive. */

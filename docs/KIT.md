@@ -44,7 +44,7 @@ Reads (privileged: any object, any property):
 - `await game.Screen()` -> `Dictionary<string, string>`, widget key to text, of every text on screen (HUD, menus, prompts).
 - `await game.Ui()` -> the interactive UI elements on screen now, each a `GameValue` with "id", "kind"
   (button/checkbox/combo/slider/text_input/widget), "name", "owner" (its user widget), "label" (the texts inside it, as one
-  string), "enabled", "checked"?, "selected"?, "value"?.
+  string), "enabled", "checked"?, "selected"?, "value"?, "text"? (what a text_input holds).
   `await game.UiAct(new { id = ..., action = "click" })`: action is click, right_click, double_click, set or drag. set
   takes `value` for a slider (a number) and a checkbox (true or false), `text` or `value` for a text_input, and `option`,
   `text` or `value` (an item's text) for a combo; without one it is refused. drag takes `to` (the id to drop on). Acts on

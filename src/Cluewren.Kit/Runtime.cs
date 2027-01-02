@@ -125,6 +125,7 @@ public sealed partial class Runtime
     readonly Action<string> _say;
     readonly Func<bool> _stop;
     readonly Progress? _progress;
+    readonly HeldEvents? _before;
     readonly Action<string, Dictionary<string, object?>> _logBefore;
     readonly bool _idles;
     Func<CancellationToken, ValueTask>? _resume;
@@ -180,7 +181,7 @@ public sealed partial class Runtime
 
     public Runtime(Game game, Harness harness, string tracePath, IDecider? client = null, double maxSeconds = 120,
         Action<string>? say = null, Func<bool>? stop = null, Func<CancellationToken, ValueTask>? resume = null,
-        Progress? progress = null, double? deadlineSeconds = null, int maxDecisions = int.MaxValue)
+        Progress? progress = null, double? deadlineSeconds = null, int maxDecisions = int.MaxValue, HeldEvents? before = null)
     {
         _game = game;
         _h = harness;
@@ -195,6 +196,7 @@ public sealed partial class Runtime
         _stop = stop ?? (() => false);
         _resume = resume;
         _progress = progress;
+        _before = before;
         _idles = harness.GetType().GetMethod(nameof(Harness.Idle))?.DeclaringType != typeof(Harness);
     }
 
@@ -702,16 +704,23 @@ public sealed partial class Runtime
     void OnEvent(JsonElement raw)
     {
         var e = GameValue.Of(raw);
+        LogEvent(e, e["t"]);
+    }
+
+    void OnEarlier(JsonElement raw) => LogEvent(GameValue.Of(raw), null);
+
+    void LogEvent(GameValue e, object? t)
+    {
         var kind = e["kind"].Text;
         if (kind == "finding")
         {
             var f = e["finding"];
-            _trace.Log("finding", F(("t", e["t"]), ("detector", f["detector"]), ("severity", f["severity"]),
+            _trace.Log("finding", F(("t", t), ("detector", f["detector"]), ("severity", f["severity"]),
                 ("summary", f["summary"]), ("actor", f["actor"]), ("signature", f["signature"])));
         }
         else if (kind == "log")
         {
-            _trace.Log("game_log", F(("t", e["t"]), ("verbosity", e["verbosity"]), ("category", e["category"]),
+            _trace.Log("game_log", F(("t", t), ("verbosity", e["verbosity"]), ("category", e["category"]),
                 ("message", Fmt.Cut(e["message"].ToString(), 300))));
         }
     }
@@ -719,7 +728,10 @@ public sealed partial class Runtime
     public async Task<EpisodeResult> Run(CancellationToken ct = default)
     {
         Action<JsonElement> listener = OnEvent;
-        _game.Link.Event += listener;
+        if (_before is null)
+            _game.Link.Event += listener;
+        else
+            _before.HandTo(OnEarlier, listener);
         var token = _game.RunToken;
         _outer = ct;
         _work = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -733,6 +745,7 @@ public sealed partial class Runtime
         {
             _game.RunToken = token;
             _game.Link.Event -= listener;
+            _before?.Dispose();
             _work.Dispose();
         }
     }

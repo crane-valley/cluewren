@@ -30,7 +30,14 @@ namespace
 		UObject* Object = PlaytestJson::ResolveObject(Path);
 		if (!Object)
 		{
-			Bridge.RespondError(Id, Missing(Path));
+			if (!Bridge.GetGameWorld() && Path.Contains(TEXT(":")))
+			{
+				Bridge.RespondError(Id, NoGame, 409);
+			}
+			else
+			{
+				Bridge.RespondError(Id, Missing(Path));
+			}
 			return nullptr;
 		}
 		const FString Why = PlaytestRefusal::Refused(Object, Member, Op);

@@ -31,6 +31,9 @@
 #include "Misc/Paths.h"
 #include "PlaytestJson.h"
 #include "PlaytestLevels.h"
+#if WITH_EDITOR
+#include "Editor.h"
+#endif
 
 namespace PlaytestOps
 {
@@ -219,13 +222,22 @@ namespace
 		return TEXT("unavailable");
 	}
 
-	TSharedPtr<FJsonValue> Running(bool bRunning, const TCHAR* Export = nullptr)
+	TSharedPtr<FJsonValue> Running(bool bRunning, const TCHAR* Export = nullptr, const TArray<FString>& Notes = {})
 	{
 		TSharedRef<FJsonObject> Result = MakeShared<FJsonObject>();
 		Result->SetBoolField(TEXT("running"), bRunning);
 		if (Export)
 		{
 			Result->SetStringField(TEXT("export_state"), Export);
+		}
+		if (Notes.Num() > 0)
+		{
+			TArray<TSharedPtr<FJsonValue>> Listed;
+			for (const FString& Note : Notes)
+			{
+				Listed.Add(MakeShared<FJsonValueString>(Note));
+			}
+			Result->SetArrayField(TEXT("notes"), Listed);
 		}
 		return Obj(Result);
 	}
@@ -335,7 +347,8 @@ namespace
 							PlaytestExport::Refresh();
 						}
 #endif
-						B->Respond(Id, Running(bRunning, bStart ? ExportState(*B) : nullptr));
+						B->Respond(Id, Running(bRunning, bStart ? ExportState(*B) : nullptr,
+							bStart && B->SessionNotes ? B->SessionNotes() : TArray<FString>()));
 					}
 					else
 					{
@@ -403,16 +416,26 @@ namespace
 		UWorld* World = Bridge.GetGameWorld();
 		if (!World)
 		{
-			Bridge.RespondError(Id, TEXT("No game is running"));
+			Bridge.RespondError(Id, NoGame, 409);
 			return;
 		}
 		bool bPaused = false;
 		Args->TryGetBoolField(TEXT("paused"), bPaused);
+#if WITH_EDITOR
+		if (!bPaused && GEditor && GEditor->IsPlayingSessionInEditor() && GEditor->SetPIEWorldsPaused(false))
+		{
+			GEditor->PlaySessionResumed();
+		}
+#endif
 		TSharedRef<FJsonObject> Result = MakeShared<FJsonObject>();
 		if (World->GetNetMode() != NM_Client)
 		{
 			UGameplayStatics::SetGamePaused(World, bPaused);
 			Result->SetBoolField(TEXT("paused"), World->IsPaused());
+			if (!bPaused && World->IsPaused())
+			{
+				Result->SetStringField(TEXT("why"), TEXT("the game wouldn't unpause"));
+			}
 			Bridge.Respond(Id, Obj(Result));
 			return;
 		}

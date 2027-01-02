@@ -3,9 +3,15 @@
 
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
+#include "Components/EditableText.h"
+#include "Components/EditableTextBox.h"
+#include "Components/MultiLineEditableText.h"
+#include "Components/MultiLineEditableTextBox.h"
+#include "Components/RichTextBlock.h"
 #include "Components/TextBlock.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
+#include "Framework/Text/RichTextMarkupProcessing.h"
 #include "HAL/PlatformTime.h"
 #include "Layout/ArrangedChildren.h"
 #include "Layout/ArrangedWidget.h"
@@ -16,14 +22,59 @@
 #include "Misc/Parse.h"
 #include "Slate/SObjectWidget.h"
 #include "UObject/UObjectHash.h"
+#include "Widgets/Input/SEditableText.h"
 #include "Widgets/SViewport.h"
 #include "Widgets/SWidget.h"
+#include "Widgets/Text/SMultiLineEditableText.h"
+#include "Widgets/Text/SRichTextBlock.h"
 #include "Widgets/Text/STextBlock.h"
 
 namespace PlaytestScreen
 {
+FString PlainText(const FString& Markup)
+{
+	TArray<FTextLineParseResults> Lines;
+	FString Text;
+	FDefaultRichTextMarkupParser::GetStaticInstance()->Process(Lines, Markup, Text);
+	const auto Part = [&Text](const FTextRange& Range) { return Text.Mid(Range.BeginIndex, Range.EndIndex - Range.BeginIndex); };
+	TArray<FString> Out;
+	for (const FTextLineParseResults& Line : Lines)
+	{
+		FString& Shown = Out.AddDefaulted_GetRef();
+		for (const FTextRunParseResults& Run : Line.Runs)
+		{
+			const FString Content = Part(Run.Name.IsEmpty() ? Run.OriginalRange : Run.ContentRange);
+			const FTextRange* Image = Content.IsEmpty() ? Run.MetaData.Find(TEXT("id")) : nullptr;
+			Shown += Image ? TEXT("[") + Part(*Image) + TEXT("]") : Content;
+		}
+	}
+	return FString::Join(Out, TEXT("\n"));
+}
+
+FString TextOf(const TSharedRef<SWidget>& Widget)
+{
+	static const FName TextBlockType(TEXT("STextBlock"));
+	static const FName RichTextType(TEXT("SRichTextBlock"));
+	const FName Type = Widget->GetType();
+	return Type == TextBlockType ? StaticCastSharedRef<STextBlock>(Widget)->GetText().ToString()
+		: Type == RichTextType ? PlainText(StaticCastSharedRef<SRichTextBlock>(Widget)->GetText().ToString()) : FString();
+}
+
 namespace
 {
+	FString TypedIn(const TSharedRef<SWidget>& Widget)
+	{
+		static const FName FieldType(TEXT("SEditableText"));
+		static const FName MultiLineType(TEXT("SMultiLineEditableText"));
+		const FName Type = Widget->GetType();
+		if (Type == FieldType)
+		{
+			const TSharedRef<SEditableText> Field = StaticCastSharedRef<SEditableText>(Widget);
+			return Field->IsTextPassword() ? FString() : Field->GetText().ToString();
+		}
+		return Type == MultiLineType ? StaticCastSharedRef<SMultiLineEditableText>(Widget)->GetText().ToString() : FString();
+	}
+
 	FString WidgetName(const UUserWidget* Widget)
 	{
 		// WBP_PlayerHUD_C_0 -> WBP_PlayerHUD: the widget Blueprint's name, without the instance suffix
@@ -87,6 +138,7 @@ namespace
 	struct FWalker
 	{
 		TMap<const SWidget*, FString> Named;
+		const FString* Within = nullptr;
 		TArray<FFoundText> Found;
 
 		void Add(const FString& Key, const FString& Text, const FGeometry* Geometry)
@@ -137,37 +189,40 @@ namespace
 			{
 				return;
 			}
-			static const FName TextBlockType(TEXT("STextBlock"));
 			static const FName ObjectWidgetType(TEXT("SObjectWidget"));
 			const FName Type = Widget->GetType();
 			FString NextPath = Path;
 			FString NextOwner = Owner;
-			if (Type == TextBlockType)
+			const FString* Name = Named.Find(&Widget.Get());
+			const TGuardValue<const FString*> Inside(Within, Name ? Name : Within);
+			const FString Typed = TypedIn(Widget);
+			if (!Typed.IsEmpty())
 			{
-				const FString Text = StaticCastSharedRef<STextBlock>(Widget)->GetText().ToString();
-				if (!Text.TrimStartAndEnd().IsEmpty())
+				Name = Within;
+			}
+			const FString Text = Typed.IsEmpty() ? TextOf(Widget) : Typed;
+			if (!Text.TrimStartAndEnd().IsEmpty())
+			{
+				if (Name)
 				{
-					if (const FString* Name = Named.Find(&Widget.Get()))
+					Add(*Name, Text, Geometry);
+				}
+				else if (Widget->GetTag() != NAME_None)
+				{
+					Add(FString::Printf(TEXT("%s.%s"), *Owner, *Widget->GetTag().ToString()), Text, Geometry);
+				}
+				else
+				{
+					// Where the widget was created in code (e.g. MyPlayerController.cpp(85)) names it better
+					// than its place in the tree, and stays the same when the layout around it changes
+					const FString Location = Widget->GetReadableLocation();
+					if (!Location.IsEmpty() && Location.Contains(TEXT("(")))
 					{
-						Add(*Name, Text, Geometry);
-					}
-					else if (Widget->GetTag() != NAME_None)
-					{
-						Add(FString::Printf(TEXT("%s.%s"), *Owner, *Widget->GetTag().ToString()), Text, Geometry);
+						Add(FString::Printf(TEXT("%s.%s"), *Owner, *Location), Text, Geometry);
 					}
 					else
 					{
-						// Where the widget was created in code (e.g. MyPlayerController.cpp(85)) names it better
-						// than its place in the tree, and stays the same when the layout around it changes
-						const FString Location = Widget->GetReadableLocation();
-						if (!Location.IsEmpty() && Location.Contains(TEXT("(")))
-						{
-							Add(FString::Printf(TEXT("%s.%s"), *Owner, *Location), Text, Geometry);
-						}
-						else
-						{
-							Add(Path, Text, Geometry);
-						}
+						Add(Path, Text, Geometry);
 					}
 				}
 			}
@@ -236,7 +291,6 @@ TArray<FShownText> Read(UWorld* World)
 	{
 		return {};
 	}
-	// UMG text blocks by name: <UserWidget>.<TextBlock>
 	TArray<UObject*> Widgets;
 	GetObjectsOfClass(UUserWidget::StaticClass(), Widgets);
 	for (UObject* Object : Widgets)
@@ -249,12 +303,13 @@ TArray<FShownText> Read(UWorld* World)
 		const FString Owner = WidgetName(User);
 		User->WidgetTree->ForEachWidget([&Walker, &Owner](UWidget* Child)
 		{
-			if (UTextBlock* Text = Cast<UTextBlock>(Child))
+			if (Child && (Child->IsA<UTextBlock>() || Child->IsA<URichTextBlock>() || Child->IsA<UEditableText>() || Child->IsA<UEditableTextBox>()
+				|| Child->IsA<UMultiLineEditableText>() || Child->IsA<UMultiLineEditableTextBox>()))
 			{
-				TSharedPtr<SWidget> Cached = Text->GetCachedWidget();
+				TSharedPtr<SWidget> Cached = Child->GetCachedWidget();
 				if (Cached.IsValid())
 				{
-					Walker.Named.Add(Cached.Get(), FString::Printf(TEXT("%s.%s"), *Owner, *Text->GetName()));
+					Walker.Named.Add(Cached.Get(), FString::Printf(TEXT("%s.%s"), *Owner, *Child->GetName()));
 				}
 			}
 		});

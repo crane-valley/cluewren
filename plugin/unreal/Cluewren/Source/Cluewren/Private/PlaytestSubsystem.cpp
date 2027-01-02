@@ -755,9 +755,13 @@ bool UPlaytestSubsystem::Tick(float DeltaTime)
 	}
 
 	const double GameNow = World ? World->GetTimeSeconds() : -1.0;
-	LogCapture->bEnabled = World != nullptr;
-	TArray<FPlaytestLogCapture::FLine> Lines = LogCapture->Take();
-	if (Lines.Num())
+	// Between games too: the editor begins play within one frame, before this runs again.
+	LogCapture->bEnabled = true;
+	const bool bStarting = !World && ((SessionRequested && SessionRequested()) || !GetPlayProblem().IsEmpty());
+	const TArray<FPlaytestLogCapture::FLine> Lines = bStarting ? TArray<FPlaytestLogCapture::FLine>() : LogCapture->Take();
+	const bool bOfAGame = World || bPlayedLastTick;
+	bPlayedLastTick = World != nullptr;
+	if (bOfAGame && Lines.Num())
 	{
 		int32 Sent = 0;
 		for (const FPlaytestLogCapture::FLine& Line : Lines)
