@@ -326,17 +326,25 @@ mod tests {
                 .collect();
             let path = std::env::temp_dir().join(format!("cluewren-test-{name}"));
             fs::create_dir_all(path.join("invites")).unwrap();
+            take_from_administrators(&path.join("invites"));
             Self(path)
         }
         fn put(&self, text: &str) {
-            fs::write(
-                self.0
-                    .join("invites")
-                    .join(format!("{}.json", std::process::id())),
-                text,
-            )
-            .unwrap()
+            let file = self
+                .0
+                .join("invites")
+                .join(format!("{}.json", std::process::id()));
+            fs::write(&file, text).unwrap();
+            take_from_administrators(&file)
         }
+    }
+    fn take_from_administrators(path: &Path) {
+        let said = std::process::Command::new("icacls")
+            .arg(path)
+            .args(["/setowner", &std::env::var("USERNAME").unwrap(), "/q"])
+            .output()
+            .unwrap();
+        assert!(said.status.success(), "{said:?}")
     }
     impl Drop for Folder {
         fn drop(&mut self) {
