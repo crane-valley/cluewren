@@ -21,11 +21,15 @@ sealed class ProxyLink : IGameLink
 
         public short Version => _core.Version;
 
-        public void Arm(ProxyLink owner, long id, double seconds, string what, CancellationToken ct)
+        public void Arm(ProxyLink owner, long id, double seconds, string what)
         {
             (Owner, Id, What) = (owner, id, what);
             Deadline = Stopwatch.GetTimestamp() + (long)(seconds * Stopwatch.Frequency);
             Volatile.Write(ref _finished, 0);
+        }
+
+        public void FailOn(CancellationToken ct)
+        {
             if (ct.CanBeCanceled)
                 _registration = ct.UnsafeRegister(static (state, token) => ((Waiter)state!).Fail(new OperationCanceledException(token)), this);
         }
@@ -124,8 +128,11 @@ sealed class ProxyLink : IGameLink
         id = Interlocked.Increment(ref _ids);
         if (!_free.TryDequeue(out var waiter))
             waiter = new Waiter();
-        waiter.Arm(this, id, seconds, what, ct);
+        waiter.Arm(this, id, seconds, what);
+        // A token cancelled already fails the waiter at once: it must be found here then, or the answer to this request
+        // completes whatever the waiter is used for next.
         _pending[id] = waiter;
+        waiter.FailOn(ct);
         return waiter;
     }
 

@@ -296,6 +296,47 @@ public class PlaytestRunTests
     }
 
     [Test]
+    public async Task An_exploration_says_when_its_time_limit_comes_before_the_end_of_its_play()
+    {
+        await using var editor = await FakeEditor.StartAsync();
+        await using var run = await OpenAsync(editor, new RunRequest("Look for bugs", "explore", TimeLimitMinutes: 0.000001));
+        Assert.Contains("Time is nearly up", run.Clock());
+    }
+
+    [Test]
+    public async Task A_run_whose_report_cannot_be_saved_still_ends_and_says_so()
+    {
+        await using var editor = await FakeEditor.StartAsync();
+        await using var run = await OpenAsync(editor, new RunRequest("Open the gate", "verify"));
+        Directory.CreateDirectory(Path.Combine(run.RunFolder, "report.json"));
+        var answer = await run.CallAsync("report", new JsonObject
+        {
+            ["outcome"] = "INCONCLUSIVE", ["summary"] = "the gate never showed", ["evidence"] = new JsonArray(),
+        });
+        Assert.Contains("its report couldn't be saved", answer.Text);
+        Assert.Equal("reported", run.Ended);
+    }
+
+    [Test]
+    public async Task A_summary_that_is_not_text_is_refused_and_an_earlier_one_does_not_stop_the_next_run()
+    {
+        await using var editor = await FakeEditor.StartAsync(project =>
+        {
+            var earlier = Directory.CreateDirectory(Path.Combine(PlaytestRun.RunsFolder(project), "20250101-000000")).FullName;
+            File.WriteAllText(Path.Combine(earlier, "prompt.txt"), "Close the gate");
+            File.WriteAllText(Path.Combine(earlier, "report.json"), """{"outcome":"DENIED","summary":["it stays open"]}""");
+        });
+        await using var run = await OpenAsync(editor, new RunRequest("Open the gate", "verify"));
+        Assert.Contains("- runs/20250101-000000: Close the gate -> DENIED", run.Opening);
+        var answer = await run.CallAsync("report", new JsonObject
+        {
+            ["outcome"] = "INCONCLUSIVE", ["summary"] = new JsonArray("the gate never showed"), ["evidence"] = new JsonArray(),
+        });
+        Assert.Contains("Not reported: summary must be a string.", answer.Text);
+        Assert.Null(run.Ended);
+    }
+
+    [Test]
     public async Task A_finished_run_records_the_kit_it_was_played_with()
     {
         Assert.NotEqual("", PlaytestRun.KitVersion);

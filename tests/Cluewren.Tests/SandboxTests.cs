@@ -390,6 +390,49 @@ public sealed class SandboxTests : IDisposable
         Assert.Equal((1, 1), (played.Episode, host.Episodes));
     }
 
+    [Test]
+    public async Task A_stop_while_the_level_starts_over_counts_no_episode()
+    {
+        var link = new StopOnRequest(_game, "session");
+        await using var host = Host(new CannedJev("walk"), link: link);
+        link.Stopping = host.EndEpisode;
+        await File.WriteAllTextAsync(Path.Combine(_root, "run", "harness.cs"), TwoChoices);
+        var stopped = await host.RunHarnessAsync(10);
+        Assert.Equal(("Stopped before it began.", false, 0), (stopped.Text, stopped.Played, host.Episodes));
+    }
+
+    [Test]
+    public async Task A_stopped_check_gives_what_it_found_until_then()
+    {
+        var link = new StopOnRequest(_game, "key");
+        await using var host = Host(link: link);
+        link.Stopping = host.EndEpisode;
+        await File.WriteAllTextAsync(Path.Combine(_root, "run", "harness.cs"), TwoChoices);
+        var text = await host.CheckHarnessAsync(8, restart: false);
+        Assert.Contains("options legal now", text);
+        Assert.Contains("THE CHECK WAS STOPPED HERE", text);
+        Assert.DoesNotContainSubstring("sandbox failed", text);
+    }
+
+    [Test]
+    public async Task A_read_whose_token_is_cancelled_already_leaves_its_answer_to_no_other_read()
+    {
+        await using var host = Host();
+        var text = await Probe(host, """
+            var cancelled = new CancellationTokenSource();
+            cancelled.Cancel();
+            var wrong = 0;
+            for (var i = 0; i < 50; i++)
+            {
+                try { await game.Screen(ct: cancelled.Token); } catch (OperationCanceledException) { }
+                var poses = Enumerable.Range(0, 8).Select(async _ => { try { return (await game.Pose()).At.Z; } catch (Exception) { return -1; } });
+                wrong += (await Task.WhenAll(poses)).Count(z => z != 90);
+            }
+            Console.WriteLine($"wrong answers: {wrong}");
+            """);
+        Assert.Contains("wrong answers: 0", text);
+    }
+
     const string EndsItsEpisodeEarly = """
         class EndsEarly : Harness
         {
@@ -917,6 +960,36 @@ sealed class StopOnAttach(IGameLink game) : IGameLink
     {
         add => Interlocked.Exchange(ref Stopping, null)?.Invoke();
         remove { }
+    }
+}
+
+sealed class StopOnRequest(IGameLink game, string stopOn) : IGameLink
+{
+    public Action? Stopping;
+
+    void Saw(string op)
+    {
+        if (op == stopOn)
+            Interlocked.Exchange(ref Stopping, null)?.Invoke();
+    }
+
+    public ValueTask<GameAnswer> RequestAsync(string op, Action<Utf8JsonWriter>? args = null, TimeSpan? timeout = null,
+        CancellationToken ct = default)
+    {
+        Saw(op);
+        return game.RequestAsync(op, args, timeout, ct);
+    }
+
+    public void Post(string op, Action<Utf8JsonWriter>? args = null)
+    {
+        Saw(op);
+        game.Post(op, args);
+    }
+
+    public event Action<JsonElement>? Event
+    {
+        add => game.Event += value;
+        remove => game.Event -= value;
     }
 }
 

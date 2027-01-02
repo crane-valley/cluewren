@@ -233,7 +233,7 @@ sealed class Runner
             _game.ReleaseAll();
             await _game.Pause(true).ConfigureAwait(false);
         }
-        catch (Exception e) when (e is GameException or GameDisconnectedException)
+        catch (Exception e) when (e is GameException or GameDisconnectedException or OperationCanceledException)
         {
         }
         Mark(written, "probe");
@@ -268,6 +268,7 @@ sealed class Runner
         EpisodeResult result;
         var ct = _stop.Token;
         var written = _game.Writes.Count;
+        var playing = false;
         _link.Status($"Trying the harness (run {n})");
         try
         {
@@ -304,6 +305,7 @@ sealed class Runner
             var runtime = new Runtime(_game, harness, trace, _jev, seconds, _link.Status, () => _stopped, resume, progress,
                 maxDecisions: _maxDecisions);
             await _link.Mark("begin", n).ConfigureAwait(false);
+            playing = true;
             try
             {
                 result = await runtime.Run(ct).ConfigureAwait(false);
@@ -315,7 +317,11 @@ sealed class Runner
             if (result.Reason == "stopped")
                 note += "Note: the episode was stopped from outside: it ended there, and the game is paused where it was.\n";
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (OperationCanceledException) when (!playing && ct.IsCancellationRequested)
+        {
+            return NoEpisode("Stopped before it began.");
+        }
+        catch (Exception e)
         {
             return NoEpisode("The runtime failed:\n" + e, started: true);
         }

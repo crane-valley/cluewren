@@ -35,6 +35,12 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - `cluewren run` rejects invalid durations, extra arguments, repeated options and a missing `harness.cs` before looking for a game.
 - The Unity regression worker keeps the JUnit report locked from validation through publication. It rejects extra XML fields, mismatched durations and a file that differs from the SHA-256 digest recorded by the CLI.
 - `WalkTo` keeps away from deep drops between sonar scans and falls less often at the corners of pits and narrow bridges. It still reaches a goal that is nearer than the drop, such as one on a small platform or by the end of a catwalk.
+- An exploration ends when its minutes of play are up. One of 20 minutes or more could be cut off 30 minutes after the run's start, without a warning and without a report. The default limit of a run is now 30 minutes plus an exploration's minutes of play. If you pass `time_limit_minutes`, the agent is told when that limit is near.
+- Stopping `check_harness` gives what it found until then. Stopping `run_harness` while the level starts over no longer counts as an episode. Both answered with a stack trace.
+- In a probe or a harness, a read given a cancelled token could pass its answer to the next read.
+- `report` refuses a `summary` that is not a string. Such a report made every later `start_run` in the project fail.
+- A run ends even if its report cannot be saved, and the agent is asked to tell you the outcome. Until now the run stayed open and blocked the next one.
+- `cluewren connect claude` recognises its own entry when Cluewren is in a folder with a non-ASCII name, such as a Japanese user name.
 
 ## [0.3.4] - 2026-12-31
 
