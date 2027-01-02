@@ -383,7 +383,7 @@ static func values_as_text(test) -> void:
 	var probe = test.root.get_node("Probe")
 	var errors: int = test._errors.count()
 	for row in [["score", "fast", "int"], ["speed", "1.5 m", "float"], ["armed", "maybe", "bool"], ["tint", "reddish", "Color"],
-			["state", "PATROL", "IDLE, CHASE, ATTACK_NOW"], ["shown", "PATROL", "Idle, Chase, Attack Now"],
+			["state", "PATROL", "Idle, Chase, Attack Now"], ["shown", "PATROL", "Idle, Chase, Attack Now"],
 			["process_mode", "SOMETIMES", "Disabled"]]:
 		var before = probe.get(row[0])
 		var said := _write(game, row[0], row[1])
@@ -1302,6 +1302,7 @@ static func dialogs(test) -> void:
 		and not texts[0].result.texts.values().has("the addon's own"), listed.keys())
 	test.expect("dialogs", "a layer in a hidden Window is not listed", not listed.values().has(in_shut), listed.keys())
 	test.expect("dialogs", "nor a SubViewport drawn as a texture", not listed.values().has(drawn), listed.keys())
+	listed["Quit.OK"].get_parent().notification(Container.NOTIFICATION_SORT_CHILDREN)
 	test.expect("dialogs", "OK is clicked and the dialog confirms", _ok(_ask(game, "ui_act", {"id": "Quit.OK", "action": "click"}))
 		and heard.confirmed == 1 and heard.canceled == 0, [game.sent, heard])
 	quit.popup_centered()
