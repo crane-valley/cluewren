@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Cluewren.Mcp;
 
 namespace Cluewren.Regression;
@@ -58,7 +59,7 @@ public sealed record TestCase(string Id, int TimeoutSeconds, string Initial, str
     internal int Budget => 340 + TimeoutSeconds;
 }
 
-public sealed record TestSuite(int SchemaVersion, string KitVersion, string Profile, TestCase[] Cases)
+public sealed partial record TestSuite(int SchemaVersion, string KitVersion, string Profile, TestCase[] Cases)
 {
     public const int MaxAttempts = 100;
 
@@ -74,7 +75,7 @@ public sealed record TestSuite(int SchemaVersion, string KitVersion, string Prof
 
     public static TestSuite Parse(ReadOnlySpan<byte> bytes)
     {
-        var suite = TestJson.Read<TestSuite>(bytes, Reason.InvalidSuite);
+        var suite = Read(bytes);
         TestError.Require(suite.SchemaVersion == 1 && suite.Profile == "stateless" &&
             suite.Cases.Length is >= 1 and <= MaxAttempts, Reason.InvalidSuite,
             "Use schemaVersion 1, profile stateless and 1 to 100 cases.");
@@ -83,13 +84,48 @@ public sealed record TestSuite(int SchemaVersion, string KitVersion, string Prof
         HashSet<string> ids = [];
         for (var index = 0; index < suite.Cases.Length; index++)
         {
-            var test = suite.Cases[index];
-            if (test == null || !Id(test.Id) || !ids.Add(test.Id) || test.TimeoutSeconds is < 1 or > 300 ||
-                test.Preconditions.Length > 31 || !test.Items.All(Id) ||
-                test.Items.Distinct().Count() != test.Preconditions.Length + 2)
-                throw new TestError(Reason.InvalidSuite, $"Check the IDs, items and timeout in case {index + 1}.");
+            if (Broken(suite.Cases[index], ids) is { } rule)
+                throw new TestError(Reason.InvalidSuite, $"Case {index + 1}: {rule}.");
         }
         return suite;
+    }
+
+    static string? Broken(TestCase? test, HashSet<string> ids)
+    {
+        const string form = "use lower-case letters, digits and single internal hyphens, up to 48 characters and no Windows device name, in";
+        if (test == null)
+            return "replace null with a case";
+        if (!Id(test.Id))
+            return $"{form} id";
+        if (!ids.Add(test.Id))
+            return $"an earlier case has the id {test.Id} too";
+        if (test.TimeoutSeconds is < 1 or > 300)
+            return "timeoutSeconds must be 1 to 300";
+        if (test.Preconditions.Length > 31)
+            return "at most 31 preconditions are allowed";
+        var items = test.Items.ToArray();
+        var wrong = Array.FindIndex(items, item => !Id(item));
+        if (wrong >= 0)
+            return $"{form} {(test.Role(wrong) == "precondition" ? $"preconditions[{wrong - 1}]" : test.Role(wrong))}";
+        var twice = items.GroupBy(item => item).FirstOrDefault(same => same.Count() > 1);
+        return twice == null ? null : $"{twice.Key} is used twice in initial, preconditions and expectation";
+    }
+
+    [GeneratedRegex("missing required properties including: (.+?)\\.")]
+    private static partial Regex Missing();
+
+    static TestSuite Read(ReadOnlySpan<byte> bytes)
+    {
+        try
+        {
+            return TestJson.Read<TestSuite>(bytes, Reason.InvalidSuite);
+        }
+        catch (TestError e) when (e.InnerException is JsonException { Path: { Length: <= 200 } path } json && !path.Any(char.IsControl))
+        {
+            var missing = Missing().Match(json.Message).Groups[1].Value;
+            throw new TestError(Reason.InvalidSuite,
+                $"{e.Detail} {(missing.Length > 0 ? $"{path} has no {missing.Replace("'", "")}" : $"Check {path}")}.", json);
+        }
     }
 
     public TestPlan Select(string? id, int repeat, int? seconds) =>

@@ -44,7 +44,10 @@ public sealed record Invitation(string Path, Invite Invite, EditorAdvert Editor)
 
 public sealed record ChosenEditor(EditorAdvert Editor, VerifiedFolder Folder);
 
-public sealed class RendezvousException(string message) : Exception(message);
+public sealed class RendezvousException(string message, string status) : Exception(message)
+{
+    public string Status { get; } = status;
+}
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
@@ -172,7 +175,7 @@ public static class Rendezvous
             }
             catch (IOException)
             {
-                throw new RendezvousException("That editor is being invited by another agent session");
+                throw new RendezvousException("That editor is being invited by another agent session", "busy");
             }
             using (held)
                 return work();
@@ -194,7 +197,7 @@ public static class Rendezvous
             replaced = File.GetLastWriteTimeUtc(path);
             if (ReadInvite(path) is { } held && held != invite && Alive(held))
                 throw new RendezvousException("That editor is already in a run of another agent session "
-                    + $"(cluewren process {held.Pid})");
+                    + $"(cluewren process {held.Pid})", "busy");
             Remove(path);
         }
         var temp = $"{path}.{Environment.ProcessId.ToString(CultureInfo.InvariantCulture)}.tmp";
@@ -346,11 +349,11 @@ public static class Rendezvous
         string? said = null;
         while (true)
         {
-            var choice = Choose(scope, Editors(folder), folder, protocol, host);
+            var (choice, status) = Assess(scope, Editors(folder), folder, protocol, host);
             if (choice.Chosen is { } chosen)
                 return chosen;
             if (choice.Final)
-                throw new RendezvousException(choice.Problem!);
+                throw new RendezvousException(choice.Problem!, status);
             if (choice.Problem != said)
                 waiting?.Invoke(said = choice.Problem!);
             try
@@ -359,7 +362,7 @@ public static class Rendezvous
             }
             catch (OperationCanceledException)
             {
-                throw new RendezvousException(choice.Problem!);
+                throw new RendezvousException(choice.Problem!, status);
             }
         }
     }

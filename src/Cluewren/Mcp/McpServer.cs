@@ -132,7 +132,7 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
     JevClient? _jev;
     PlaytestRun? _run;
     string? _runHandle;
-    (string Run, string Reason, string Folder)? _ended;
+    (PlaytestRun Run, string? Handle)? _ended;
     Task? _watch;
     FramesRelay? _relay;
 
@@ -580,12 +580,15 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
                 return CheckHost(args);
             if (tool == "start_run")
                 return await StartAsync(args, modernClient, dropped).ConfigureAwait(false);
-            if (tool != "frames" && Text(args["run_handle"]) != _runHandle)
+            var handle = Text(args["run_handle"]);
+            if (tool == "report" && _run is not null && _ended is { } earlier && handle == earlier.Handle && handle != _runHandle)
+                return earlier.Run.AfterEnd(tool, args);
+            if (tool != "frames" && handle != (_run is null ? _ended?.Handle : _runHandle))
                 return ToolResult.Say("The run_handle does not match the run.", true);
             if (_run is not { } run)
             {
                 if (tool != "frames")
-                    return NoRun();
+                    return _ended?.Run.AfterEnd(tool, args) ?? ToolResult.Say("No run has started: call start_run first.", true);
                 if (FramesRelay.RequestedRun(args) is null)
                     return ToolResult.Say("Pass frame_run from the run's INSTRUCTIONS.md to request its frames.", true);
                 return await FramesRelay.AskAsync(WorkingFolder, args, _stopping.Token).ConfigureAwait(false)
@@ -594,10 +597,9 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
             if (tool == "frames" && (_runHandle is not null || args.ContainsKey("frame_run"))
                 && FramesRelay.RequestedRun(args) != run.FrameRun)
                 return ToolResult.Say("The requested frame_run does not match this run.", true);
-            var endedBefore = run.Ended is not null;
             var result = await run.CallAsync(tool, args, _stopping.Token).ConfigureAwait(false);
             if (run.Ended is not null)
-                await CloseRunAsync(remember: !endedBefore).ConfigureAwait(false);
+                await CloseRunAsync().ConfigureAwait(false);
             return result;
         }
         finally
@@ -623,16 +625,6 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
         }
     }
 
-    ToolResult NoRun()
-    {
-        if (_ended is not { } ended)
-            return ToolResult.Say("No run has started: call start_run first.", true);
-        _ended = null;
-        _runHandle = null;
-        return ToolResult.Say($"Run {ended.Run} has ended ({ended.Reason}); its report is {Path.Combine(ended.Folder, "report.json")}. "
-            + "Tell the user its outcome; start_run starts another.", true);
-    }
-
     // The watch's cleanup waits for the tool call in progress and closes only the run it watched: by then a later start_run
     // may have replaced it.
     async Task CloseWhenEndedAsync(PlaytestRun run)
@@ -649,7 +641,7 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
         try
         {
             if (_run == run && run.Ended is not null)
-                await CloseRunAsync(remember: true).ConfigureAwait(false);
+                await CloseRunAsync().ConfigureAwait(false);
         }
         finally
         {
@@ -665,7 +657,6 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
                     + $"{PlaytestRun.IdleSeconds / 60:0} minutes without a call. To start sooner, ask the user to restart "
                     + "the Cluewren MCP server."
                 : $"Run {_run.RunId} is going: finish it with report first.", true);
-        _ended = null;
         await CloseRunAsync().ConfigureAwait(false);
         var found = DecisionKey is null ? ApiKeys.Locate(ApiKeys.TypeSafeKey) : null;
         var key = DecisionKey ?? found?.Value;
@@ -717,7 +708,8 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
         }
         catch (RendezvousException e)
         {
-            var text = NoEditorText(bridge.Scope, e.Message, host);
+            var text = e.Status == "missing" ? NoEditorText(bridge.Scope, e.Message, host)
+                : $"The run didn't start: {e.Message}. {(e.Status == "busy" ? "Wait for it to finish, then" : "Then")} call start_run again.";
             await CloseRunAsync().ConfigureAwait(false);
             return ToolResult.Say(text, true);
         }
@@ -754,17 +746,16 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
             + $"Its {(editor.Host == EditorAdvert.GameHost ? "log" : "Cluewren window")} shows why. Tell the user, then call start_run again.";
     }
 
-    async Task CloseRunAsync(bool remember = false)
+    async Task CloseRunAsync()
     {
         if (_run is not null)
         {
-            if (remember && _run.Ended is { } reason)
-                _ended = (_run.RunId, reason, _run.RunFolder);
+            if (_run.Ended is not null)
+                _ended = (_run, _runHandle);
             await _run.DisposeAsync().ConfigureAwait(false);
         }
         _run = null;
-        if (!remember)
-            _runHandle = null;
+        _runHandle = null;
         if (_relay is not null)
             await _relay.DisposeAsync().ConfigureAwait(false);
         _relay = null;

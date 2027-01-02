@@ -187,7 +187,7 @@ namespace Cluewren
                 {
                     var target = EditorAdvert.Target(options.Host);
                     var stage = invitation is null ? $"find {target} for this project" : $"connect to {target} after inviting it";
-                    throw new RendezvousException($"Cluewren could not {stage} within {options.ConnectTimeout?.TotalSeconds:0} s.");
+                    throw new RendezvousException($"Cluewren could not {stage} within {options.ConnectTimeout?.TotalSeconds:0} s.", "missing");
                 }
             }
         }
@@ -211,7 +211,11 @@ namespace Cluewren
                 }
                 try
                 {
-                    await PlaytestRun.StartGameAsync(link, map, ct).ConfigureAwait(false);
+                    var differences = await PlaytestRun.StartGameAsync(link, map, ct).ConfigureAwait(false);
+                    if (differences.Count > 0)
+                        Console.WriteLine("How the game that plays differs from the files on disk:");
+                    foreach (var difference in differences)
+                        Console.WriteLine($"- {difference}");
                 }
                 catch (Exception e) when (e is InvalidOperationException or GameException or GameDisconnectedException)
                 {

@@ -141,7 +141,8 @@ public sealed class LocalFolder : IDisposable
         if (handle == null)
             return null;
         using var stream = new FileStream(handle, FileAccess.Read);
-        TestError.Require(stream.Length <= limit, Reason.InvalidSuite, "Test inputs exceed the byte limit.");
+        TestError.Require(stream.Length <= limit, Reason.InvalidSuite,
+            $"{Path.GetFileName(Root)}/{part} has {stream.Length} bytes. At most {limit} are allowed.");
         var bytes = new byte[(int)stream.Length];
         stream.ReadExactly(bytes);
         Check(stream.ReadByte() == -1);
@@ -293,10 +294,12 @@ public sealed class SuiteFiles
 
     byte[]? Load(LocalFolder folder, string prefix, string name, bool optional = false)
     {
-        var data = folder.Read(name, Math.Min(MaxFile, _remaining), optional);
+        var data = folder.Read(name, MaxFile, optional);
         if (data != null)
         {
             _remaining -= data.Length;
+            TestError.Require(_remaining >= 0, Reason.InvalidSuite,
+                $"The test files have more than {MaxTotal >> 20} MiB in total, counted up to {prefix}{name}.");
             try
             {
                 TestError.Require(!data.AsSpan().StartsWith(Encoding.UTF8.Preamble) &&
