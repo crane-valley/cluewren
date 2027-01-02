@@ -8,6 +8,7 @@ const SHARED := "res://tests/cluewren_scene_map.scn"
 
 class Editor extends "res://addons/cluewren/editor_bridge.gd":
 	var playing := true
+	var starts := true
 	var launched := ""
 	var forwarded := ""
 	var answer := {}
@@ -19,6 +20,7 @@ class Editor extends "res://addons/cluewren/editor_bridge.gd":
 
 	func _play(scene: String) -> void:
 		launched = scene
+		playing = starts
 
 	func _write_summary() -> void:
 		pass
@@ -134,6 +136,21 @@ static func _editor_start(test) -> void:
 	tick = editor._pending.pop_back().tick
 	test.expect("scenes", "names the requested scene when attachment times out", tick.call(editor._now() + editor.SESSION_TIMEOUT + 1.0)
 		and editor.status == 500 and BINARY in editor.error)
+	editor.playing = false
+	editor.starts = false
+	editor._on_request(JSON.parse_string(request), request)
+	test.expect("scenes", "a scene that doesn't start is answered at once", editor._pending.is_empty() and editor.status == 500
+		and editor.error == "%s didn't start: see the Godot editor's output" % BINARY)
+	editor._session(3, {"action": "start"}, "")
+	test.expect("scenes", "a project without a main scene says so and names its scenes", editor._pending.is_empty()
+		and "no main scene" in editor.error and "level" in editor.error and TEXT in editor.error)
+	editor.starts = true
+	editor._session(4, {"action": "start"}, "")
+	tick = editor._pending.pop_back().tick
+	test.expect("scenes", "a scene that plays is waited for", not tick.call(editor._now()))
+	editor.playing = false
+	test.expect("scenes", "one that ends before the game answers is answered then", tick.call(editor._now())
+		and editor.status == 500 and "ended before the game answered" in editor.error)
 	editor.free()
 
 

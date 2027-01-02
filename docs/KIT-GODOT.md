@@ -56,7 +56,8 @@ itself: walk it to the foot and the top of the ramp or stairs.
 
 UI. `game.Screen()` keys are `<UI>.<Node name>`, `<UI>` being the CanvasLayer or the scene the control belongs to
 (`HUD.ScoreLabel`). `game.Ui()` lists Buttons, CheckBoxes, OptionButtons, Sliders, SpinBoxes, LineEdits and TextEdits; `game.UiAct`
-clicks with the mouse at the control's middle.
+clicks with the mouse at the control's middle, after scrolling to it (the id of a row outside the window is its path). A
+covered control is refused with what covers it.
 
 2D games. Positions are x right, y down pixels as kit `(X = x, Y = 0, Z = -y)`, one unit a pixel: kit X is right, kit Z is
 up. `game.View` lists drawn sprites. The 3D controllers that turn the view (`WalkTo`, `LookAt`) don't apply: press the
