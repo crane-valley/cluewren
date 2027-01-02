@@ -599,7 +599,7 @@ namespace Cluewren
                 var (owner, member, before, written) = assetWrites[i];
                 try
                 {
-                    if ((Object)owner.Instance == null || !Equals(Read(owner, member), written)) continue;
+                    if (owner.Instance is Object o && o == null || !Same(Read(owner, member), written)) continue;
                     if (owner.SpecialSet != null) owner.SpecialSet(before);
                     else if (member is FieldInfo f) f.SetValue(owner.Instance, before);
                     else ((PropertyInfo)member).SetValue(owner.Instance, before);
@@ -611,11 +611,21 @@ namespace Cluewren
             }
             assetWrites.Clear();
         }
+
+        static bool writingAsset;
+
+        static void Remember(Owner owner, MemberInfo member, object before)
+        {
+            if (Reads(owner, member, out var written) && !ReferenceEquals(before, written)) assetWrites.Add((owner, member, before, written));
+        }
+
+        // (a property such as Mesh.vertices gives a new array at each read)
+        static bool Same(object a, object b) =>
+            Equals(a, b) || a is Array x && b is Array y && x.Cast<object>().SequenceEqual(y.Cast<object>());
 #endif
 
         static object Read(Owner owner, MemberInfo member) => owner.Special != null ? owner.Special() : Get(member, owner.Instance);
 
-#if UNITY_EDITOR
         static bool Reads(Owner owner, MemberInfo member, out object value)
         {
             try
@@ -629,7 +639,6 @@ namespace Cluewren
                 return false;
             }
         }
-#endif
 
         static void SetMember(Owner owner, MemberInfo member, object json)
         {
@@ -637,8 +646,16 @@ namespace Cluewren
             if (Application.isPlaying && owner.Instance is Object o && o != null && UnityEditor.EditorUtility.IsPersistent(o))
             {
                 var kept = Reads(owner, member, out var before);
-                WriteMember(owner, member, json);
-                if (kept && Reads(owner, member, out var written)) assetWrites.Add((owner, member, before, written));
+                writingAsset = true;
+                try
+                {
+                    WriteMember(owner, member, json);
+                }
+                finally
+                {
+                    writingAsset = false;
+                }
+                if (kept) Remember(owner, member, before);
                 return;
             }
 #endif
@@ -1422,18 +1439,14 @@ namespace Cluewren
                         var f = FindMember(type, false, pair.Key, true);
                         if (f == null) throw new RcError($"{TypeName(type)} has no {pair.Key}");
                         var fieldType = TypeOf(f);
-                        object cur = null;
-                        try
-                        {
-                            cur = Get(f, instance);
-                        }
-                        catch
-                        {
-                            // (write only)
-                        }
+                        var inner = new Owner { Instance = instance };
+                        var kept = Reads(inner, f, out var cur);
                         var v = FromJson(pair.Value, fieldType, cur);
                         if (f is FieldInfo fi) fi.SetValue(instance, v);
                         else ((PropertyInfo)f).SetValue(instance, v);
+#if UNITY_EDITOR
+                        if (writingAsset && kept && current != null && !type.IsValueType) Remember(inner, f, cur);
+#endif
                     }
                     return instance;
                 }

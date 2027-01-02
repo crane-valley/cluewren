@@ -343,6 +343,8 @@ namespace Cluewren.Tests
                 var go = new GameObject("Door");
                 PrefabUtility.SaveAsPrefabAsset(go, folder + "/Door.prefab");
                 UnityEngine.Object.DestroyImmediate(go);
+                AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<GUISkin>(), folder + "/Skin.guiskin");
+                AssetDatabase.CreateAsset(new Mesh { vertices = new[] { Vector3.up } }, folder + "/Shape.asset");
                 PrepareTestStart(null);
             }
 
@@ -359,7 +361,13 @@ namespace Cluewren.Tests
             Write(Asset("Edited"), "renderQueue", 2000.0);
             Asset("Edited").renderQueue = 2100;
             Write(Door(), "activeSelf", false);
+            GUISkin Skin() => AssetDatabase.LoadAssetAtPath<GUISkin>(SessionState.GetString(FolderKey, "") + "/Skin.guiskin");
+            Mesh Shape() => AssetDatabase.LoadAssetAtPath<Mesh>(SessionState.GetString(FolderKey, "") + "/Shape.asset");
+            Write(Skin(), "box", new Dictionary<string, object> { ["fontSize"] = 20.0, ["fixedWidth"] = 50.0 });
+            Skin().box.fixedWidth = 60;
+            Write(Shape(), "vertices", new List<object> { new Dictionary<string, object> { ["x"] = 5.0, ["y"] = 0.0, ["z"] = 0.0 } });
             Assert.AreEqual((2500, false), (Asset("Written").renderQueue, Door().activeSelf));
+            Assert.AreEqual((20, 5f), (Skin().box.fontSize, Shape().vertices[0].x));
             if (reload)
             {
                 EditorUtility.RequestScriptReload();
@@ -367,6 +375,8 @@ namespace Cluewren.Tests
             }
             yield return new ExitPlayMode();
             Assert.AreEqual((3000, 2100, true), (Asset("Written").renderQueue, Asset("Edited").renderQueue, Door().activeSelf));
+            Assert.AreEqual((0, Vector3.up), (Skin().box.fontSize, Shape().vertices[0]));
+            if (!reload) Assert.AreEqual(60f, Skin().box.fixedWidth);
         }
 
         static void PrepareTestStart(string path, bool export = false)
