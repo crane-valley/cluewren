@@ -45,6 +45,9 @@ public sealed partial class Runtime
 
         var done = new Dictionary<string, double?>();
         var noted = new HashSet<string>();
+        var asked = only?.Select(name => name.Trim()).Where(name => name.Length > 0).ToList();
+        if (asked is { Count: 0 })
+            asked = null;
         List<Step> plan = [];
 
         async Task<(Obs, Status, List<Option>, Step?)> Look()
@@ -60,10 +63,12 @@ public sealed partial class Runtime
             ? $"every step is done: {Fmt.Json(done.Keys)}"
             : $"at step {plan.IndexOf(step) + 1} of {plan.Count}, {step.Name} ({step.Description}); done: {Fmt.Json(done.Keys)}";
 
+        static bool Means(string asked, string name) => asked.Equals(name, StringComparison.OrdinalIgnoreCase);
+
         List<string> ToTry(Step? step, List<Option> opts)
         {
-            if (only is not null)
-                return opts.Where(o => only.Contains(o.Name)).Select(o => o.Name).ToList();
+            if (asked is not null)
+                return opts.Where(o => asked.Any(name => Means(name, o.Name))).Select(o => o.Name).ToList();
             var (offered, mismatch) = StepOptions(step, opts);
             if (mismatch is not null && noted.Add(step!.Name))
                 text.Add($"  PLAN MISMATCH: step {step.Name} lists options {Fmt.Json(mismatch)} but none of them is legal "
@@ -223,6 +228,11 @@ public sealed partial class Runtime
                 break;
             }
         }
+        if (queue.Count > 0)
+            text.Add($"\n{queue.Count} more not tried{(tried.Count >= CheckMaxOptions ? $" ({CheckMaxOptions} at most)" : "")}: {Fmt.Json(queue)}");
+        var missing = asked?.Where(name => !tried.Concat(queue).Any(one => Means(name, one))).ToList() ?? [];
+        if (missing.Count > 0)
+            text.Add($"\nnot tried: {string.Join(", ", missing)} (not legal now, or no such option)");
         try
         {
             await harness.Teardown(game).ConfigureAwait(false);

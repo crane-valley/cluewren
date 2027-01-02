@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Cluewren.Decisions;
@@ -34,6 +35,7 @@ public sealed record HarnessResult(string Text, bool Played, int Episode, string
 
 public sealed class HarnessHost : IAsyncDisposable
 {
+    public const double MinEpisode = 5;
     public const double MaxEpisode = 360;
     const int MaxOutput = 12000;
     const int MaxSummary = 14000;
@@ -158,6 +160,9 @@ public sealed class HarnessHost : IAsyncDisposable
     string WithNote(string text) =>
         string.Concat(new[] { _downgrade, _uncapped }.OfType<string>().Select(note => $"Note: {note}\n")) + text;
 
+    public static string LengthNote(double given, double asked, string why) =>
+        string.Create(CultureInfo.InvariantCulture, $"seconds: {given:0.#}, not {asked:0.#} ({why}).\n");
+
     static string Cut(string text, int length) =>
         text.Length <= length ? text
             : text[..(length / 2)] + $"\n... ({text.Length - length} characters cut) ...\n" + text[^(length / 2)..];
@@ -216,7 +221,8 @@ public sealed class HarnessHost : IAsyncDisposable
                 var value = await session.Call("probe", args, limit + 30, ct).ConfigureAwait(false);
                 Keep(value);
                 var text = value.GetProperty("text").GetString() ?? "";
-                return new ProbeResult(WithNote(Cut(text.Length > 0 ? text : "(no output)", MaxOutput)), Sandbox, []);
+                return new ProbeResult(WithNote(Cut(text.Length > 0 ? text : "(no output)", MaxOutput) + session.RefusedInputs),
+                    Sandbox, []);
             }
             catch (SandboxException e)
             {
@@ -256,7 +262,7 @@ public sealed class HarnessHost : IAsyncDisposable
                     ["only"] = only,
                 }, Runtime.CheckMaxOptions * (seconds * 3 + 10) + 90, ct).ConfigureAwait(false);
                 Keep(value);
-                return WithNote(value.GetProperty("text").GetString() ?? "");
+                return WithNote((value.GetProperty("text").GetString() ?? "") + session.RefusedInputs);
             }
             catch (SandboxException e)
             {
@@ -289,7 +295,10 @@ public sealed class HarnessHost : IAsyncDisposable
             var compiled = _compiler.CompileHarness(_harness, _lib);
             if (!compiled.Ok)
                 return NoEpisode("The harness doesn't load:\n" + compiled.ProblemText, compiled.Problems);
-            seconds = Math.Max(5.0, Math.Min(seconds, MaxEpisode));
+            var asked = seconds;
+            seconds = Math.Clamp(asked, MinEpisode, MaxEpisode);
+            var length = seconds == asked ? ""
+                : LengthNote(seconds, asked, string.Create(CultureInfo.InvariantCulture, $"an episode is {MinEpisode} to {MaxEpisode} s"));
             var n = ++_episodes;
             _played++;
             if (!restart)
@@ -338,7 +347,7 @@ public sealed class HarnessHost : IAsyncDisposable
                         _played--;
                         numberTakenBack = true;
                     }
-                    return NoEpisode(note);
+                    return NoEpisode(note + session.RefusedInputs);
                 }
                 File.Copy(_harness, Path.Combine(_runFolder, $"harness{n}.cs"), overwrite: true);
                 // The report's gate rests on this number, so it is no more than the decisions this process saw answered.
@@ -350,7 +359,8 @@ public sealed class HarnessHost : IAsyncDisposable
                 var summary = value.GetProperty("summary").GetString() ?? "";
                 var state = value.GetProperty("state").GetString();
                 return new HarnessResult(
-                    WithNote(note + $"Episode {n} (work/trace{n}.jsonl; harness saved as harness{n}.cs)\n" + Cut(summary, MaxSummary)),
+                    WithNote(note + length + $"Episode {n} (work/trace{n}.jsonl; harness saved as harness{n}.cs)\n"
+                        + Cut(summary, MaxSummary) + session.RefusedInputs),
                     true, n, value.GetProperty("reason").GetString(), state, value.GetProperty("note").GetString(),
                     decisions, summary, Sandbox, [], value.GetProperty("stats"));
             }
@@ -587,6 +597,8 @@ public sealed class HarnessHost : IAsyncDisposable
             }
             catch (Exception e) when (e is GameException or GameDisconnectedException)
             {
+                if (level is not null && e is GameException { Status: 404 } missing)
+                    e = await LevelNames.ExplainAsync(_link, missing, level, ct).ConfigureAwait(false);
                 return $"Restart failed: {e.Message}" + (level is not null ? $" (still playing {_game.Level ?? "the level it was"})" : "");
             }
         }

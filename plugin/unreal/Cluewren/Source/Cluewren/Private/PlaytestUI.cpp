@@ -779,23 +779,63 @@ FString Act(UWorld* World, const TSharedPtr<FJsonObject>& Args)
 	{
 		// GetNumberField and GetStringField log a LogJson error for a value of another kind, and before 5.6 for one not
 		// given, which the log capture reports as the game's.
-		const TSharedPtr<FJsonValue> GivenValue = Args->TryGetField(TEXT("value"));
-		const TSharedPtr<FJsonValue> GivenText = Args->TryGetField(TEXT("text"));
-		FString Typed;
-		if (GivenText.IsValid() && !PlaytestJson::TextOf(GivenText, Typed))
+		const auto FirstOf = [&Args](std::initializer_list<const TCHAR*> Fields)
 		{
-			return TEXT("ui_act: text must be a string");
-		}
+			for (const TCHAR* Field : Fields)
+			{
+				const TSharedPtr<FJsonValue> Json = Args->TryGetField(Field);
+				if (Json.IsValid() && !Json->IsNull())
+				{
+					return Json;
+				}
+			}
+			return TSharedPtr<FJsonValue>();
+		};
+		const TSharedPtr<FJsonValue> GivenValue = FirstOf({ TEXT("value") });
+		FString Typed;
+		const bool bTyped = PlaytestJson::TextOf(FirstOf({ TEXT("text"), TEXT("value") }), Typed);
 		if (USlider* Slider = Cast<USlider>(W))
 		{
-			double Number = Slider->GetValue();
-			if (GivenValue.IsValid() && !GivenValue->IsNull() && !GivenValue->TryGetNumber(Number))
+			double Number = 0.0;
+			if (!GivenValue.IsValid() || !GivenValue->TryGetNumber(Number))
 			{
-				return TEXT("ui_act: value must be a number");
+				return FString::Printf(TEXT("%s takes value, a number"), *Id);
 			}
 			const float Value = (float)Number;
 			Slider->SetValue(Value);
 			Slider->OnValueChanged.Broadcast(Value);
+		}
+		else if (UCheckBox* Check = Cast<UCheckBox>(W))
+		{
+			FString Flag;
+			PlaytestJson::TextOf(GivenValue, Flag);
+			const bool bChecked = Flag == TEXT("true") || Flag == TEXT("1");
+			if (!bChecked && Flag != TEXT("false") && Flag != TEXT("0"))
+			{
+				return FString::Printf(TEXT("%s takes value, true or false"), *Id);
+			}
+			if (Check->IsChecked() != bChecked)
+			{
+				Check->SetIsChecked(bChecked);
+				Check->OnCheckStateChanged.Broadcast(bChecked);
+			}
+		}
+		else if (UComboBoxString* Combo = Cast<UComboBoxString>(W))
+		{
+			FString Option;
+			if (!PlaytestJson::TextOf(FirstOf({ TEXT("option"), TEXT("text"), TEXT("value") }), Option))
+			{
+				return FString::Printf(TEXT("%s takes option, text or value"), *Id);
+			}
+			if (Combo->FindOptionIndex(Option) == INDEX_NONE)
+			{
+				return FString::Printf(TEXT("%s has no option %s"), *Id, *Option);
+			}
+			Combo->SetSelectedOption(Option);
+		}
+		else if (!bTyped && (W->IsA<UEditableTextBox>() || W->IsA<UEditableText>()))
+		{
+			return FString::Printf(TEXT("%s takes text or value"), *Id);
 		}
 		else if (UEditableTextBox* Box = Cast<UEditableTextBox>(W))
 		{

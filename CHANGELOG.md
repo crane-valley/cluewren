@@ -22,12 +22,28 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - `cluewren test --plan` prints the selected cases, attempt count, time budget and plan digest as JSON without starting a run. Use `--expect-plan` to check the same inputs and settings at execution. The Unity worker accepts a reviewed digest in `-ExpectPlan`, checks the plan across editor startup and verifies `planSha256` in the local report before publishing JUnit.
 - The Windows ZIP includes the matching Unity regression worker and comparison scripts in `worker/`. A prepared game can run on an isolated worker without a Cluewren checkout.
 
+- The output of `probe`, `check_harness` and `run_harness` lists the inputs the game refused, each once with the reason. A misspelled key or an unknown action used to do nothing without a word.
+- Keys can be named `Space`, `Ctrl`, `Shift`, `Alt`, `Esc`, `Return`, `LMB`, `RMB`, `MMB` and `0` to `9` on every engine. An input action of the game with such a name comes first.
+- `check_harness` lists the options it did not try and why.
+
+### Changed
+
+- `stop` gives the result up to there itself. Call `wait` after it only if the answer says "still going". A finished result nobody has collected is described as "has ended" instead of "still going".
+- The MCP tools read arguments the way agents write them: `"120"` for a number, `"true"` for a flag, one name where a list is expected, choices in any case and with spaces around them. An argument that still can't be read is refused with its name, the value received and the form expected. `start_run` checks its arguments before it looks for a game.
+- A level can be named in any case and with spaces around it when only one level matches. Godot also takes a path inside the project without `res://`. When no level matches, the error names the closest ones or lists the project's levels.
+- `UiAct` with `set` takes `text` or `value` for a text field, `option`, `text` or `value` for a menu, and `value` for a slider or checkbox, on every engine. Unreal sets checkboxes and menus too.
+- `run_harness` says so when an episode gets another length than the `seconds` asked for.
+- `frames` gives the nearest frames before and after when none falls between `start` and `end`, and says when it returns fewer than asked for.
+
 ### Performance
 
 - Regression runs reuse the input hashes from the in-memory snapshot when saving progress.
 
 ### Fixed
 
+- `UiAct` with `set` and no value no longer clears a text field or flips a toggle. It is refused with what the control takes.
+- An exploration with `minutes` of 0 or less gets the default of 10. It was left with no time for an episode.
+- A built Unity game asked to restart in an unknown scene answers at once instead of after 30 seconds.
 - `cluewren mcp` finishes pending replies when the client closes its input. If the client stops reading and the replies cannot be sent, the command exits with code 2. An incomplete Unicode escape now gets a parse error and the next request still works.
 - `cluewren mcp` replies to malformed requests with a JSON-RPC error. If you supply `arguments`, pass a JSON object. An array or a string can no longer act as an empty `stop` or `wait` call.
 - `cluewren connect` rejects unknown, repeated or conflicting options without changing agent settings. Use `-h` or `--help` after `connect`, `connect claude`, `connect codex`, `mcp`, `run` or `test` to read the usage instructions.

@@ -83,6 +83,18 @@ namespace Cluewren.Tests
             }
         }
 
+        [Test]
+        public void ASceneIsFoundInAnyCaseWhileOnlyOneHasTheName()
+        {
+            Assert.AreEqual(ScenePath("Requested"), EditorHost.ScenePath(" requested "));
+            Assert.AreEqual(ScenePath("Requested"), EditorHost.ScenePath(ScenePath("Requested").ToUpperInvariant()));
+
+            AssetDatabase.CreateFolder(SessionState.GetString(FolderKey, ""), "Twin");
+            Assert.IsTrue(EditorSceneManager.SaveScene(SceneManager.GetActiveScene(), ScenePath("Twin/REQUESTED"), true));
+            Assert.IsNull(EditorHost.ScenePath("requested"));
+            Assert.AreEqual(ScenePath("Requested"), EditorHost.ScenePath("Requested"));
+        }
+
         [UnityTest]
         public IEnumerator ARequestedPlayModeSceneOverridesAndThenRestoresThePreferredScene()
         {
@@ -114,6 +126,10 @@ namespace Cluewren.Tests
                 Assert.IsTrue(host.Session(client, 2, "start", new Dictionary<string, object> { ["map"] = current }));
                 var result = (Dictionary<string, object>)Json.ParseObject(sent.Single())["result"];
                 Assert.AreEqual(ScenePath("Requested"), result["scene"]);
+
+                sent.Clear();
+                Assert.IsTrue(host.Session(client, 3, "restart", new Dictionary<string, object> { ["map"] = "NoSuchScene" }));
+                Assert.AreEqual(404.0, Json.ParseObject(sent.Single())["status"]);
             }
             finally
             {

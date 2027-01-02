@@ -351,6 +351,15 @@ pose       (harness)  {} -> the player's position, eye, rotation, velocity, on-g
 movement   (harness)  {} -> the character's movement numbers (walk speed, jump height, gravity, capsule, ...)
 ```
 
+A `key` is an Unreal FKey name on every engine, or a name the engine or an input action of the game has (Unity, Godot).
+One that is none of these is looked up without the spaces around it, in any case, and by other common names: Space,
+Ctrl, Control, Shift, Alt, Esc, Return, LMB, RMB, MMB and 0 to 9. Any other is answered 400 ("Unknown key <name>"); the
+brain lists the inputs a game refused, each once, in what a probe, a check or an episode gives.
+
+A `ui_act` set takes, by the element's kind: slider, `value` (a number); checkbox, `value` (true or false); text_input,
+`text` or `value`; combo, `option`, `text` or `value` (an item's text). The first one given in that order counts. With
+none of them, or one that can't be read, it is answered 400 and the element stays as it is.
+
 A Godot `ui_act` drag is made as the mouse makes one, every event going into the game's window: a move to the source's
 middle, a press, a move past the drag threshold, a move to the target's middle and a release there. The engine drops on
 the control under that point and tells the source whether the drop was taken. Source and target may each be in the
@@ -502,14 +511,17 @@ object by the source it already holds in memory or, loaded compiled, by the hash
 string argument (with "<what> is refused: the Cluewren addon's own scripts are out of rc's reach").
 
 A session's map is harness-chosen text too: a map is a level's name or a path inside the project as the engine names
-it; anything else is answered 404 without any file system or network call. In Unity, a ':' anywhere, a leading
-separator, or a ".", ".." or empty segment makes a map none of the project's; the command-line map (-CluewrenMap) is
-the user's own and is not restricted. In Godot, a map is a res:// or uid:// path, or a scene's file name without '/',
-'\', or ':'; a res:// map is a scene only when every segment after res:// is a plain name (no "." or "..", no empty
-segment, no '\' or ':'), and uid:// is turned into its res:// path through the engine's table first; an unknown map is
-answered 404. A running Godot game asked to restart without a map reopens the scene it started in, or the one playing
-when that had no file, and answers 403 for a path in the data folders, as for a map, and 404 for any other that is
-neither such a scene nor a user:// path of plain names.
+it; anything else is answered 404 without any file system or network call. Spaces around it don't count, and one that
+differs from a level only in case is that level when no other matches as well (a scene's file name in Godot takes the
+first scene of that name, .tscn before .scn). In Unity, a ':' anywhere, a leading separator, or a ".", ".." or empty
+segment makes a map none of the project's; the command-line map (-CluewrenMap) is the user's own and is not
+restricted. In Godot, a map is a res:// or uid:// path, a path inside the project (one with '/' or '\' that starts
+with neither and has no ':', read as the res:// path it names), or a scene's file name; a res:// map is a scene only
+when every segment after res:// is a plain name (no "." or "..", no empty segment, no '\' or ':'), and uid:// is
+turned into its res:// path through the engine's table first; an unknown map is answered 404. A running Godot game
+asked to restart without a map reopens the scene it started in, or the one playing when that had no file, and answers
+403 for a path in the data folders, as for a map, and 404 for any other that is neither such a scene nor a user://
+path of plain names.
 In Unreal, an allow-list is used: a map is taken only when its text is made of letters, digits, '_', '-',
 '/' and at most one '.' (an object part, or .umap on a short name) and it is found among the project's levels in the
 engine's asset registry (levels under /Game and the project's plugins); the engine is given the package name found

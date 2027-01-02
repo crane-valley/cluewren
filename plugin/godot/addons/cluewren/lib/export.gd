@@ -117,16 +117,19 @@ static func refused_scene(path: String) -> String:
 	return "%s is refused: nothing under res://.godot/ or res://.cluewren/ is opened as a scene" % path if data_path(path) else ""
 
 
-## A scene by res:// path or by its file name, with or without .tscn or .scn. A map comes from
-## harness code: any other path (a drive's, a share's, a device's, one with "." or ".." in it, which Godot keeps at the
-## start of a res:// path) is no scene, and nothing is asked about it.
-static func find_scene(name: String) -> String:
+## A scene by res:// path, by its path inside the project or by its file name, the last two with or without .tscn or
+## .scn. A map comes from harness code: any other path (a drive's, a share's, a device's, one with "." or ".." in it,
+## which Godot keeps at the start of a res:// path) is no scene, and nothing is asked about it.
+static func find_scene(given: String) -> String:
+	var name := given.strip_edges()
 	var res := name
 	if name.begins_with("uid://"):
 		var id := ResourceUID.text_to_id(name)
 		res = ResourceUID.get_id_path(id) if ResourceUID.has_id(id) else ""
-	if name.begins_with("res://") or name.begins_with("uid://"):
-		return res if plain_res(res) and not data_path(res) and in_pack(res) and ResourceLoader.exists(res) else ""
+	elif ("/" in name or "\\" in name) and not ":" in name and not name[0] in "/\\":
+		res = "res://" + name.replace("\\", "/")
+	if res != name or name.begins_with("res://"):
+		return _scene_at(res)
 	if "/" in name or "\\" in name or ":" in name:
 		return ""
 	var want := name.to_lower()
@@ -140,6 +143,21 @@ static func find_scene(name: String) -> String:
 		if not has_extension and binary == "" and file == want + ".scn":
 			binary = path
 	return binary
+
+
+static func _scene_at(res: String) -> String:
+	if not plain_res(res) or data_path(res):
+		return ""
+	var listed := scenes()
+	if not res in listed:
+		var want := res.to_lower()
+		var has_extension := want.get_extension() in SCENE_EXTENSIONS
+		var matches := listed.filter(func(path: String) -> bool:
+			var each := path.to_lower()
+			return each == want or (not has_extension and each.get_basename() == want))
+		if matches.size() == 1:
+			res = matches[0]
+	return res if in_pack(res) and ResourceLoader.exists(res) else ""
 
 
 static func plain_res(path: String) -> bool:

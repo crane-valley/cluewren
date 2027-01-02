@@ -130,6 +130,47 @@ namespace Cluewren.Tests
         }
 
         [UnityTest]
+        public IEnumerator ASetTakesTextOrValueAndWithoutEitherLeavesTheControlAlone()
+        {
+            yield return new EnterPlayMode();
+            var sent = new List<string>();
+            var client = new PlaytestClient(new Playing()) { TestWire = sent.Add };
+            var problems = new List<string>();
+            try
+            {
+                client.TestConnected(true);
+                var canvas = new GameObject("SetCanvas", typeof(Canvas), typeof(GraphicRaycaster));
+                canvas.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
+                var field = Element<InputField>(canvas.transform, "Field", -200).GetComponent<InputField>();
+                var toggle = Element<Toggle>(canvas.transform, "Toggle", 200).GetComponent<Toggle>();
+
+                string Set(string name, string key = null, object value = null)
+                {
+                    var args = new Dictionary<string, object> { ["id"] = "SetCanvas." + name, ["action"] = "set" };
+                    if (key != null) args[key] = value;
+                    Ops.Handle(client, 1, "ui_act", args);
+                    return Json.Str(Json.ParseObject(sent.Last()), "error");
+                }
+
+                foreach (var key in new[] { "text", "value" })
+                {
+                    field.text = "";
+                    var error = Set("Field", key, "Ann");
+                    if (field.text != "Ann") problems.Add($"{key} left '{field.text}': {error}");
+                }
+                if (Set("Toggle", "value", true) != "" || !toggle.isOn) problems.Add("the toggle is still off");
+                if (Set("Field") != "SetCanvas.Field takes text or value" || field.text != "Ann") problems.Add("the field has '" + field.text + "'");
+                if (Set("Toggle") != "SetCanvas.Toggle takes value, true or false" || !toggle.isOn) problems.Add("the toggle was flipped");
+            }
+            finally
+            {
+                client.Shutdown();
+            }
+            yield return new ExitPlayMode();
+            Assert.IsEmpty(problems, string.Join("; ", problems));
+        }
+
+        [UnityTest]
         public IEnumerator WhatCantBeDraggedOrTakeNoDropIsRefusedBeforeAnyInput()
         {
             yield return new EnterPlayMode();

@@ -83,6 +83,7 @@ public sealed class SandboxSession : IDisposable
     // characters of it.
     const int MaxLine = 4 << 20;
     const int MaxHeldItems = 512;
+    const int MaxRefused = 12;
     const long MaxHeldBytes = 16 << 20;
     // Task.WaitAsync takes no longer timeout.
     const double MaxCallSeconds = (uint.MaxValue - 1) / 1000.0;
@@ -118,6 +119,7 @@ public sealed class SandboxSession : IDisposable
     readonly Lock _gate = new();
     readonly Lock _ending = new();
     readonly Queue<(string Text, int Bytes)> _statuses = new();
+    readonly List<(string Name, string Why)> _refused = [];
     readonly Lock _logging = new();
     // Its own lock, not the one a failing session takes to kill the child: a recorder that is slow must not hold that up.
     readonly Lock _marking = new();
@@ -409,7 +411,8 @@ public sealed class SandboxSession : IDisposable
                 }
                 if (!Admit(line))
                     break;
-                _ = Serve(ServeRequest(rid, op, args, root.TryGetProperty("timeout", out var limit) ? limit : null), line);
+                var level = op == "session" && asked.TryGetProperty("map", out var map) ? map.GetString() : null;
+                _ = Serve(ServeRequest(rid, op, args, level, root.TryGetProperty("timeout", out var limit) ? limit : null), line);
                 return;
             }
             case "post":
@@ -417,12 +420,14 @@ public sealed class SandboxSession : IDisposable
                 var op = Text(root, "op");
                 if (!ChildOps.Allows(op, root.TryGetProperty("args", out var posted) ? posted : default, out var args))
                     break;
+                var name = op is "key" or "input" && (posted.TryGetProperty("key", out var key) || posted.TryGetProperty("action", out key))
+                    && key.ValueKind == JsonValueKind.String ? key.GetString()! : op;
                 var taken = true;
                 lock (_gate)
                     if (!_ended)
                     {
                         if (_link is BridgeLink bridge)
-                            taken = bridge.TryPost(op, args);
+                            taken = bridge.TryPost(op, args, why => Refused(name, why));
                         else
                             _link.Post(op, args);
                     }
@@ -463,6 +468,25 @@ public sealed class SandboxSession : IDisposable
                 break;
         }
         line.Dispose();
+    }
+
+    void Refused(string name, string why)
+    {
+        lock (_refused)
+            if (_refused.Count <= MaxRefused && !_refused.Any(one => one.Name == name))
+                _refused.Add((name, why));
+    }
+
+    public string RefusedInputs
+    {
+        get
+        {
+            lock (_refused)
+                return _refused.Count == 0 ? ""
+                    : "\nThe game refused these inputs: "
+                        + string.Join(", ", _refused.Take(MaxRefused).Select(one => $"{Fmt.Cut(one.Name, 60)} ({Fmt.Cut(one.Why, 200)})"))
+                        + (_refused.Count > MaxRefused ? " and more." : ".");
+        }
     }
 
     // The host's callback is arbitrary code (the CLI's writes to a console nobody may be reading): it never runs under the
@@ -512,7 +536,7 @@ public sealed class SandboxSession : IDisposable
         }
     }
 
-    async Task ServeRequest(long rid, string op, Action<Utf8JsonWriter> args, JsonElement? limit)
+    async Task ServeRequest(long rid, string op, Action<Utf8JsonWriter> args, string? level, JsonElement? limit)
     {
         try
         {
@@ -541,6 +565,8 @@ public sealed class SandboxSession : IDisposable
         catch (GameException e)
         {
             Restarted(op);
+            if (!string.IsNullOrEmpty(level) && e.Status == 404)
+                e = await LevelNames.ExplainAsync(_link, e, level, _closing.Token).ConfigureAwait(false);
             _out.Write((rid, e, Link: _link), static (json, s) =>
             {
                 json.WriteString("type", "res");

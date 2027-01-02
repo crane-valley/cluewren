@@ -80,40 +80,4 @@ public sealed partial class McpServer
         (input["required"] ??= new JsonArray()).AsArray().Add(field);
         return input;
     }
-
-    static string? ArgumentProblem(string tool, JsonObject args)
-    {
-        var input = ModernInputs[tool];
-        foreach (var field in input["required"]!.AsArray())
-            if (Text(field) is { } required && !args.ContainsKey(required))
-                return $"Pass {required} to {tool}.";
-        foreach (var (name, value) in args)
-        {
-            if (input["properties"]![name] is not JsonObject property)
-                return $"{tool} received an unexpected argument. Use only the listed arguments.";
-            if (!Matches(value, property))
-                return $"Invalid {name} for {tool}. Check the tool's input schema.";
-        }
-        return null;
-    }
-
-    static bool Matches(JsonNode? node, JsonObject property)
-    {
-        switch (Text(property["type"]))
-        {
-            case "string":
-                return Text(node) is { } text && text.Length >= ((int?)property["minLength"] ?? 0)
-                    && (property["enum"] is not JsonArray options || options.Any(option => Text(option) == text));
-            case "array":
-                return node is JsonArray items && items.All(item => Matches(item, property["items"]!.AsObject()));
-            case "boolean":
-                return node is JsonValue flag && flag.TryGetValue<bool>(out _);
-            case "number":
-            case "integer":
-                return node is JsonValue number && number.TryGetValue<double>(out var value) && double.IsFinite(value)
-                    && (Text(property["type"]) != "integer" || double.IsInteger(value));
-            default:
-                return false;
-        }
-    }
 }

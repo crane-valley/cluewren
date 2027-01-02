@@ -76,7 +76,8 @@ public sealed partial class PlaytestRun : IAsyncDisposable
     {
         (_link, _request, _host, _recorder, _project, _memory, RunFolder, RunId, _client) =
             (link, request, host, recorder, project, memory, runFolder, runId, client);
-        _playSeconds = request.Kind == "explore" ? (request.Minutes ?? double.Parse(DefaultExploreMinutes, CultureInfo.InvariantCulture)) * 60 : null;
+        _playSeconds = request.Kind == "explore"
+            ? (request.Minutes is > 0 ? request.Minutes.Value : double.Parse(DefaultExploreMinutes, CultureInfo.InvariantCulture)) * 60 : null;
         _budget = request.TimeLimitMinutes is > 0 ? request.TimeLimitMinutes.Value * 60 : DefaultBudget + (_playSeconds ?? 0);
     }
 
@@ -156,12 +157,20 @@ public sealed partial class PlaytestRun : IAsyncDisposable
         // Older Unreal plugins can leave an existing summary in place while checking or replacing the export.
         var summary = Path.Combine(ExportFolder(project.Path), "summary.txt");
         var previousSummary = link.Engine == Unreal.Id && File.Exists(summary) ? File.GetLastWriteTimeUtc(summary) : (DateTime?)null;
-        var start = await game.Request("session", json =>
+        GameValue start;
+        try
         {
-            json.WriteString("action", "start");
-            if (!string.IsNullOrEmpty(level))
-                json.WriteString("map", level);
-        }, 120, ct).ConfigureAwait(false);
+            start = await game.Request("session", json =>
+            {
+                json.WriteString("action", "start");
+                if (!string.IsNullOrEmpty(level))
+                    json.WriteString("map", level);
+            }, 120, ct).ConfigureAwait(false);
+        }
+        catch (GameException e) when (e.Status == 404 && !string.IsNullOrEmpty(level))
+        {
+            throw await LevelNames.ExplainAsync(link, e, level, ct).ConfigureAwait(false);
+        }
         await ConfirmProjectAsync(game, project, ct).ConfigureAwait(false);
         return (project.Path, start["export_state"].Text, previousSummary);
     }
@@ -750,7 +759,8 @@ public sealed partial class PlaytestRun : IAsyncDisposable
             case "snapshot":
                 return ToolResult.Say(await _host.SnapshotAsync(ct).ConfigureAwait(false));
             case "restart_level":
-                return ToolResult.Say(await _host.RestartLevelAsync(Text(args, "level"), ct).ConfigureAwait(false));
+                return ToolResult.Say(await _host.RestartLevelAsync(Text(args, "level") is { Length: > 0 } level ? level : null, ct)
+                    .ConfigureAwait(false));
             case "frames":
                 return Frames(Number(args, "episode"), Number(args, "start"), Number(args, "end"), Number(args, "count"));
             case "report":
@@ -772,11 +782,16 @@ public sealed partial class PlaytestRun : IAsyncDisposable
 
     async Task<string> RunHarnessAsync(double seconds, bool restart, double? fps, CancellationToken ct)
     {
+        var note = "";
         if (PlayLeft() is { } left)
         {
-            if (left < 5)
+            if (left < HarnessHost.MinEpisode)
                 return $"No episode: the exploration's {_playSeconds!.Value / 60:0} minutes of play are used up. Call report now with what the episodes so far showed.";
-            seconds = Math.Min(seconds, left);
+            if (left < Math.Min(seconds, HarnessHost.MaxEpisode))
+            {
+                note = HarnessHost.LengthNote(left, seconds, "what is left of the exploration's play time");
+                seconds = left;
+            }
         }
         var started = DateTimeOffset.UtcNow;
         if (fps is > 0)
@@ -784,9 +799,10 @@ public sealed partial class PlaytestRun : IAsyncDisposable
         try
         {
             var result = await _host.RunHarnessAsync(seconds, restart, fps, ct).ConfigureAwait(false);
-            if (result.Played)
-                _playStarted ??= started;
-            return result.Text;
+            if (!result.Played)
+                return result.Text;
+            _playStarted ??= started;
+            return note + result.Text;
         }
         finally
         {

@@ -192,10 +192,18 @@ public sealed class FrameRecorder : IEpisodeRecorder, IAsyncDisposable
                 return new FramePick($"No frames of {label}. The game sent invalid or oversized pictures during this episode.", []);
             return new FramePick($"No frames of {label}: the game wasn't filmed while it played ({Missing ?? "no picture came: was its window minimized or hidden?"}).", []);
         }
+        var note = count > MaxFrames ? $"Asked for {count} frames: {MaxFrames} is the most at once. " : "";
         if (start is not null || end is not null)
         {
             var (low, high) = (start ?? double.MinValue, end ?? double.MaxValue);
             var shown = frames.Where(frame => frame.T >= low && frame.T <= high).ToArray();
+            var (before, after) = (frames.Where(frame => frame.T < low).ToArray(), frames.Where(frame => frame.T > high).ToArray());
+            if (shown.Length == 0 && low <= high && before.Length > 0 && after.Length > 0)
+            {
+                shown = [before.MaxBy(frame => frame.T), after.MinBy(frame => frame.T)];
+                note = string.Create(CultureInfo.InvariantCulture,
+                    $"No frame shows game times {start} to {end} s: these are the nearest before and after. ");
+            }
             if (shown.Length == 0)
             {
                 var times = frames.Where(frame => frame.T is not null).Select(frame => frame.T!.Value).ToArray();
@@ -206,11 +214,13 @@ public sealed class FrameRecorder : IEpisodeRecorder, IAsyncDisposable
             frames = shown;
         }
         var chosen = Spread(frames, Math.Clamp(count ?? DefaultFrames, 1, MaxFrames));
-        var wanted = chosen.Length;
+        var (whole, wanted) = (chosen.Length, chosen.Length);
         while (wanted > 1 && chosen.Sum(frame => Base64.GetMaxEncodedToUtf8Length(frame.Jpeg.Length)) > MaxEncodedImageBytes)
             chosen = Spread(frames, --wanted);
+        if (chosen.Length < whole)
+            note += $"{whole - chosen.Length} fewer {(whole - chosen.Length == 1 ? "frame" : "frames")} than asked for: more don't fit in one answer. ";
         var at = string.Join(", ", chosen.Select(frame => frame.T is { } t ? t.ToString("F2", CultureInfo.InvariantCulture) : "?"));
-        return new FramePick($"{chosen.Length} frames of {frames.Length} ({label}), in order, at game times {at} s:",
+        return new FramePick($"{note}{chosen.Length} frames of {frames.Length} ({label}), in order, at game times {at} s:",
             chosen.Select(frame => frame.Jpeg).ToArray());
     }
 

@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Cluewren.Bridge;
 using Cluewren.Decisions;
+using Cluewren.Kit;
 using Cluewren.Mcp;
 using Cluewren.Sandbox;
 
@@ -17,6 +18,7 @@ sealed class FakeEditor : IAsyncDisposable
     readonly FakePlugin _plugin;
     readonly BridgeLink? _link;
     readonly Func<string?, string?>? _exportState;
+    readonly Func<string, JsonNode?, JsonObject?>? _respond;
     readonly CancellationTokenSource _closing = new();
     readonly ConcurrentDictionary<string, TaskCompletionSource> _seen = new();
     readonly Task _answering;
@@ -33,9 +35,9 @@ sealed class FakeEditor : IAsyncDisposable
     public BridgeLink Link => _link ?? throw new InvalidOperationException("the brain this editor connected to is not the test's");
 
     FakeEditor(BridgeServer? server, FakePlugin plugin, BridgeLink? link, string project, Func<string?, string?>? exportState = null,
-        Task? gate = null)
+        Task? gate = null, Func<string, JsonNode?, JsonObject?>? respond = null)
     {
-        (_server, _plugin, _link, Project) = (server, plugin, link, project);
+        (_server, _plugin, _link, Project, _respond) = (server, plugin, link, project, respond);
         _gate = gate ?? Task.CompletedTask;
         _exportState = exportState;
         _answering = AnswerAsync();
@@ -53,7 +55,7 @@ sealed class FakeEditor : IAsyncDisposable
     }
 
     public static async Task<FakeEditor> StartAsync(Action<string>? prepare = null, bool exported = true, string engine = "unity",
-        Func<string?, string?>? exportState = null, string host = "editor")
+        Func<string?, string?>? exportState = null, string host = "editor", Func<string, JsonNode?, JsonObject?>? respond = null)
     {
         var project = Directory.CreateTempSubdirectory("cluewren-project").FullName;
         if (exported)
@@ -62,12 +64,12 @@ sealed class FakeEditor : IAsyncDisposable
         var server = await BridgeServer.StartAsync(Secret, ProjectScope.Related(project));
         var plugin = await FakePlugin.ConnectAsync(server.Url, Secret, project, engine: engine, host: host);
         var link = await server.NextLinkAsync();
-        return new FakeEditor(server, plugin, link, project, exportState);
+        return new FakeEditor(server, plugin, link, project, exportState, respond: respond);
     }
 
     // The advert's pid is the test process's: the brain takes only an advert whose process is running.
     public static async Task<FakeEditor> InvitedAsync(string rendezvous, string project, string engine = "unity",
-        string host = "editor", Task? gate = null)
+        string host = "editor", Task? gate = null, Func<string, JsonNode?, JsonObject?>? respond = null)
     {
         var id = Guid.NewGuid().ToString("N");
         Advert.Write(rendezvous, Environment.ProcessId, project, engine, id, host: host);
@@ -81,7 +83,7 @@ sealed class FakeEditor : IAsyncDisposable
         }
         var plugin = await FakePlugin.ConnectAsync(invite.Url, Convert.FromBase64String(invite.Secret), project, engine: engine, host: host);
         Export(project);
-        return new FakeEditor(null, plugin, null, project, gate: gate);
+        return new FakeEditor(null, plugin, null, project, gate: gate, respond: respond);
     }
 
     async Task AnswerAsync()
@@ -106,10 +108,9 @@ sealed class FakeEditor : IAsyncDisposable
                 var action = op == "session" ? frame["args"]?["action"]?.GetValue<string>() : null;
                 if (action is not null && _exportState?.Invoke(action) is { } state)
                     result["export_state"] = state;
-                await _plugin.SendAsync(new JsonObject
-                {
-                    ["type"] = "response", ["id"] = frame["id"]!.GetValue<long>(), ["ok"] = true, ["result"] = result, ["t"] = 1.0,
-                });
+                var answer = _respond?.Invoke(op, frame["args"]) ?? new JsonObject { ["ok"] = true, ["result"] = result };
+                (answer["type"], answer["id"], answer["t"]) = ("response", frame["id"]!.GetValue<long>(), 1.0);
+                await _plugin.SendAsync(answer);
                 _seen.GetOrAdd(op, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
                 if (action is not null)
                     _seen.GetOrAdd($"{op}:{action}", _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
@@ -301,6 +302,106 @@ public class PlaytestRunTests
         await using var editor = await FakeEditor.StartAsync();
         await using var run = await OpenAsync(editor, new RunRequest("Look for bugs", "explore", TimeLimitMinutes: 0.000001));
         Assert.Contains("Time is nearly up", run.Clock());
+    }
+
+    [Test]
+    [Arguments(0.0)]
+    [Arguments(-5.0)]
+    public async Task An_exploration_of_no_minutes_gets_the_default_ones(double minutes)
+    {
+        await using var editor = await FakeEditor.StartAsync();
+        await using var run = await OpenAsync(editor, new RunRequest("Look for bugs", "explore", minutes));
+        Assert.Contains("of 10 min used", run.Clock());
+        Assert.Contains("harness.cs doesn't exist yet", (await run.CallAsync("run_harness", new JsonObject { ["seconds"] = 30.0 })).Text);
+    }
+
+    const string Still = """
+        class Still : Harness
+        {
+            public override string Goal => "stand";
+            public override Task<Obs> Observe(Game game) => Task.FromResult(new Obs());
+            public override List<Option> Options(Obs obs) =>
+            [
+                new("jump", "Jump", (g, o) => { g.Press("Jmp"); return Wait(g, 0.2); }),
+                new("wait", "Stand still", (g, o) => Wait(g, 0.2)),
+            ];
+            public override Status Status(Obs obs) => new();
+        }
+        """;
+
+    [Test]
+    public async Task An_episode_cut_to_the_play_time_left_says_so()
+    {
+        await using var editor = await FakeEditor.StartAsync();
+        await using var run = await OpenAsync(editor, new RunRequest("Look for bugs", "explore", Minutes: 0.1));
+        await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "harness.cs"), Still);
+        var played = await run.CallAsync("run_harness", new JsonObject { ["seconds"] = 60.0, ["restart"] = false });
+        Assert.Contains("Episode 1", played.Text);
+        Assert.Contains("seconds: 6, not 60", played.Text);
+    }
+
+    static JsonObject? RefuseJmp(string op, JsonNode? args) =>
+        op == "key" && args?["key"]?.GetValue<string>() == "Jmp"
+            ? new JsonObject { ["ok"] = false, ["status"] = 400, ["error"] = "Unknown key Jmp" }
+            : null;
+
+    [Test]
+    [Arguments("probe")]
+    [Arguments("check_harness")]
+    [Arguments("run_harness")]
+    public async Task An_input_the_game_refuses_is_reported_once(string tool)
+    {
+        await using var editor = await FakeEditor.StartAsync(respond: RefuseJmp);
+        await using var run = await OpenAsync(editor, new RunRequest("Jump", "goal"));
+        await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "harness.cs"),
+            Still.Replace("g.Press(\"Jmp\");", "g.Press(\"Jmp\"); g.Press(\"Jmp\");", StringComparison.Ordinal)
+                .Replace("public override Status Status", "public override Task Setup(Game game) { game.Press(\"Jmp\"); return Task.CompletedTask; }\n    public override Status Status", StringComparison.Ordinal));
+        var answer = await run.CallAsync(tool, tool switch
+        {
+            "probe" => new JsonObject { ["code"] = "game.Press(\"Jmp\"); game.Press(\"W\"); game.Press(\"Jmp\"); return \"pressed\";" },
+            "check_harness" => new JsonObject { ["seconds"] = 2.0, ["restart"] = false },
+            _ => new JsonObject { ["seconds"] = 5.0, ["restart"] = false },
+        });
+        Assert.Contains("The game refused these inputs: Jmp (Unknown key Jmp).", answer.Text);
+        Assert.Equal(1, answer.Text.Split("Unknown key Jmp").Length - 1);
+    }
+
+    static readonly string[] Levels = ["Assets/Scenes/Main.unity", "Assets/Scenes/Harbor.unity", "Assets/Scenes/HarborNight.unity"];
+
+    static Func<string, JsonNode?, JsonObject?> Knows(params string[] levels) => (op, args) => op switch
+    {
+        "levels" => new JsonObject
+        {
+            ["ok"] = true, ["result"] = new JsonObject { ["levels"] = new JsonArray([.. levels.Select(level => (JsonNode)level)]) },
+        },
+        "session" when args?["map"]?.GetValue<string>() is { } map && !levels.Contains(map) =>
+            new JsonObject { ["ok"] = false, ["status"] = 404, ["error"] = $"No scene {map} in the project" },
+        _ => null,
+    };
+
+    [Test]
+    public async Task A_level_the_project_does_not_have_is_answered_with_the_closest_ones()
+    {
+        await using var editor = await FakeEditor.StartAsync(respond: Knows(Levels));
+        var refused = await Assert.ThrowsAsync<GameException>(() => OpenAsync(editor, new RunRequest("Look", "goal", Level: "Harbour")));
+        Assert.Equal("session: No scene Harbour in the project. Closest: Assets/Scenes/Harbor.unity.", refused.Message);
+        await using var run = await OpenAsync(editor, new RunRequest("Look", "goal"));
+        Assert.Contains("No scene Mian in the project. Closest: Assets/Scenes/Main.unity.",
+            (await run.CallAsync("restart_level", new JsonObject { ["level"] = "Mian" })).Text);
+        Assert.Contains($"No scene Zoo in the project. The project's levels: {string.Join(", ", Levels)}.",
+            (await run.CallAsync("restart_level", new JsonObject { ["level"] = "Zoo" })).Text);
+        Assert.Contains("No scene Mian in the project. Closest: Assets/Scenes/Main.unity.",
+            (await run.CallAsync("probe", new JsonObject { ["code"] = "await game.Restart(\"Mian\");" })).Text);
+    }
+
+    [Test]
+    public async Task A_long_list_of_levels_is_cut_short()
+    {
+        await using var editor = await FakeEditor.StartAsync(respond: Knows([.. Enumerable.Range(1, 60).Select(n => $"Assets/Stage{n:00}.unity")]));
+        await using var run = await OpenAsync(editor, new RunRequest("Look", "goal"));
+        var refused = (await run.CallAsync("restart_level", new JsonObject { ["level"] = "Harbor" })).Text;
+        Assert.Contains("Assets/Stage12.unity (and 48 more).", refused);
+        Assert.DoesNotContainSubstring("Stage13", refused);
     }
 
     [Test]

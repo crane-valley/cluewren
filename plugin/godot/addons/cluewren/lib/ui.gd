@@ -495,19 +495,9 @@ func act(args: Dictionary) -> Array:
 	match action:
 		"click":
 			if c is OptionButton:
-				var option = args.get("option", null)
-				var idx := -1
-				if option == null:
-					idx = (c.selected + 1) % maxi(c.item_count, 1)
-				else:
-					for i in c.item_count:
-						if c.get_item_text(i) == str(option):
-							idx = i
-					if idx < 0:
-						return [false, "%s has no option %s" % [id, str(option)]]
-				c.select(idx)
-				c.item_selected.emit(idx)
-				return [true, {"via": "select"}]
+				if args.get("option") != null:
+					return _choose(c, id, str(args.option))
+				return _select(c, (c.selected + 1) % maxi(c.item_count, 1))
 			if c is BaseButton:
 				var state := {"pressed": false, "toggled": false}
 				var on_pressed := func(): state.pressed = true
@@ -537,25 +527,32 @@ func act(args: Dictionary) -> Array:
 			return [true, {"via": "mouse"}]
 		"set":
 			if c is Range:
-				var value = args.get("value", c.value)
-				if typeof(value) != TYPE_INT and typeof(value) != TYPE_FLOAT:
-					return [false, "%s takes a number" % id]
-				c.value = float(value)
+				var value := str(args.get("value"))
+				if not value.is_valid_float():
+					return [false, "%s takes value, a number" % id]
+				c.value = value.to_float()
 				return [true, {}]
-			if c is LineEdit:
-				var text := str(args.get("text", args.get("value", "")))
+			if c is LineEdit or c is TextEdit:
+				var text = _given(args, ["text", "value"])
+				if text == null:
+					return [false, "%s takes text or value" % id]
 				c.text = text
-				c.text_changed.emit(text)
-				c.text_submitted.emit(text)
+				if c is LineEdit:
+					c.text_changed.emit(text)
+					c.text_submitted.emit(text)
+				else:
+					c.text_changed.emit()
 				return [true, {}]
-			if c is TextEdit:
-				c.text = str(args.get("text", args.get("value", "")))
-				c.text_changed.emit()
-				return [true, {}]
+			if c is OptionButton:
+				var option = _given(args, ["option", "text", "value"])
+				if option == null:
+					return [false, "%s takes option, text or value" % id]
+				return _choose(c, id, option)
 			if c is BaseButton and c.toggle_mode:
-				var on = args.get("value", true)
-				if typeof(on) != TYPE_BOOL:
-					return [false, "%s takes true or false" % id]
+				var given := str(_given(args, ["value"])).to_lower()
+				if not given in ["true", "false", "1", "0"]:
+					return [false, "%s takes value, true or false" % id]
+				var on := given in ["true", "1"]
 				if c.button_pressed != on:
 					c.button_pressed = on
 				return [true, {}]
@@ -566,3 +563,25 @@ func act(args: Dictionary) -> Array:
 				return [false, "no element %s on screen to drop on" % str(args.get("to", ""))]
 			return _drag(c, to, id, str(args.get("to", "")))
 	return [false, "unknown action %s" % action]
+
+
+func _choose(c: OptionButton, id: String, option: String) -> Array:
+	for i in range(c.item_count - 1, -1, -1):
+		if c.get_item_text(i) == option:
+			return _select(c, i)
+	return [false, "%s has no option %s" % [id, option]]
+
+
+func _select(c: OptionButton, index: int) -> Array:
+	c.select(index)
+	c.item_selected.emit(index)
+	return [true, {"via": "select"}]
+
+
+# JSON's reader gives 5 as 5.0, and a field is to get "5".
+static func _given(args: Dictionary, names: Array):
+	for name in names:
+		var value = args.get(name)
+		if value != null:
+			return str(int(value)) if typeof(value) == TYPE_FLOAT and value == floorf(value) and absf(value) < 1e15 else str(value)
+	return null

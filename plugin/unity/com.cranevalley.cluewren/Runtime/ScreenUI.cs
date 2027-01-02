@@ -293,6 +293,10 @@ namespace Cluewren
             var e = last.FirstOrDefault(x => x.Id == id);
             if (e == null) return $"no element {id} on screen";
             if (!e.Enabled) return $"{id} is disabled";
+            var text = Given(args, "text", "value");
+            var option = Given(args, "option", "text", "value");
+            var number = double.IsNaN(Json.Num(args, "value", double.NaN)) ? (float?)null : (float)Json.Num(args, "value", 0);
+            var on = Flag(Json.Str(args, "value"));
 #if CLUEWREN_UGUI
             if (e.Target is Selectable s)
             {
@@ -319,18 +323,22 @@ namespace Cluewren
                         switch (s)
                         {
                             case Slider sl:
-                                sl.value = (float)Json.Num(args, "value", sl.value);
+                                if (number == null) return TakesNumber(id);
+                                sl.value = number.Value;
                                 return "";
                             case Scrollbar sb:
-                                sb.value = (float)Json.Num(args, "value", sb.value);
+                                if (number == null) return TakesNumber(id);
+                                sb.value = number.Value;
                                 return "";
                             case Toggle t:
-                                t.isOn = Json.Bool(args, "value", !t.isOn);
+                                if (on == null) return TakesFlag(id);
+                                t.isOn = on.Value;
                                 return "";
                             case Dropdown d:
-                                return SetDropdown(id, Json.Str(args, "option", Json.Str(args, "text")), d.options.Select(o => o.text).ToList(), i => d.value = i);
+                                return SetDropdown(id, option, d.options.Select(o => o.text).ToList(), i => d.value = i);
                             case InputField f:
-                                f.text = Json.Str(args, "text");
+                                if (text == null) return TakesText(id);
+                                f.text = text;
                                 f.onEndEdit.Invoke(f.text);
                                 f.onSubmit?.Invoke(f.text);
                                 return "";
@@ -338,13 +346,14 @@ namespace Cluewren
 #if CLUEWREN_TMP
                         if (s is TMP_InputField tf)
                         {
-                            tf.text = Json.Str(args, "text");
+                            if (text == null) return TakesText(id);
+                            tf.text = text;
                             tf.onEndEdit.Invoke(tf.text);
                             tf.onSubmit.Invoke(tf.text);
                             return "";
                         }
                         if (s is TMP_Dropdown tdd)
-                            return SetDropdown(id, Json.Str(args, "option", Json.Str(args, "text")), tdd.options.Select(o => o.text).ToList(), i => tdd.value = i);
+                            return SetDropdown(id, option, tdd.options.Select(o => o.text).ToList(), i => tdd.value = i);
 #endif
                         return $"{id} takes no value";
                     case "drag":
@@ -372,10 +381,7 @@ namespace Cluewren
                         }
                         if (ve is UIE.DropdownField df && Json.Has(args, "option"))
                         {
-                            var option = Json.Str(args, "option");
-                            if (!df.choices.Contains(option)) return $"{id} has no option {option}";
-                            df.value = option;
-                            return "";
+                            return SetDropdown(id, option, df.choices, i => df.value = df.choices[i]);
                         }
                         using (var submit = UIE.NavigationSubmitEvent.GetPooled())
                         {
@@ -391,15 +397,24 @@ namespace Cluewren
                     case "set":
                         switch (ve)
                         {
-                            case UIE.Slider sl: sl.value = (float)Json.Num(args, "value", sl.value); return "";
-                            case UIE.SliderInt si: si.value = (int)Json.Num(args, "value", si.value); return "";
-                            case UIE.Toggle tg: tg.value = Json.Bool(args, "value", !tg.value); return "";
-                            case UIE.TextField tf: tf.value = Json.Str(args, "text"); return "";
-                            case UIE.DropdownField d:
-                                var opt = Json.Str(args, "option", Json.Str(args, "text"));
-                                if (!d.choices.Contains(opt)) return $"{id} has no option {opt}";
-                                d.value = opt;
+                            case UIE.Slider sl:
+                                if (number == null) return TakesNumber(id);
+                                sl.value = number.Value;
                                 return "";
+                            case UIE.SliderInt si:
+                                if (number == null) return TakesNumber(id);
+                                si.value = (int)number.Value;
+                                return "";
+                            case UIE.Toggle tg:
+                                if (on == null) return TakesFlag(id);
+                                tg.value = on.Value;
+                                return "";
+                            case UIE.TextField tf:
+                                if (text == null) return TakesText(id);
+                                tf.value = text;
+                                return "";
+                            case UIE.DropdownField d:
+                                return SetDropdown(id, option, d.choices, i => d.value = d.choices[i]);
                         }
                         return $"{id} takes no value";
                 }
@@ -409,8 +424,28 @@ namespace Cluewren
             return $"no element {id} on screen";
         }
 
+        static string Given(Dictionary<string, object> args, params string[] keys)
+        {
+            foreach (var key in keys)
+                if (Json.Has(args, key)) return Json.Str(args, key);
+            return null;
+        }
+
+        static bool? Flag(string value)
+        {
+            if (bool.TryParse(value, out var on)) return on;
+            return value == "1" ? true : value == "0" ? false : (bool?)null;
+        }
+
+        static string TakesNumber(string id) => $"{id} takes value, a number";
+
+        static string TakesFlag(string id) => $"{id} takes value, true or false";
+
+        static string TakesText(string id) => $"{id} takes text or value";
+
         static string SetDropdown(string id, string option, List<string> options, Action<int> set)
         {
+            if (option == null) return $"{id} takes option, text or value";
             var i = options.FindIndex(o => o == option);
             if (i < 0) i = options.FindIndex(o => string.Equals(o, option, StringComparison.OrdinalIgnoreCase));
             if (i < 0) return $"{id} has no option {option} (it has: {string.Join(", ", options.Take(20))})";

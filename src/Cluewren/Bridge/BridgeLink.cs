@@ -18,6 +18,7 @@ public sealed class BridgeLink : IGameLink
     const long MaxReplayBytes = 32 * 1024 * 1024;
 
     readonly ConcurrentDictionary<long, TaskCompletionSource<JsonDocument>> _pending = new();
+    readonly ConcurrentDictionary<long, Action<string>> _posted = new();
     readonly Channel<(long Id, byte[] Frame)> _outgoing =
         Channel.CreateUnbounded<(long, byte[])>(new UnboundedChannelOptions { SingleReader = true });
     // Frames and other messages nobody takes (a recording the harness child started under `cluewren run`) must not pile up.
@@ -127,9 +128,9 @@ public sealed class BridgeLink : IGameLink
             }
             var status = frame.TryGetProperty("status", out var s) && s.ValueKind == JsonValueKind.Number &&
                 s.TryGetInt32(out var code) ? code : 400;
-            var error = frame.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
+            var error = ErrorOf(frame);
             document.Dispose();
-            throw new GameException(status, error ?? "error");
+            throw new GameException(status, error);
         }
         catch (TimeoutException)
         {
@@ -144,9 +145,13 @@ public sealed class BridgeLink : IGameLink
         }
     }
 
+    static string ErrorOf(JsonElement frame) =>
+        frame.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String ? error.GetString()! : "error";
+
     const string Stalled = "the game isn't reading what it is sent";
 
-    long? Enqueue(string op, Action<Utf8JsonWriter>? args, TaskCompletionSource<JsonDocument>? answer, bool within)
+    long? Enqueue(string op, Action<Utf8JsonWriter>? args, TaskCompletionSource<JsonDocument>? answer, bool within,
+        Action<string>? refused = null)
     {
         // Written before the lock: the caller's writer may itself ask the link for something.
         var written = EncodeArgs(args);
@@ -160,9 +165,12 @@ public sealed class BridgeLink : IGameLink
                 return null;
             if (answer is not null)
                 _pending[id] = answer;
+            if (refused is not null)
+                _posted[id] = refused;
             if (!_outgoing.Writer.TryWrite((id, frame)))
             {
                 _pending.TryRemove(id, out _);
+                _posted.TryRemove(id, out _);
                 return null;
             }
             _nextId = id;
@@ -204,7 +212,8 @@ public sealed class BridgeLink : IGameLink
 
     public void Post(string op, Action<Utf8JsonWriter>? args = null) => Enqueue(op, args, null, false);
 
-    public bool TryPost(string op, Action<Utf8JsonWriter>? args = null) => Enqueue(op, args, null, true) is not null;
+    public bool TryPost(string op, Action<Utf8JsonWriter>? args = null, Action<string>? refused = null) =>
+        Enqueue(op, args, null, true, refused) is not null;
 
     static byte[] EncodeArgs(Action<Utf8JsonWriter>? args)
     {
@@ -360,6 +369,9 @@ public sealed class BridgeLink : IGameLink
                 throw new JsonException("Response outside the sent request range.");
             // The receive loop alone records replies, including ones that outlive their caller.
             _answeredThrough = Math.Max(_answeredThrough, rid);
+            if (_posted.TryRemove(rid, out var refused)
+                && !(root.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True))
+                refused(ErrorOf(root));
             if (!_pending.TryRemove(rid, out var waiting) || !waiting.TrySetResult(frame))
                 frame.Dispose();
             return;
