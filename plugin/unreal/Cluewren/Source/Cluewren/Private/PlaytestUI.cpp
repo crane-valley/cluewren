@@ -57,6 +57,7 @@ namespace
 		TWeakPtr<SWidget> Slate;
 		TWeakPtr<SObjectWidget> Handler;  // the nearest user widget that takes mouse and drag events
 		TWeakObjectPtr<UButton> Button;   // a user widget's own single button (e.g. an inventory slot's): clicks go to it
+		bool bButtonEnabled = false;
 	};
 
 	TArray<FElement> Last;
@@ -145,7 +146,7 @@ namespace
 		}
 
 		void Add(const TSharedRef<SWidget>& Slate, UWidget* Widget, const FString& Kind, const FString& Owner,
-			const TSharedPtr<SObjectWidget>& Handler)
+			const TSharedPtr<SObjectWidget>& Handler, bool bReached)
 		{
 			FElement E;
 			E.Kind = Kind;
@@ -159,7 +160,7 @@ namespace
 				Found.Add(FString::Printf(TEXT("[%s]"), *Icon));
 			}
 			E.Label = FString::Join(Found, TEXT(" / "));
-			E.bEnabled = Slate->IsEnabled() && (!Widget || Widget->GetIsEnabled());
+			E.bEnabled = bReached && (!Widget || Widget->GetIsEnabled());
 			E.Widget = Widget;
 			E.Slate = Slate;
 			E.Handler = Handler;
@@ -169,7 +170,7 @@ namespace
 		/** A button directly inside a user widget that is itself an element (e.g. an inventory slot) is that
 		 *  element's button rather than an element of its own: one entry per slot, clicked through its button,
 		 *  right-clicked and dragged through the widget. */
-		bool Merge(UWidget* W, const FString& Owner, const TSharedPtr<SObjectWidget>& Handler)
+		bool Merge(UWidget* W, const FString& Owner, const TSharedPtr<SObjectWidget>& Handler, bool bReached)
 		{
 			UButton* Button = Cast<UButton>(W);
 			if (!Button || !Handler.IsValid())
@@ -186,18 +187,21 @@ namespace
 						return false;
 					}
 					E.Button = Button;
+					E.bButtonEnabled = bReached && Button->GetIsEnabled();
 					return true;
 				}
 			}
 			return false;
 		}
 
-		void Walk(const TSharedRef<SWidget>& Widget, const FString& Owner, const TSharedPtr<SObjectWidget>& Handler, int32 Depth)
+		void Walk(const TSharedRef<SWidget>& Widget, const FString& Owner, const TSharedPtr<SObjectWidget>& Handler, bool bReached,
+			int32 Depth)
 		{
 			if (Depth > 96 || !Widget->GetVisibility().IsVisible() || Widget->GetRenderOpacity() <= 0.f)
 			{
 				return;
 			}
+			bReached = bReached && Widget->IsEnabled() && Widget->GetVisibility().AreChildrenHitTestVisible();
 			static const FName ObjectWidgetType(TEXT("SObjectWidget"));
 			FString NextOwner = Owner;
 			TSharedPtr<SObjectWidget> NextHandler = Handler;
@@ -208,7 +212,7 @@ namespace
 				{
 					if (HandlesInput(User))
 					{
-						Add(Widget, User, TEXT("widget"), Owner, Object);
+						Add(Widget, User, TEXT("widget"), Owner, Object, bReached);
 						NextHandler = Object;
 					}
 					NextOwner = ShortName(User);
@@ -223,20 +227,20 @@ namespace
 					W->IsA<UComboBoxString>() ? TEXT("combo") :
 					W->IsA<USlider>() ? TEXT("slider") :
 					(W->IsA<UEditableTextBox>() || W->IsA<UEditableText>()) ? TEXT("text_input") : nullptr;
-				if (Kind && Merge(W, Owner, Handler))
+				if (Kind && Merge(W, Owner, Handler, bReached))
 				{
 					Kind = nullptr;  // the button is its user widget's own: clicking the widget clicks it
 				}
 				if (Kind)
 				{
-					Add(Widget, W, Kind, Owner, Handler);
+					Add(Widget, W, Kind, Owner, Handler, bReached);
 				}
 			}
 			if (FChildren* Children = Widget->GetChildren())
 			{
 				for (int32 i = 0; i < Children->Num(); ++i)
 				{
-					Walk(Children->GetChildAt(i), NextOwner, NextHandler, Depth + 1);
+					Walk(Children->GetChildAt(i), NextOwner, NextHandler, bReached, Depth + 1);
 				}
 			}
 		}
@@ -678,7 +682,7 @@ TArray<TSharedPtr<FJsonValue>> List(UWorld* World)
 			}
 		});
 	}
-	Lister.Walk(Root.ToSharedRef(), FString(), nullptr, 0);
+	Lister.Walk(Root.ToSharedRef(), FString(), nullptr, true, 0);
 	Last = Lister.Out;
 	for (const FElement& E : Last)
 	{
@@ -713,7 +717,7 @@ TArray<TSharedPtr<FJsonValue>> List(UWorld* World)
 	return Out;
 }
 
-FString Act(UWorld* World, const TSharedPtr<FJsonObject>& Args)
+FString Act(UWorld* World, const TSharedPtr<FJsonObject>& Args, FJsonObject* Answer)
 {
 	FString Id, Action = TEXT("click");
 	Args->TryGetStringField(TEXT("id"), Id);
@@ -731,7 +735,7 @@ FString Act(UWorld* World, const TSharedPtr<FJsonObject>& Args)
 	UWidget* W = E.Widget.Get();
 	if (Action == TEXT("click"))
 	{
-		UButton* Own = E.Button.Get();
+		UButton* Own = E.bButtonEnabled ? E.Button.Get() : nullptr;
 		if (UButton* Button = Own ? Own : Cast<UButton>(W))
 		{
 			// As a real click: pressed, released, clicked
@@ -756,9 +760,16 @@ FString Act(UWorld* World, const TSharedPtr<FJsonObject>& Args)
 		else if (UComboBoxString* Combo = Cast<UComboBoxString>(W))
 		{
 			FString Option;
-			if (!Args->TryGetStringField(TEXT("option"), Option) && Combo->GetOptionCount() > 0)
+			if (!Args->TryGetStringField(TEXT("option"), Option))
 			{
-				Option = Combo->GetOptionAtIndex((Combo->GetSelectedIndex() + 1) % Combo->GetOptionCount());
+				if (Combo->GetOptionCount() > 0)
+				{
+					Option = Combo->GetOptionAtIndex((Combo->GetSelectedIndex() + 1) % Combo->GetOptionCount());
+				}
+			}
+			else if (Combo->FindOptionIndex(Option) == INDEX_NONE)
+			{
+				return FString::Printf(TEXT("%s has no option %s"), *Id, *Option);
 			}
 			Combo->SetSelectedOption(Option);
 		}
@@ -801,9 +812,16 @@ FString Act(UWorld* World, const TSharedPtr<FJsonObject>& Args)
 			{
 				return FString::Printf(TEXT("%s takes value, a number"), *Id);
 			}
-			const float Value = (float)Number;
+			const float Asked = (float)Number;
+			const float Value = FMath::Clamp(Asked, Slider->GetMinValue(), Slider->GetMaxValue());
 			Slider->SetValue(Value);
-			Slider->OnValueChanged.Broadcast(Value);
+			if (Answer && Value != Asked)
+			{
+				Answer->SetField(TEXT("value"), PlaytestJson::Number(Value, true));
+				Answer->SetStringField(TEXT("note"), FString::Printf(TEXT("%s goes from %s to %s: set to %s, not %s"), *Id,
+					*FString::SanitizeFloat(Slider->GetMinValue()), *FString::SanitizeFloat(Slider->GetMaxValue()),
+					*FString::SanitizeFloat(Value), *FString::SanitizeFloat(Asked)));
+			}
 		}
 		else if (UCheckBox* Check = Cast<UCheckBox>(W))
 		{

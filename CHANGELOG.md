@@ -58,6 +58,17 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - A run ends even if its report cannot be saved, and the agent is asked to tell you the outcome. Until now the run stayed open and blocked the next one.
 - `cluewren connect claude` recognises its own entry when Cluewren is in a folder with a non-ASCII name, such as a Japanese user name.
 - The instructions of a run name the `stop` tool, and say what `move` does on each engine.
+- Unreal: a path with a doubled slash, such as `/Game//Maps/Level`, closed the editor. Repeated slashes now count as one. A call that loads a level instance under a name with a slash in front or a doubled one is refused, as it could close the editor too.
+- Unreal: a list or map of more than 4,000 elements gives the first 4,000 and says how many there are. An answer over 16 MiB is an error that says to read a part of it. It used to end the run's connection.
+- Unreal: while the game plays in the editor, a path into the level open in the editor means the played level. It used to read and change your level. Something only your level has is not found.
+- Unreal: a short asset path, such as `/Game/Items/Sword`, gives the asset or the Blueprint's class. Once the asset was loaded it gave the package instead.
+- Unreal: what a harness calls during Play In Editor runs in the played level. Something spawned by such a call could end up in the level open in the editor.
+- Unreal: a control in a disabled panel, or in one the mouse goes through, is listed as not enabled and `UiAct` refuses it.
+- Unreal: `UiAct` on a slider fires its event once instead of twice. A value outside the slider's range is brought into it, and the answer says so.
+- Unreal: a run does not start while a Blueprint has compile errors, and the answer names the Blueprints. It used to fail after two minutes without a reason while the editor waited in a window.
+- Unreal: `UiAct` with `click` and an option the menu does not have is refused, as with `set`. It answered as if it had worked.
+- Unreal: the answer to `find` says when it left out matches because of its limit.
+- Unreal: a true or false value is refused, with the value received, unless it is true/false, yes/no, on/off or 1/0 in any case. Other text, such as "locked", counted as false.
 
 ## [0.3.4] - 2026-12-31
 

@@ -686,6 +686,17 @@ FString RefusedValue(const FProperty* Property, const void* ValuePtr)
 
 FString RefusedNames(const UFunction* Function, const void* Parms)
 {
+	// LoadLevelInstance makes a package's name of it, behind a slash of its own: a second one ends the process.
+	const FStrProperty* Instance = CastField<FStrProperty>(Function->FindPropertyByName(TEXT("OptionalLevelNameOverride")));
+	if (Instance && !GamesOwn(Function->GetOwnerClass()))
+	{
+		const FString& Name = Instance->GetPropertyValue_InContainer(Parms);
+		if (Name.StartsWith(TEXT("/")) || Name.Contains(TEXT("//")))
+		{
+			return FString::Printf(TEXT("%s.%s is refused with %s in %s: a level's name has no slash in front and no double one"),
+				*Function->GetOwnerClass()->GetName(), *Function->GetName(), *Name, *Instance->GetName());
+		}
+	}
 	const FProperty* Long = nullptr;
 	const FProperty* Named = nullptr;
 	for (TFieldIterator<FProperty> It(Function); It && It->HasAnyPropertyFlags(CPF_Parm); ++It)

@@ -35,6 +35,9 @@ public:
 	/** The status the other end closed with, and its reason; 0 when it didn't close. */
 	int32 GetPeerClose(FString& OutReason) const;
 
+	/** A message as it is sent: a response over the brain's limit on a frame, which would end the session, becomes an error. */
+	static TArray<uint8> Encode(const TSharedRef<FJsonObject>& Message);
+
 	/** Written to JSON on the writer thread. Any thread. */
 	void Send(const TSharedRef<FJsonObject>& Message);
 	/** Text already encoded. Any thread. */

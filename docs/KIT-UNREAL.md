@@ -3,6 +3,9 @@
 Objects and paths. Things are actors, named by their object paths: `/Game/Maps/Village.Village:PersistentLevel.BP_Door_C_3`.
 A component is `<actor path>.<Component>` (`<actor>.MeshComp`). `game.NameOf(path)` is the last part (`BP_Door_C_3`). The
 kit's frame is Unreal's own: X forward, Y right, Z up, centimetres, so `game.ToKit` and `game.ToNative` change nothing.
+In the editor the played level's paths have `UEDPIE_0_` before the level's name (`/Game/Maps/UEDPIE_0_Village.Village:...`).
+A path without it means the played level too, never the one open in the editor. An asset also goes by its short path
+(`/Game/Items/Sword`).
 
 Finding things. `game.Actors("BP_Door")`, `game.Actors("Door")` or `game.Actors("/Game/X/BP_Door.BP_Door_C")`: actors of a
 class, subclasses too. A Blueprint goes by its name, a C++ class by its name in the project's modules.
@@ -19,7 +22,8 @@ static functions and getters are called. `game.Describe(path)` lists its class, 
 Blueprint-callable functions with their arguments. Static library functions go to class default objects, as
 `game.Ret("/Script/Engine.Default__GameplayStatics", "GetPlayerCharacter", new { WorldContextObject = await game.World(),
 PlayerIndex = 0 })`. A rotation is `{"Pitch","Yaw","Roll"}` in degrees. A destroyed actor can still be read until garbage
-collection: its `bActorIsBeingDestroyed` says it is gone.
+collection: its `bActorIsBeingDestroyed` says it is gone. A list of more than 4000 elements has the first 4000, then a text
+such as "(1 more, 4001 in all)".
 
 The player. `await game.Pawn()` is the possessed pawn and `await game.Controller()` its controller.
 `(await game.Pose()).At` is the pawn's location, the eye the camera manager's. `Movement(game)` reads CharacterMovement and

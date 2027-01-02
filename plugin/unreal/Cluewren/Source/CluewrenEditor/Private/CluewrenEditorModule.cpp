@@ -3,12 +3,15 @@
 #include "Containers/Ticker.h"
 #include "Editor.h"
 #include "Editor/EditorEngine.h"
+#include "Engine/Blueprint.h"
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
 #include "Modules/ModuleManager.h"
 #include "PlayInEditorDataTypes.h"
 #include "PlaytestLevels.h"
 #include "PlaytestSubsystem.h"
+#include "UObject/Package.h"
+#include "UObject/UObjectIterator.h"
 
 namespace
 {
@@ -74,6 +77,20 @@ namespace
 			: FString::Printf(TEXT("Play In Editor is running %s. Stop it and start a new run in %s"), *Playing, *Requested);
 	}
 
+	// The editor asks about these before it plays, in a modal window that also stops the bridge until someone answers.
+	FString BrokenBlueprints()
+	{
+		TArray<FString> Names;
+		for (TObjectIterator<UBlueprint> It; It; ++It)
+		{
+			if (IsValid(*It) && It->Status == BS_Error && It->bDisplayCompilePIEWarning && !It->GetPackage()->HasAnyPackageFlags(PKG_ForDiffing))
+			{
+				Names.Add(It->GetName());
+			}
+		}
+		return FString::Join(Names, TEXT(", "));
+	}
+
 	/** Play In Editor, in the level Map when given (else the one open in the editor). Another level plays through
 	 *  the play session's map override, as Movie Render Queue's PIE renders do: the editor keeps its own level open,
 	 *  unsaved changes and all. */
@@ -96,6 +113,13 @@ namespace
 					Done(false, Error);
 					return;
 				}
+			}
+			const FString Broken = BrokenBlueprints();
+			if (!Broken.IsEmpty())
+			{
+				Done(false, FString::Printf(TEXT("Play In Editor doesn't start while Blueprints have compile errors: %s. Fix them, ")
+					TEXT("or press Play yourself first"), *Broken));
+				return;
 			}
 			FRequestPlaySessionParams Params;
 			if (!Package.IsEmpty() && Package != PlaytestLevels::EditorLevel())  // (the open one plays as it is, unsaved)
@@ -173,6 +197,28 @@ bool FCluewrenRunningLevelTest::RunTest(const FString& Parameters)
 	const FString Requested = TEXT("/Game/Other/Current");
 	const FString Error = LevelMismatch(Requested, Playing);
 	TestTrue(TEXT("A different package with the same level name is refused"), Error.Contains(Requested) && Error.Contains(Playing));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCluewrenBrokenBlueprintTest, "Cluewren.Session.BrokenBlueprint",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCluewrenBrokenBlueprintTest::RunTest(const FString& Parameters)
+{
+	UBlueprint* Broken = NewObject<UBlueprint>(GetTransientPackage(), TEXT("BP_CluewrenBroken"), RF_Transient);
+	Broken->Status = BS_Error;
+	Broken->bDisplayCompilePIEWarning = true;
+	const TSharedRef<TOptional<FString>> Answer = MakeShared<TOptional<FString>>();
+	HandleSession(TEXT("start"), FString(), [Answer](bool, const FString& Error) { *Answer = Error; });
+	const FString Error = Answer->Get(FString());
+	TestTrue(TEXT("A start with a broken Blueprint is answered at once: ") + Error, Answer->IsSet());
+	TestTrue(TEXT("The answer names the Blueprint"), Error.Contains(TEXT("BP_CluewrenBroken")));
+	TestFalse(TEXT("No play session is asked for"), GEditor->IsPlaySessionRequestQueued());
+	GEditor->CancelRequestPlaySession();
+	Broken->Status = BS_UpToDate;
+	Broken->bDisplayCompilePIEWarning = false;
+	TestFalse(TEXT("A Blueprint that compiles isn't named"), BrokenBlueprints().Contains(TEXT("BP_CluewrenBroken")));
+	Broken->MarkAsGarbage();
 	return true;
 }
 #endif

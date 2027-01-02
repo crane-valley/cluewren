@@ -9,6 +9,7 @@
 #include "Dom/JsonValue.h"
 
 class FProperty;
+class UClass;
 class UObject;
 class UStruct;
 
@@ -16,14 +17,15 @@ namespace PlaytestJson
 {
 	/** A property value as JSON: numbers, booleans, strings, references as path names ("" for none),
 	 *  enums as display names, structs as objects keyed by field name, arrays and sets as lists, maps as
-	 *  objects. Returns nullptr for values that aren't reported (multicast delegates). */
+	 *  objects. A list or a map over 4000 elements ends after them with a text that gives the true count,
+	 *  "(1 more, 4001 in all)" (a map's under the key "..."). Returns nullptr for values that aren't reported (multicast delegates). */
 	CLUEWREN_API TSharedPtr<FJsonValue> PropertyToJson(const FProperty* Property, const void* ValuePtr);
 
 	/** Every element of a property (fixed-size C arrays become lists). ContainerPtr is the object or struct. */
 	CLUEWREN_API TSharedPtr<FJsonValue> PropertyInContainerToJson(const FProperty* Property, const void* ContainerPtr);
 
-	/** Set a property value from JSON. Enums accept display names, authored names or numbers; references
-	 *  accept any path StaticFindObject or LoadObject resolves. */
+	/** Set a property value from JSON. Enums accept display names, authored names or numbers; booleans true/false,
+	 *  yes/no, on/off and 1/0; references any path ResolveObject resolves. */
 	CLUEWREN_API bool JsonToProperty(const FProperty* Property, void* ValuePtr, const TSharedPtr<FJsonValue>& Json, FString& OutError);
 
 	/** All reported properties of an object or struct: authored name -> value. */
@@ -46,8 +48,16 @@ namespace PlaytestJson
 	 *  characters or more, so no longer text from the brain is looked up as a name or a path, or imported as a value. */
 	CLUEWREN_API bool FitsName(const FString& Text);
 
-	/** Find an object by path (StaticFindObject, then LoadObject). */
+	/** Repeated slashes as one, except in a URL's "://": the engine ends the process over a package name with "//" in it. */
+	CLUEWREN_API FString OneSlash(const FString& Text);
+
+	/** Find an object by path (StaticFindObject, then LoadObject). An asset's short path (/Game/X/Name) is the asset, or its
+	 *  class where only that exists. During Play In Editor, a path into the level open in the editor is the played copy's,
+	 *  nullptr when there is none. */
 	CLUEWREN_API UObject* ResolveObject(const FString& Path);
+
+	/** ResolveObject for a class: a Blueprint's own path is its class. */
+	CLUEWREN_API UClass* ResolveClass(const FString& Path);
 
 	CLUEWREN_API FString Write(const TSharedPtr<FJsonValue>& Value);
 	CLUEWREN_API FString Write(const TSharedRef<FJsonObject>& Object);

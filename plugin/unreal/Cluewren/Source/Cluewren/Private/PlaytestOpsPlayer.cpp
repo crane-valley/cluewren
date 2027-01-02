@@ -54,11 +54,7 @@ namespace
 		}
 		if (Name.StartsWith(TEXT("/")))
 		{
-			if (UClass* Class = Cast<UClass>(PlaytestJson::ResolveObject(Name)))
-			{
-				return Class;
-			}
-			return Cast<UClass>(PlaytestJson::ResolveObject(Name + TEXT("_C")));
+			return PlaytestJson::ResolveClass(Name);
 		}
 		for (const FString& Candidate : {Name, Name + TEXT("_C"), Name.Mid(1)})
 		{
@@ -123,11 +119,12 @@ namespace
 		bool bThings = false;
 		Args->TryGetBoolField(TEXT("things"), bThings);
 		TArray<TSharedPtr<FJsonValue>> Objects;
+		bool bTruncated = false;
 		// (a class no actor is loaded of yet isn't found by name: then nothing in the world is of it)
 		UClass* Class = ClassName.IsEmpty() ? AActor::StaticClass() : ClassNamed(ClassName);
 		if (Class)
 		{
-			for (TActorIterator<AActor> It(World, Class); It && Objects.Num() < Limit; ++It)
+			for (TActorIterator<AActor> It(World, Class); It && !bTruncated; ++It)
 			{
 				AActor* Actor = *It;
 				if (!IsValid(Actor) || Actor->IsActorBeingDestroyed() || (bThings && !IsThing(Actor))
@@ -135,11 +132,19 @@ namespace
 				{
 					continue;
 				}
-				Objects.Add(MakeShared<FJsonValueString>(Actor->GetPathName()));
+				bTruncated = Objects.Num() >= Limit;
+				if (!bTruncated)
+				{
+					Objects.Add(MakeShared<FJsonValueString>(Actor->GetPathName()));
+				}
 			}
 		}
 		TSharedRef<FJsonObject> Result = MakeShared<FJsonObject>();
 		Result->SetArrayField(TEXT("objects"), Objects);
+		if (bTruncated)
+		{
+			Result->SetBoolField(TEXT("truncated"), true);
+		}
 		Bridge.Respond(Id, Obj(Result));
 	}
 

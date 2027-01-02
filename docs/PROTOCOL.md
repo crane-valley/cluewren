@@ -245,7 +245,8 @@ exits with code 1.
 ## After the welcome: frame types in each direction
 
 All frames are WebSocket text frames holding one JSON object each. The brain reads frames of at most 16 MiB. An
-oversized frame or invalid JSON ends the session.
+oversized frame or invalid JSON ends the session. Unreal answers a request whose answer would be larger with status 500
+("The answer is larger than 16 MiB: read a part of it").
 
 Brain to plugin:
 - request: `{ "type": "request", "id": 1, "op": "<op>", "args": {} }`. args is always an object.
@@ -358,7 +359,10 @@ brain lists the inputs a game refused, each once, in what a probe, a check or an
 
 A `ui_act` set takes, by the element's kind: slider, `value` (a number); checkbox, `value` (true or false); text_input,
 `text` or `value`; combo, `option`, `text` or `value` (an item's text). The first one given in that order counts. With
-none of them, or one that can't be read, it is answered 400 and the element stays as it is.
+none of them, or one that can't be read, it is answered 400 and the element stays as it is. An Unreal slider takes a value
+outside its range as the nearest end of the range and answers {value, note}: the value set, and a sentence that says so.
+
+Unreal adds `truncated: true` to the answer of `find` when more objects match than `limit`.
 
 A Godot `ui_act` drag is made as the mouse makes one, every event going into the game's window: a move to the source's
 middle, a press, a move past the drag threshold, a move to the target's middle and a release there. The engine drops on
@@ -502,9 +506,10 @@ letters of the folder's name without its leading dot ("CL" for .cluewren; Godot 
 and ends with '~' and one or more digits. That covers what Windows generates (CLUEWR~1 to ~4, then two letters, four
 hexadecimal digits and ~N) without knowing which one it gave; it refuses a few other names of that shape (CLIENT~1),
 which is accepted. Godot applies the same rule to .godot as well as .cluewren. The check is made on the string as given
-and, if it holds '%', percent-decoded once; an engine path is turned into text from the engine's internal tables first
-(Godot uid://, Unreal package names) and the rule checked on both. No path is opened, listed or resolved, and no root
-is compared. Links into the folder from outside (junctions, symbolic links, subst drives, hard links) are not followed.
+(Unreal reads repeated slashes in an object's path as one first) and, if it holds '%', percent-decoded once; an engine
+path is turned into text from the engine's internal tables first (Godot uid://, Unreal package names) and the rule
+checked on both. No path is opened, listed or resolved, and no root is compared. Links into the folder from outside
+(junctions, symbolic links, subst drives, hard links) are not followed.
 A session start or restart with a map under .cluewren is answered 403 before anything changes. Godot also refuses
 res://.godot/, and rc refuses the addon's own scripts by path text, the name of their folder under any root, and a Script
 object by the source it already holds in memory or, loaded compiled, by the hash of its file. It reads no file to judge a
