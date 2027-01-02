@@ -259,6 +259,17 @@ public class ResearchTests
     }
 
     [Test]
+    public async Task Foes_without_a_readable_health_are_an_error_and_not_none()
+    {
+        const string cls = "/Game/BP_Goblin.BP_Goblin_C";
+        var error = await Assert.ThrowsExactlyAsync<GameException>(async () => await Research.Foes(_game, cls, "Helth"));
+        Assert.Contains($"none of the 2 {cls} has a number in \"Helth\"", error.Message);
+        Assert.Contains("health: (\"Health\" holds one)", error.Message);
+        _link.Health.Remove(Gob2);
+        Assert.Equal([Gob1], (await Research.Foes(_game, cls)).Select(foe => foe.Actor));
+    }
+
+    [Test]
     public async Task Nearest_sorts_by_distance_from_the_player()
     {
         var found = await Research.Nearest(_game, "/Game/BP_Goblin.BP_Goblin_C");

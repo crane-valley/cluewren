@@ -72,6 +72,18 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - Godot: when PowerShell cannot check who owns an invite, the message says so and gives the exit code. It said the invite was not this user's. The invite is still refused.
 - Godot: `View` in a 2D game without a current scene says there is none. It gave no answer.
 - Godot: `move` no longer presses an action that needs Ctrl, Shift or Alt as well, and presses the key itself when several actions are bound to it.
+- Godot: in a 2D game `game.ToKit`, `game.ToNative` and `Research.Teleport` convert a position with x and y only. They took it for a 3D one, and a teleported player landed elsewhere.
+- A fact that can't be written no longer costs an episode its result and the rest of its trace. It is shown as `(unwritable: ...)` with the reason.
+- `WalkTo` and `GoAndPress` fail with "below the target" when they stand beneath a goal that is out of reach, after looking round for a way up. They answered "arrived". Pass `climb: false` to `WalkTo` to accept it.
+- `Foes` throws when none of the actors has a number in the health property, and names the property. It gave an empty list, as if every enemy were dead.
+- `obs.Bool`, `Num`, `Text` and `Get` read the value of a `Read<T>` from `game.Batch`, or throw its error. `Bool` was always true and `Num` always 0.
+- `Shoot` no longer answers "target gone" when the camera, the player or the caller's `alive` can't be read. `Shoot` and `Melee` fail with "no such actor" when the target did not exist at the start.
+- An episode waits 5 seconds of game time for a missing player to come back before it ends with "the player is gone".
+- `KeepAway` stays off deep drops. With no open way it takes the one with the most room, and fails with "no way out" when there is none. It ran over the edge.
+- An option stopped by its `MaxSeconds` is judged by its `Effect` and counts as worked or failed. It counted as neither.
+- Two plan steps of one name are an error before the episode starts and in `check_harness`. The second one counted as done with the first.
+- `cluewren test` says which item, read, scene or input was refused and what was expected. The private `compiler.log` has the message of an error in the harness, not only its type.
+- A regression harness can name an action with its map, such as `TestInput.Action("Player/Jump")`.
 - In Unity, a run imports the files changed on disk and waits for the scripts to compile before it plays. It could play the old code after an agent had edited a script.
 - A Unity project whose scripts don't compile answers a run at once with the first errors. It used to wait 90 seconds and report a timeout.
 - When Stop is pressed in Unity during a run, the harness is told that no game is running. Until now its reads and changes went to the scene open in the editor.

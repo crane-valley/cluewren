@@ -137,12 +137,12 @@ public sealed record DecisionRequest(string Goal, string Instructions, object? S
         json.WriteStartObject();
         json.WriteString("goal", Goal);
         json.WritePropertyName("situation");
-        Jsonable.Write(json, Situation);
+        Jsonable.WriteSafe(json, Situation);
         json.WriteStartObject("options");
         foreach (var option in Options)
         {
             json.WritePropertyName(option.Name);
-            Jsonable.Write(json, option.Facts);
+            Jsonable.WriteSafe(json, option.Facts);
         }
         json.WriteEndObject();
         if (NowDoing is { } doing)

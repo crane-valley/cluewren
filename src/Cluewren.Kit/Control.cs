@@ -51,6 +51,7 @@ public static partial class Control
     const int PlanSteps = 20000;
     const double DropClearance = 150.0;
     const double EdgeTurnTolerance = 5.0;
+    const double LookRoundLeft = 3.0;
 
     readonly record struct PendingPlan(NavMap.Planning Planning, List<Vec>? Old, bool MovedGoal, Vec At, Vec Goal, double Feet,
         double Since, bool Forgot);
@@ -390,8 +391,11 @@ public static partial class Control
         return ways;
     }
 
-    public static async Task<(Vec Foot, Vec Top)?> FindWayUp(Game game, Vec goal, double floor, bool lookAround = true,
-        CancellationToken ct = default)
+    public static Task<(Vec Foot, Vec Top)?> FindWayUp(Game game, Vec goal, double floor, bool lookAround = true,
+        CancellationToken ct = default) => FindWayUp(game, goal, floor, lookAround, beneath: false, ct);
+
+    static async Task<(Vec Foot, Vec Top)?> FindWayUp(Game game, Vec goal, double floor, bool lookAround, bool beneath,
+        CancellationToken ct)
     {
         (double Cost, Vec Foot, Vec Top)? best = null;
 
@@ -422,7 +426,7 @@ public static partial class Control
             await Wait(game, 0.3, ct);
             await Consider(await WaysUpSeen(game, ct) ?? []);
         }
-        if (best is not { } found || found.Top.Dist2d(goal) >= far)
+        if (best is not { } found || (!beneath && found.Top.Dist2d(goal) >= far))
             return null;
         return (found.Foot, found.Top);
     }
@@ -437,6 +441,50 @@ public static partial class Control
         var t0 = clock.Monotonic();
         double Left() => Math.Max(2.0, timeout - (clock.Monotonic() - t0));
         var style = new WalkStyle(avoidDrops, jumpWhenStuck, runKey, lookLevel, maxDrop);
+        var r = await Approach(game, target, within, timeout, style, climb, ct);
+        if (!r || !climb || await Beneath(game, target, ct) is not { } below)
+            return r;
+        if (timeout - (clock.Monotonic() - t0) > LookRoundLeft
+            && await Climb(game, target, below.Goal - 40.0, Left, style, lookAround: true, ct, beneath: true))
+            r = await WalkOn(game, target, within, Left(), style, settle: true, ct);
+        if (!r || await Beneath(game, target, ct) is not { } still)
+            return r;
+        return new Result(false, $"below the target: it is {Fmt.F(still.Height, 0)} higher and no way up to it was found. "
+                                 + "Walk to the foot and the top of the stairs first, or use JumpTo; climb: false accepts this",
+            new Dictionary<string, object?>(r.Data) { ["distance"] = Fmt.Round(still.Distance), ["height"] = Fmt.Round(still.Height) });
+    }
+
+    static async ValueTask<double> HalfHeight(Game game, CancellationToken ct) =>
+        (await Movement(game, ct)).HalfHeight is > 0 and var known ? known : 90.0;
+
+    static async ValueTask<(double Goal, double Height, double Distance)?> Beneath(Game game, Target target, CancellationToken ct)
+    {
+        try
+        {
+            var half = await HalfHeight(game, ct);
+            var at = (await game.Pose(ct)).At;
+            if (target.Source is { } source)
+                target = await source();
+            var (center, extent) = target.Actor is { } actor ? await game.Bounds(actor, ct) : (target.Point ?? default, default);
+            var goal = center.Z - extent.Z;
+            return goal - (at.Z - half) > 2 * half + 50.0 ? (goal, goal - at.Z, center.Dist2d(at)) : null;
+        }
+        catch (GameException)
+        {
+            return null;
+        }
+    }
+
+    internal static Task<Result> Approach(Game game, Target target, double within, double timeout, CancellationToken ct,
+        string? runKey = null) =>
+        Approach(game, target, within, timeout, new WalkStyle(true, true, runKey, true, 300), climb: true, ct);
+
+    static async Task<Result> Approach(Game game, Target target, double within, double timeout, WalkStyle style, bool climb,
+        CancellationToken ct)
+    {
+        var clock = game.Clock;
+        var t0 = clock.Monotonic();
+        double Left() => Math.Max(2.0, timeout - (clock.Monotonic() - t0));
         var (high, floor) = (false, 0.0);
         if (climb)
         {
@@ -464,7 +512,7 @@ public static partial class Control
     }
 
     static async Task<bool> Climb(Game game, Target target, double floor, Func<double> left, WalkStyle style,
-        bool lookAround, CancellationToken ct)
+        bool lookAround, CancellationToken ct, bool beneath = false)
     {
         Vec goal;
         try
@@ -477,11 +525,11 @@ public static partial class Control
         }
         if (!lookAround)
             await LookAt(game, goal, tolerance: 10.0, timeout: 0.8, level: true, ct: ct);
-        if (await FindWayUp(game, goal, floor, lookAround, ct) is not { } way)
+        if (await FindWayUp(game, goal, floor, lookAround, beneath, ct) is not { } way)
             return false;
         var (foot, top) = way;
         var at = (await game.Pose(ct)).At;
-        if (!(at.Z > foot.Z + 30 && at.Dist2d(top) < foot.Dist2d(top)))
+        if (!(at.Z - await HalfHeight(game, ct) > foot.Z + 30 && at.Dist2d(top) < foot.Dist2d(top)))
         {
             var reached = await WalkOn(game, foot, 80.0, left(), style, settle: false, ct);
             if (!reached)
@@ -792,7 +840,8 @@ public static partial class Control
         var fwd = game.Keys["forward"];
         var t0 = clock.Monotonic();
         double? heading = null;
-        var headingAt = 0.0;
+        List<SonarWay> ways = [];
+        var (waysAt, waysYaw, sonarAt) = (new Vec(), 0.0, 0.0);
         var d = 0.0;
         try
         {
@@ -814,27 +863,22 @@ public static partial class Control
                     return new Result(true, "far enough", D(("distance", Fmt.Round(d))));
                 var away = Geom.Wrap(Geom.Bearing(p.At, p.Yaw, danger) + 180.0);
                 var now = clock.Monotonic();
-                if (heading is null || now - headingAt > 0.6)
+                // A way's drop comes nearer by what was walked since it was felt.
+                bool AtEdge() => DropInArc(ways, p.Yaw - waysYaw, 20, 300, DropClearance + p.At.Dist2d(waysAt)) is not null;
+                if (heading is null || now - sonarAt > (AtEdge() ? SonarEvery : 0.6))
                 {
-                    headingAt = now;
+                    (waysAt, waysYaw, sonarAt) = (p.At, p.Yaw, now);
                     var center = Fmt.Round(away);
                     var turns = new double[] { center - 90, center - 60, center - 30, center, center + 30, center + 60, center + 90 };
-                    var ways = await Sonar(game, turns, 600, ct);
-                    SonarWay? pick = null;
-                    var closest = double.MaxValue;
-                    foreach (var way in ways)
-                    {
-                        if (way.Clear < 250 || DeepDrop(way, 300.0))
-                            continue;
-                        var off = Math.Abs(Geom.Wrap(way.Turn - away));
-                        if (off < closest)
-                            (pick, closest) = (way, off);
-                    }
-                    heading = Geom.Wrap(p.Yaw + (pick?.Turn ?? away));
+                    ways = await Sonar(game, turns, 600, ct);
+                    if (WayOut(ways, away) is not { } pick)
+                        return new Result(false, ways.Count == 0 ? "no way out: the sonar gave no answer"
+                            : "no way out: drops or walls on every way away from it", D(("distance", Fmt.Round(d))));
+                    heading = Geom.Wrap(p.Yaw + pick.Turn);
                 }
                 var steer = Geom.Wrap(heading.Value - p.Yaw);
                 await FlickToward(game, steer, -p.Pitch, ct);
-                if (Math.Abs(steer) < 60)
+                if (Math.Abs(steer) < 30 && !AtEdge())
                 {
                     game.Hold(fwd);
                     if (runKey is not null)
@@ -856,6 +900,56 @@ public static partial class Control
         }
     }
 
+    static SonarWay? WayOut(List<SonarWay> ways, double away)
+    {
+        static double Room(SonarWay way) => DeepDrop(way, 300) ? way.Clear - DropClearance : way.Clear;
+
+        var open = ways.FindAll(way => way.Clear >= 250 && !DeepDrop(way, 300));
+        if (open.Count > 0)
+            return open.MinBy(way => Math.Abs(Geom.Wrap(way.Turn - away)));
+        var tight = ways.FindAll(way => Room(way) >= 50);
+        return tight.Count > 0 ? tight.MaxBy(Room) : null;
+    }
+
+    static async ValueTask<Result?> NeverThere(Game game, Target target, string counted, CancellationToken ct) =>
+        target.Actor is { } actor && !await game.Exists(actor, ct)
+            ? new Result(false, $"no such actor: {actor}", D((counted, 0)))
+            : null;
+
+    static async ValueTask<bool> Despawned(Game game, Target target, CancellationToken ct)
+    {
+        try
+        {
+            if (target.Source is { } source)
+                target = await source();
+            return target.Actor is { } actor && !await game.Exists(actor, ct);
+        }
+        catch (GameException)
+        {
+            return false;
+        }
+    }
+
+    static async ValueTask<Result> Lost(Game game, Target target, GameException e, Dictionary<string, object?> data,
+        CancellationToken ct) =>
+        await Despawned(game, target, ct)
+            ? new Result(true, "target gone", data)
+            : new Result(false, $"can't read: {e.Message}", data);
+
+    static async ValueTask<bool> Lives(Game game, Target target, Func<ValueTask<bool>> alive, CancellationToken ct)
+    {
+        try
+        {
+            return await alive();
+        }
+        catch (GameException)
+        {
+            if (await Despawned(game, target, ct))
+                return false;
+            throw;
+        }
+    }
+
     public static async Task<Result> Melee(Game game, Target target, string key, double reach = 150, double cooldown = 0.5,
         Func<ValueTask<bool>>? alive = null, double timeout = 12, double tolerance = 8, CancellationToken ct = default)
     {
@@ -866,11 +960,13 @@ public static partial class Control
         var lastHit = -1e9;
         var hits = 0;
         var pace = new Pace(clock);
+        if (await NeverThere(game, target, "hits", ct) is { } never)
+            return never;
         try
         {
             while (clock.Monotonic() - t0 < timeout)
             {
-                if (!await alive())
+                if (!await Lives(game, target, alive, ct))
                     return new Result(true, "target down", D(("hits", hits)));
                 Pose p;
                 Vec at;
@@ -886,9 +982,9 @@ public static partial class Control
                 {
                     at = await PointOf(game, target, ct);
                 }
-                catch (GameException)
+                catch (GameException e)
                 {
-                    return new Result(true, "target gone", D(("hits", hits)));
+                    return await Lost(game, target, e, D(("hits", hits)), ct);
                 }
                 var d = at.Dist2d(p.At);
                 var (right, up) = await game.AimError(at, p, ct);
@@ -923,13 +1019,18 @@ public static partial class Control
         var shots = 0;
         var beside = false;
         string[] only = [target];
+        if (await NeverThere(game, target, "shots", ct) is { } never)
+            return never;
         while (clock.Monotonic() - t0 < timeout)
         {
+            if (!await Lives(game, target, alive, ct))
+                return new Result(true, "target down", D(("shots", shots)));
             try
             {
-                if (!await alive())
-                    return new Result(true, "target down", D(("shots", shots)));
-                if ((await game.Sees(only, ct)).Count == 0)
+                var (sees, player) = await game.Batch(() => game.Sees(only, ct), () => game.Pose(ct));
+                if (player.Error is { } gone)
+                    return new Result(false, $"can't read the player: {gone.Message}", D(("shots", shots)));
+                if (sees.Value.Count == 0)
                 {
                     // Walking to closeTo returns at once inside it, so an unseen target in range is closed on until
                     // seen; the view is turned first, as off screen also reads unseen.
@@ -938,7 +1039,7 @@ public static partial class Control
                     {
                         if (beside)
                             return new Result(false, "no line of sight", D(("shots", shots)));
-                        beside = (await WalkTo(game, target, within: 150, timeout: 1, ct: ct)).Ok;
+                        beside = (await Approach(game, target, within: 150, timeout: 1, ct)).Ok;
                     }
                 }
                 else
@@ -955,12 +1056,12 @@ public static partial class Control
                         }
                     }
                     else if (seen?.Distance > closeTo)
-                        await WalkTo(game, target, within: closeTo, timeout: 0.5, ct: ct);
+                        await Approach(game, target, within: closeTo, timeout: 0.5, ct);
                 }
             }
-            catch (GameException)
+            catch (GameException e)
             {
-                return new Result(true, "target gone", D(("shots", shots)));
+                return await Lost(game, target, e, D(("shots", shots)), ct);
             }
             await game.Tick();
         }
@@ -1114,7 +1215,7 @@ public static partial class Control
                 ["approach"] = made["approaches"], ["health"] = hp, ["target_health"] = th, ["strikes"] = 0,
             };
             var walked = await StepUntil(game,
-                c => WalkTo(game, target, within: 0.8 * reach, timeout: Left(), runKey: runKey, ct: c), TookHit, ct);
+                c => Approach(game, target, within: 0.8 * reach, timeout: Left(), c, runKey), TookHit, ct);
             if (walked is not null && !walked)
             {
                 entry["hit"] = hit;

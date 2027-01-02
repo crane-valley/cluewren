@@ -223,6 +223,45 @@ public class EngineTests : TempTests
         Assert.True(Close(godot.ToKit(new Vec((double)native["x"]!, (double)native["y"]!, (double)native["z"]!)), new Vec(120, -35.5, 980)));
     }
 
+    sealed class FlatLink : SimLink, IGameLink
+    {
+        public string Engine => "godot";
+
+        public string? Written { get; private set; }
+
+        Vec _at;
+
+        protected override object? Answer(string op, JsonElement args)
+        {
+            if (op == "context")
+                return new Dictionary<string, object?> { ["character"] = "/root/Main/Player", ["dimension"] = "2d" };
+            if (op == "transforms")
+                return new Dictionary<string, object?>
+                {
+                    ["objects"] = new Dictionary<string, object?>
+                    {
+                        ["/root/Main/Player"] = new Dictionary<string, object?> { ["location"] = _at.Ue() },
+                    },
+                };
+            var value = args.GetProperty("body").GetProperty("propertyValue").GetProperty("global_position");
+            Written = value.GetRawText();
+            _at = new Vec(value.GetProperty("x").GetDouble(), 0, -value.GetProperty("y").GetDouble());
+            return new Dictionary<string, object?>();
+        }
+    }
+
+    [Test]
+    public async Task A_2d_godot_game_is_in_pixels_with_y_down()
+    {
+        var link = new FlatLink();
+        var game = new Game(link);
+        Assert.Equal(new Vec(200, 0, 50), game.ToKit(Value(new { x = 200, y = -50 })));
+        Assert.Equal(new Vec(0, 100, 0), game.ToKit(Value(Euler(1, 0, 0))));
+        var landed = await Research.Teleport(game, new Vec(1200, 0, -300), actor: "/root/Main/Player");
+        Assert.Equal("{\"x\":1200,\"y\":300}", link.Written);
+        Assert.Equal(true, landed["landed"]);
+    }
+
     [Test]
     public void Unreals_frame_is_the_kits()
     {
