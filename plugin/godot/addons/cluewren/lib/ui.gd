@@ -6,9 +6,11 @@
 ## the nearest scene instance above it, else "Screen" (controls built in code); repeated keys get "#2", "#3".
 ## A text or control counts when it is visible in the tree, on the viewport and not fully transparent.
 ## ui_act acts as the player's mouse does: a click is a mouse press and release pushed into the viewport at the
-## control's middle (so an overlay that stops the mouse stops it too); when that doesn't press it (nothing took the
+## control's middle, once it is scrolled to and nothing covers it there; when that doesn't press it (nothing took the
 ## click), the control's `pressed` signal is emitted instead and the answer says "via": "signal".
 extends RefCounted
+
+const Keys = preload("keys.gd")
 
 var host: Node
 var _last := {}  # id -> Control, from the latest listing
@@ -129,6 +131,18 @@ func _shown(c) -> bool:
 	return is_instance_valid(c) and c is Control and c.is_inside_tree() and not host.is_ancestor_of(c) and on_screen(c)
 
 
+## On screen, or in a list on screen that scrolls to it.
+func _reachable(c) -> bool:
+	if _shown(c):
+		return true
+	if not (is_instance_valid(c) and c is Control and c.is_inside_tree() and not host.is_ancestor_of(c) and _drawn(c) and _alpha(c) > 0.01):
+		return false
+	var box: Node = c.get_parent()
+	while box is Control and not box is ScrollContainer:
+		box = box.get_parent()
+	return box is ScrollContainer and _reachable(box)
+
+
 func _controls() -> Array:
 	var out := []
 	_stack.clear()
@@ -246,23 +260,23 @@ func list() -> Array:
 	return out
 
 
-## The control an id names on screen now. The latest listing's control is taken only while it is still in the tree and
-## on screen; else the screen is listed again, so a control hidden or taken out since then is not acted on in its place
+## The control an id names on screen now, or in a list that scrolls to it. The latest listing's control is taken only while
+## it is still in the tree and there; else the screen is listed again, so a control hidden or taken out since then is not acted on in its place
 ## and one rebuilt under the same id is found.
 func _find(id: String) -> Control:
 	if id.begins_with("/"):
 		var n := host.get_tree().root.get_node_or_null(NodePath(id))
-		return n if _shown(n) else null
-	if not _shown(_last.get(id)):
+		return n if _reachable(n) else null
+	if not _reachable(_last.get(id)):
 		list()
 	var c = _last.get(id)
-	return c if _shown(c) else null
+	return c if _reachable(c) else null
 
 
 func _push_mouse(c: Control, button: int, double := false) -> void:
 	var vp := c.get_viewport()
 	var pos := c.get_global_transform_with_canvas() * (c.size / 2.0)
-	_push_motion(vp, pos, pos, 0)
+	_push_motion(vp, pos, pos, Input.get_mouse_button_mask())
 	for pressed in [true, false]:
 		_push_button(vp, button, pos, pressed, double and pressed)
 
@@ -273,6 +287,7 @@ func _push_motion(vp: Viewport, from: Vector2, to: Vector2, mask: int) -> void:
 	motion.global_position = to
 	motion.relative = to - from
 	motion.button_mask = mask
+	Keys.set_modifiers(motion)
 	vp.push_input(motion, true)
 
 
@@ -284,7 +299,10 @@ func _push_button(vp: Viewport, button: int, pos: Vector2, pressed: bool, double
 	ev.double_click = double
 	ev.position = pos
 	ev.global_position = pos
-	ev.button_mask = (1 << (button - 1)) if pressed else 0
+	var held: int = Input.get_mouse_button_mask()
+	var bit: int = 1 << (button - 1)
+	ev.button_mask = held | bit if pressed else held & ~bit
+	Keys.set_modifiers(ev)
 	vp.push_input(ev, true)
 
 
@@ -484,6 +502,57 @@ func _drag(c: Control, to: Control, id: String, to_id: String) -> Array:
 	return [true, {}] if why == "" else [false, why]
 
 
+func _reach(c: Control, id: String) -> String:
+	var root := c.get_tree().root
+	var vp := c.get_viewport()
+	var box := c.get_parent()
+	while box != null and box != vp:
+		if box is ScrollContainer:
+			box.ensure_control_visible(c)
+			# The engine moves what is scrolled at the end of the frame, after the click.
+			box.notification(Container.NOTIFICATION_SORT_CHILDREN)
+		box = box.get_parent()
+	if not _shown(c):
+		return "%s is off the screen, and its list doesn't scroll to it" % id
+	var at := c.get_global_transform_with_canvas() * (c.size / 2.0)
+	var passed_on := _unreached(vp, root) == ""
+	var pointer := _in_window(root, vp, at) if passed_on else at
+	_push_motion(root if passed_on else vp, pointer, pointer, Input.get_mouse_button_mask())
+	if not (is_instance_valid(c) and c.is_inside_tree()):
+		return "%s left the tree when the pointer came over it" % id
+	var over: Node = null
+	if _takes(vp.gui_get_hovered_control(), at, c):
+		over = vp.gui_get_hovered_control()
+	elif passed_on and _takes(root.gui_get_hovered_control(), pointer, c):
+		over = root.gui_get_hovered_control()
+	elif passed_on:
+		var windows := root.get_embedded_subwindows()
+		windows.reverse()
+		for w in windows:
+			if w.is_ancestor_of(c):
+				break
+			if Rect2i(w.position, w.size).has_point(Vector2i(pointer)) and not w.mouse_passthrough:
+				over = w
+				break
+	return "" if over == null else "%s is covered by %s at its middle" % [id, str(over.get_path())]
+
+
+## The engine goes on giving a control an earlier move left as the hovered one: it counts only where the mouse is now.
+static func _takes(over: Control, at: Vector2, c: Control) -> bool:
+	if over == null or over == c or over.is_ancestor_of(c) or c.is_ancestor_of(over) and not (c is BaseButton and _stops(over, c)):
+		return false
+	return Rect2(Vector2.ZERO, over.size).has_point(over.get_global_transform_with_canvas().affine_inverse() * at)
+
+
+static func _stops(child: Control, button: Control) -> bool:
+	var at: Node = child
+	while at != button:
+		if at is Control and at.mouse_filter == Control.MOUSE_FILTER_STOP:
+			return true
+		at = at.get_parent()
+	return false
+
+
 func act(args: Dictionary) -> Array:
 	var id := str(args.get("id", ""))
 	var action := str(args.get("action", "click"))
@@ -492,6 +561,10 @@ func act(args: Dictionary) -> Array:
 		return [false, "no element %s on screen" % id]
 	if c is BaseButton and c.disabled:
 		return [false, "%s is disabled" % id]
+	if action in ["click", "right_click", "double_click"]:
+		var why := _reach(c, id)
+		if why != "":
+			return [false, why]
 	match action:
 		"click":
 			if c is OptionButton:

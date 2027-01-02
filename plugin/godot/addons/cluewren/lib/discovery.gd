@@ -191,8 +191,8 @@ func finish() -> void:
 
 
 ## _task_said, when the invite and its folder are this user's: the pid the invite names if that process is running, else
-## 0, then the sha256 of the bytes that pid was read from; anything else when they aren't. The file is read only after
-## its owner passed.
+## 0, then the sha256 of the bytes that pid was read from; "exit" and the exit code when PowerShell failed; anything else
+## when they aren't. The file is read only after its owner passed.
 func _ask_windows(path: String) -> void:
 	var script := ("$ErrorActionPreference='Stop';$me=[Security.Principal.WindowsIdentity]::GetCurrent().User;" +
 		"$folder=%s;$file=%s;" % [_as_data(path.get_base_dir()), _as_data(path)] +
@@ -207,7 +207,7 @@ func _ask_windows(path: String) -> void:
 	var shell := OS.get_environment("SystemRoot").path_join("System32/WindowsPowerShell/v1.0/powershell.exe")
 	var out := []
 	var code := OS.execute(shell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Marshalls.raw_to_base64(script.to_utf16_buffer())], out)
-	_task_said = str(out[0]).strip_edges() if code == 0 and out.size() > 0 else ""
+	_task_said = str(out[0]).strip_edges() if code == 0 and out.size() > 0 else "exit %d" % code
 
 
 ## A PowerShell expression that gives the text back. No path is written into the script itself: Windows PowerShell ends
@@ -224,6 +224,8 @@ static func _number(value) -> bool:
 ## the owner check said; {"pending": true} when the file is no longer the one it read.
 static func _validate(path: String, said: String) -> Dictionary:
 	var checked := said.split(" ")
+	if checked.size() == 2 and checked[0] == "exit":
+		return {"problem": "PowerShell couldn't check who owns %s (exit code %s): refused, see Cluewren's SECURITY.md" % [path, checked[1]]}
 	if checked.size() != 2 or not checked[0].is_valid_int() or checked[1].length() != 64:
 		return {"problem": "%s isn't owned by this user: refused" % path}
 	var running := checked[0]

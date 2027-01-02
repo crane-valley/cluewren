@@ -14,7 +14,7 @@ const MAX_DEPTH := 8
 const MAX_ITEMS := 4000
 
 ## Set when from_json met a value its target's type has no reading of, and gave a zero for it: float() and bool() stop
-## the function they are called in on such a value, which would leave rc's request unanswered.
+## the function they are called in on such a value, which would leave rc's request unanswered, and read any text as 0.
 static var unread := false
 
 
@@ -116,18 +116,36 @@ static func enum_name(value: int, hint_string: String):
 	return value
 
 
-static func enum_value(name: String, hint_string: String):
+static func enum_names(hint_string: String) -> Dictionary:
+	var names := {}
 	var next := 0
 	for part in hint_string.split(","):
-		var n := part
 		var at := next
 		if ":" in part:
-			n = part.get_slice(":", 0)
 			at = int(part.get_slice(":", 1))
-		if n.strip_edges().to_lower() == name.strip_edges().to_lower():
-			return at
+		names[part.get_slice(":", 0).strip_edges()] = at
 		next = at + 1
-	return null
+	return names
+
+
+## The value of the name, null when it has none. An exported enum's hint says "Move Fast" for MOVE_FAST: a name that
+## differs in case, spaces and underscores alone is read, when it stands for one value only.
+static func enum_value(name: String, hint_string: String):
+	var names := enum_names(hint_string)
+	var wanted := name.strip_edges()
+	if names.has(wanted):
+		return names[wanted]
+	var found = null
+	for n in names:
+		if _plain(n) == _plain(wanted):
+			if found != null and found != names[n]:
+				return null
+			found = names[n]
+	return found
+
+
+static func _plain(name: String) -> String:
+	return name.to_lower().replace("_", "").replace(" ", "")
 
 
 ## A property's value as JSON, its enum name when it is an int with an enum hint.
@@ -139,8 +157,12 @@ static func prop_to_json(value, info: Dictionary):
 
 static func _number(x) -> float:
 	match typeof(x):
-		TYPE_BOOL, TYPE_INT, TYPE_FLOAT, TYPE_STRING:
+		TYPE_BOOL, TYPE_INT, TYPE_FLOAT:
 			return float(x)
+		TYPE_STRING:
+			var text: String = x.strip_edges()
+			if text.is_valid_float():
+				return text.to_float()
 	unread = true
 	return 0.0
 
@@ -189,12 +211,16 @@ static func to_vector4(j) -> Vector4:
 
 static func to_color(j) -> Color:
 	if typeof(j) == TYPE_STRING:
-		return Color.from_string(j, Color.WHITE)
+		var text: String = j.strip_edges()
+		var color := Color.from_string(text, Color.WHITE)
+		unread = unread or color != Color.from_string(text, Color.BLACK)
+		return color
 	if typeof(j) == TYPE_DICTIONARY:
 		return Color(_number(_field(j, "r")), _number(_field(j, "g")), _number(_field(j, "b")), _number(_field(j, "a", 1.0)))
 	if typeof(j) == TYPE_ARRAY:
 		var f := _floats(j, ["r", "g", "b", "a"])
 		return Color(f[0], f[1], f[2], f[3] if j.size() > 3 else 1.0)
+	unread = unread or j != null
 	return Color.WHITE
 
 
@@ -216,8 +242,39 @@ static func infer(j):
 	return j
 
 
-## A JSON value as the given Variant type. `current`: the target's value now (its type is used when `type` is NIL;
-## a typed array keeps its element type). `resolve`: path -> Object, for object references.
+static func _items(j, type: int) -> Array:
+	var out := []
+	if j != null:
+		for x in (j if typeof(j) == TYPE_ARRAY else [j]):
+			out.append(from_json(x, type))
+	return out
+
+
+static func _fits(obj: Object, info: Dictionary) -> bool:
+	var declared = info.get("script")
+	if declared is Script:
+		var script = obj.get_script()
+		while script is Script and script != declared:
+			script = script.get_base_script()
+		return script == declared
+	var cls := str(info.get("class_name", ""))
+	return not ClassDB.class_exists(cls) or obj.is_class(cls)
+
+
+static func typed_array(list: Array, element: Dictionary) -> Array:
+	if element.is_empty():
+		return list
+	return Array(list, element.type, StringName(str(element.get("class_name", ""))), element.get("script"))
+
+
+static func typed_dictionary(info: Dictionary) -> bool:
+	return info.get("type", TYPE_NIL) == TYPE_DICTIONARY and info.get("hint", 0) in [PROPERTY_HINT_DICTIONARY_TYPE,
+		PROPERTY_HINT_TYPE_STRING]
+
+
+## A JSON value as the given Variant type. `current`: the target's value now (its type is used when `type` is NIL).
+## `info`: the parameter's or the property's, with what rc adds to it: the "script" of a class_name and the "element" a
+## typed array is declared with. `resolve`: path -> Object, for object references.
 static func from_json(j, type: int, current = null, info := {}, resolve := Callable()):
 	if type == TYPE_NIL:
 		if current == null:
@@ -232,7 +289,11 @@ static func from_json(j, type: int, current = null, info := {}, resolve := Calla
 	match type:
 		TYPE_BOOL:
 			if typeof(j) == TYPE_STRING:
-				return j.to_lower() in ["true", "1", "yes", "on"]
+				var word: String = j.strip_edges().to_lower()
+				if word in ["true", "yes", "on"]:
+					return true
+				if word in ["false", "no", "off"]:
+					return false
 			return _number(j) != 0.0
 		TYPE_INT:
 			if typeof(j) == TYPE_STRING:
@@ -240,7 +301,8 @@ static func from_json(j, type: int, current = null, info := {}, resolve := Calla
 					var e = enum_value(j, info.get("hint_string", ""))
 					if e != null:
 						return e
-				return int(j)
+				if j.strip_edges().is_valid_int():
+					return int(j.strip_edges())
 			if typeof(j) == TYPE_BOOL:
 				return 1 if j else 0
 			return int(round(_number(j)))
@@ -290,55 +352,50 @@ static func from_json(j, type: int, current = null, info := {}, resolve := Calla
 				if j == "":
 					return null
 				if resolve.is_valid():
-					return resolve.call(j)
+					var found = resolve.call(j)
+					unread = unread or found != null and not _fits(found, info)
+					return found
 			else:
 				unread = true
 			return null
 		TYPE_DICTIONARY:
+			unread = unread or typed_dictionary(info)
 			if typeof(j) != TYPE_DICTIONARY:
+				unread = unread or j != null
 				return {}
 			var out := {}
 			for k in j:
 				out[k] = infer(j[k])
 			return out
 		TYPE_ARRAY:
-			var list: Array = j if typeof(j) == TYPE_ARRAY else [j]
-			if typeof(current) == TYPE_ARRAY and current.is_typed():
-				var typed: Array = current.duplicate()
-				typed.clear()
-				for x in list:
-					typed.append(from_json(x, current.get_typed_builtin(), null, {}, resolve))
-				return typed
-			var out := []
-			for x in list:
-				out.append(infer(x))
+			var element: Dictionary = info.get("element", {})
+			var out := typed_array([], element)
+			for x in (j if typeof(j) == TYPE_ARRAY else [j]):
+				var v = from_json(x, element.get("type", TYPE_NIL), null, element, resolve)
+				if unread:
+					break
+				out.append(v)
 			return out
 		TYPE_PACKED_STRING_ARRAY:
 			return PackedStringArray(j if typeof(j) == TYPE_ARRAY else [j])
+		TYPE_PACKED_BYTE_ARRAY:
+			return PackedByteArray(_items(j, TYPE_INT))
 		TYPE_PACKED_INT32_ARRAY:
-			return PackedInt32Array(j if typeof(j) == TYPE_ARRAY else [j])
+			return PackedInt32Array(_items(j, TYPE_INT))
 		TYPE_PACKED_INT64_ARRAY:
-			return PackedInt64Array(j if typeof(j) == TYPE_ARRAY else [j])
+			return PackedInt64Array(_items(j, TYPE_INT))
 		TYPE_PACKED_FLOAT32_ARRAY:
-			return PackedFloat32Array(j if typeof(j) == TYPE_ARRAY else [j])
+			return PackedFloat32Array(_items(j, TYPE_FLOAT))
 		TYPE_PACKED_FLOAT64_ARRAY:
-			return PackedFloat64Array(j if typeof(j) == TYPE_ARRAY else [j])
+			return PackedFloat64Array(_items(j, TYPE_FLOAT))
 		TYPE_PACKED_VECTOR2_ARRAY:
-			var out := PackedVector2Array()
-			for x in (j if typeof(j) == TYPE_ARRAY else []):
-				out.append(to_vector2(x))
-			return out
+			return PackedVector2Array(_items(j, TYPE_VECTOR2))
 		TYPE_PACKED_VECTOR3_ARRAY:
-			var out := PackedVector3Array()
-			for x in (j if typeof(j) == TYPE_ARRAY else []):
-				out.append(to_vector3(x))
-			return out
+			return PackedVector3Array(_items(j, TYPE_VECTOR3))
 		TYPE_PACKED_COLOR_ARRAY:
-			var out := PackedColorArray()
-			for x in (j if typeof(j) == TYPE_ARRAY else []):
-				out.append(to_color(x))
-			return out
-	return j
+			return PackedColorArray(_items(j, TYPE_COLOR))
+	unread = true
+	return null
 
 
 static func type_label(info: Dictionary) -> String:
@@ -353,4 +410,6 @@ static func type_label(info: Dictionary) -> String:
 		return "Variant"
 	if t == TYPE_ARRAY and info.get("hint", 0) == PROPERTY_HINT_ARRAY_TYPE:
 		return "Array[%s]" % info.get("hint_string", "")
+	if t == TYPE_DICTIONARY and info.get("hint", 0) == PROPERTY_HINT_DICTIONARY_TYPE:
+		return "Dictionary[%s]" % info.get("hint_string", "").replace(";", ", ")
 	return type_string(t)

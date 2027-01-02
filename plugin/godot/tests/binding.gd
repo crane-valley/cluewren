@@ -27,9 +27,11 @@ static func run(t) -> void:
 		the_editor_attaches_only_for_a_proved_brain(t)
 		a_new_session_gets_no_answer_owed_to_the_one_before(t)
 		a_new_session_drops_the_games_work(t)
+		a_session_not_resumed_in_time_ends(t)
 		a_map_rooted_elsewhere_is_no_scene(t)
 		a_restart_opens_no_scene_elsewhere(t)
 		an_invite_under_a_folder_named_with_a_quote(t)
+		an_owner_check_that_fails(t)
 		the_invite_is_checked_in_order(t)
 		the_handshake(t))
 
@@ -199,6 +201,38 @@ static func a_new_session_gets_no_answer_owed_to_the_one_before(t) -> void:
 	bridge._on_game_message("frame", [6, true, JSON.stringify({"type": "response", "id": 6, "ok": true})], 1)
 	t.expect("binding", "an answer to this session's request is", bridge.link._held.size() == 1 and
 		bridge.link._held[0].contains("\"id\":6"), bridge.link._held)
+	bridge.link.close()
+	bridge.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	bridge.free()
+
+
+class LateLink extends "res://addons/cluewren/lib/link.gd":
+	var late := 0.0
+
+	func _now() -> float:
+		return super() + late
+
+
+static func a_session_not_resumed_in_time_ends(t) -> void:
+	var fake := FakeDebugger.new()
+	var bridge = EditorBridge.new()
+	bridge.debugger = fake
+	bridge.link = LateLink.new()
+	t.root.add_child(bridge)
+	bridge._game_session = 1
+	bridge.run_active = true
+	bridge._record = {"action": "start"}
+	bridge.link.session = "s1"
+	bridge.link.received = 7
+	bridge.link.poll()
+	bridge.link.late = 80.0
+	bridge.link.poll()
+	t.expect("binding", "a session lost 80 s ago can still be resumed", bridge.link.session == "s1" and bridge.link.received == 7
+		and bridge._record != null and not "detach" in fake.sent, fake.sent)
+	bridge.link.late = 91.0
+	bridge.link.poll()
+	t.expect("binding", "one lost 90 s ago is over, its recording too", bridge.link.session == "" and bridge.link.received == 0
+		and bridge._record == null and not bridge.run_active and "detach" in fake.sent, [bridge.link.session, fake.sent])
 	bridge.link.close()
 	bridge.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
 	bridge.free()
@@ -460,6 +494,15 @@ static func an_invite_under_a_folder_named_with_a_quote(t) -> void:
 				found.get("url") == "ws://127.0.0.1:1/v1/bridge" and found.get("secret") == _range(0), found)
 		_remove(root)
 	OS.set_environment("LOCALAPPDATA", saved)
+
+
+static func an_owner_check_that_fails(t) -> void:
+	var nowhere := Discovery.invite_path() + ".none"
+	var discovery = Discovery.new()
+	discovery._ask_windows(nowhere)
+	var found := Discovery._validate(nowhere, discovery._task_said)
+	t.expect("invite", "a check PowerShell couldn't make is refused as that, not as another user's file", found == {"problem":
+		"PowerShell couldn't check who owns %s (exit code 1): refused, see Cluewren's SECURITY.md" % nowhere}, found)
 
 
 ## Each invite fails at more than one check: what it is answered with tells which check came first.

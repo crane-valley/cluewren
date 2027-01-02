@@ -385,6 +385,8 @@ func view2d(args: Dictionary) -> Array:
 	var origin: Vector2 = world.body_center(p)[0] if p is Node2D else world_rect.get_center()
 	var things := {}
 	var s: Node = world.scene()
+	if s == null:
+		return [false, "No scene"]
 	_stack.clear()
 	_stack.append(s)
 	while _stack.size() > 0:

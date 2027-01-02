@@ -360,6 +360,11 @@ A `ui_act` set takes, by the element's kind: slider, `value` (a number); checkbo
 `text` or `value`; combo, `option`, `text` or `value` (an item's text). The first one given in that order counts. With
 none of them, or one that can't be read, it is answered 400 and the element stays as it is.
 
+A Godot `ui_act` click, right_click or double_click scrolls the ScrollContainers around the element to it first. `ui`
+lists only what is on screen: a row past the window's edge is named by its path ("/root/..."). When another control or an
+embedded Window is over the element's middle, it is answered 400 ("<id> is covered by <path> at its middle") before any
+press.
+
 A Godot `ui_act` drag is made as the mouse makes one, every event going into the game's window: a move to the source's
 middle, a press, a move past the drag threshold, a move to the target's middle and a release there. The engine drops on
 the control under that point and tells the source whether the drop was taken. Source and target may each be in the
