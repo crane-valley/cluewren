@@ -136,13 +136,14 @@ Rules:
 ## Your tools here
 
 The game's tools come from the `cluewren` MCP server: probe, use_harness, check_harness, run_harness, snapshot, restart_level,
-report, frames and wait. Read the project and write harness.cs, lib.cs and notes.md with your own file tools. Write nothing
+report, frames, wait and stop. Read the project and write harness.cs, lib.cs and notes.md with your own file tools. Write nothing
 outside {run} and {memory}, and don't change the user's project or the game's files: act on the game only through the
 game's tools.
 
 Call the game's tools one at a time: the game runs only inside a call and is paused between them. A call that takes long
-(an episode, starting the game) answers "still going": call wait until it gives the result. Every game tool answers with the
-time used of the run's budget. Once report says "Reported", the run is over: tell the user its outcome in a few lines.
+(an episode, starting the game) answers "still going": call wait until it gives the result. stop ends an episode, check or
+probe that is stuck and gives its result up to there. Every game tool answers with the time used of the run's budget. Once
+report says "Reported", the run is over: tell the user its outcome in a few lines.
 
 ## Looking at the picture here
 

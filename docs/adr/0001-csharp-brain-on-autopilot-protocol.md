@@ -1,6 +1,6 @@
 # 0001 C# brain on the Autopilot bridge protocol
 
-Status: accepted
+Status: accepted, the protocol version superseded by 0017, the engines amended by 0009
 Date: 2026-10-31
 
 ## Context

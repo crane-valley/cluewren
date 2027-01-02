@@ -1,6 +1,7 @@
 # 0008 The MCP process is the brain, for one run at a time
 
-Status: accepted, which editor a run takes amended by 0015, how an editor is found superseded by 0017
+Status: accepted, which editor a run takes amended by 0015, how an editor is found superseded by 0017, frames and stopping
+amended by 0021, handles on calls amended by 0027
 Date: 2026-10-31
 
 ## Context

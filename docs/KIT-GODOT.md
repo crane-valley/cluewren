@@ -55,7 +55,7 @@ use the project's files and `game.Locs` or `game.Bounds`. Without `ways_up`, `Wa
 itself: walk it to the foot and the top of the ramp or stairs.
 
 UI. `game.Screen()` keys are `<UI>.<Node name>`, `<UI>` being the CanvasLayer or the scene the control belongs to
-(`HUD.ScoreLabel`). `game.Ui()` lists Buttons, CheckBoxes, OptionButtons, Sliders, SpinBoxes and LineEdits; `game.UiAct`
+(`HUD.ScoreLabel`). `game.Ui()` lists Buttons, CheckBoxes, OptionButtons, Sliders, SpinBoxes, LineEdits and TextEdits; `game.UiAct`
 clicks with the mouse at the control's middle.
 
 2D games. Positions are x right, y down pixels as kit `(X = x, Y = 0, Z = -y)`, one unit a pixel: kit X is right, kit Z is

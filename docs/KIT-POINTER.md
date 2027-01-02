@@ -19,6 +19,7 @@
   often ignore a drag that starts over their HUD, and pan the camera while the pointer is at a screen edge: point well
   inside the view. A click lands on whatever is in front at that spot (another object may cover the one you meant):
   check what got selected or ordered.
-- `game.Request("move", ...)` with `direction` (a kit vector), `seconds`, and optional `via` (stick, keys or controller) walks a
-  direction of the kit's frame through the game's move action (its gamepad stick: any direction; its keys: 8
-  directions), or the CharacterController (`controller`); answers `{"moved", "via"}`.
+- `game.Request("move", ...)` with `direction` (a kit vector), `seconds` and optional `scale` (0 to 1) walks a direction of
+  the kit's frame and answers `{"moved", "via"}`. Unity: through the game's move action (its gamepad stick: any
+  direction; its keys: 8 directions) or the CharacterController; `via` (stick, keys or controller) picks one. Godot:
+  through the actions bound to W, A, S and D, or those keys. Unreal: moves the pawn directly and answers only `moved`.

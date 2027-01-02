@@ -1,6 +1,6 @@
 # 0019 One folder in the project: .cluewren
 
-Status: accepted, how the folder is refused amended by 0023
+Status: accepted, how the folder is refused amended by 0023, regression inputs amended by 0025
 Date: 2026-11-16
 Amends: 0003, 0014
 

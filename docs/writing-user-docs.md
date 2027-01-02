@@ -1,7 +1,7 @@
 # Writing the user-facing documents
 
-Applies to README.md, SECURITY.md and every page of the docs site and the landing page (both languages). It does not
-apply to CHANGELOG.md, docs/adr, commit messages or pull requests. `eng/check-docs.ps1` enforces the mechanical part
+Applies to README.md, SECURITY.md, docs/REGRESSION.md and every page of the docs site and the landing page (both
+languages). It does not apply to CHANGELOG.md, docs/adr, commit messages or pull requests. `eng/check-docs.ps1` enforces the mechanical part
 in CI; the rest is checked by reading.
 
 ## Who reads them

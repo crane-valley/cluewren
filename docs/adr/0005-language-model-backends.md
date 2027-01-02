@@ -1,6 +1,6 @@
 # 0005 The language model is the user's own coding agent
 
-Status: accepted
+Status: accepted, where a run's folder and memory live amended by 0019, the editor window only connects and disconnects
 Date: 2026-10-31
 
 ## Context

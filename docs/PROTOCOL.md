@@ -322,16 +322,16 @@ harness code may not send it" from the brain without reaching the plugin. Brain-
 timestep, detectors, record, capture.
 
 ```text
-key        (harness)  {key, mode: tap|hold|release|release_all, value?, rate?, lease?, seconds?} -> {}
-input      (harness)  {action, mode: hold|release|tap, value?} -> {}
-move       (harness)  {direction, scale?, seconds?} -> {moved}
-pointer    (harness)  {screen_x, screen_y} or {world} or {object} -> {screen_x, screen_y, on_screen}
+key        (harness)  {key, mode?: press|hold|release|release_all, value?, rate?, lease?, seconds?} -> {}
+input      (harness)  {action, mode?: press|hold|release, value?} -> {}
+move       (harness)  {direction, scale?, seconds?, via? (Unity)} -> {moved, via (Unity, Godot)}
+pointer    (harness)  {screen_x, screen_y} or {world} or {object} -> {screen_x, screen_y, x, y, on_screen}
 view       (harness)  {max_distance?, max_count?, only?, sonar?, sonar_reach?, sonar_turns?}
                       -> {visible[], camera, body, ...}
 watch      (harness)  {objects[], seconds?, ...} -> {changes[]}
 rc         (harness)  {verb: call|property|describe, body}
                       -> the call's return values, the property values, or the description
-context    (harness)  {} -> {world, character, controller, engine, engine_version, project_dir, session_running,
+context    (harness)  {player? (Unity)} -> {world, character, controller, engine, engine_version, project_dir, session_running,
                       paused, game_time, controls[], ...}
 session    (harness: restart only)
                       {action: status|start|stop|restart, map?, fresh?} -> {running, export_state?, ...}
@@ -345,7 +345,7 @@ ui_act     (harness)  {id, action: click|right_click|double_click|set|drag, to?,
 detectors             {enabled?, thresholds...} -> {}
 record                {action: start|stop, fps?, max_dim?, quality?} -> {recording, width, height} or {frames}
 capture               {max_dim?, quality?} -> {width, height, t, jpeg}
-find       (harness)  {class?, name?, limit?, things?} -> {objects[]}
+find       (harness)  {class?, name?, limit?, things?, inactive? (Unity)} -> {objects[]}
 transforms (harness)  {objects[]} -> {objects{path: {location, rotation, velocity, center, extent} or null}}
 pose       (harness)  {} -> the player's position, eye, rotation, velocity, on-ground state
 movement   (harness)  {} -> the character's movement numbers (walk speed, jump height, gravity, capsule, ...)

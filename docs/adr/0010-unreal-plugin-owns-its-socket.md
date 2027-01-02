@@ -1,6 +1,6 @@
 # 0010 The Unreal plugin owns its socket and crypto, and is Windows only
 
-Status: accepted
+Status: accepted, the gap of two open editors closed by 0017
 Date: 2026-11-01
 
 ## Context

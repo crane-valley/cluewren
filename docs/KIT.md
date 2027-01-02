@@ -241,7 +241,8 @@ Harness:
   level is restarted as it is. Setup can also get through menus itself.
 - `Plan`: the ordered Steps of a request of more than one step (KIT-PLAN.md).
 - `StallSeconds`: seconds of game time the plan may stand still (no step achieved, no option that worked) before the
-  runtime ends the episode as stalled, reporting what was tried and where the player stood. 0: never. Works without a
+  runtime ends the episode as stalled, reporting what was tried and, with the pose in the observation as `_pose`, where the player
+  stood. 0: never. Works without a
   plan too (then only options working count as progress).
 - `Setup`: once, before the episode (the level is fresh): find the things the harness works with, calibrate. When play goes
   on from where it was (run_harness restart=false), the game is paused through Setup and the first observation (reads
