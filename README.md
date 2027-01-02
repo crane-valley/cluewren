@@ -13,12 +13,12 @@ The plugin connects out to the Cluewren process (the brain) on the same machine 
 ## Requirements
 
 - Windows 11 x64 only (Linux and macOS are not supported)
-- ASP.NET Core Runtime 10 (x64), which includes the .NET runtime (the .NET 10 SDK is needed only to build from source)
+- .NET Runtime 10 and ASP.NET Core Runtime 10 (x64), two installers. The .NET 10 SDK has both and is needed only to build from source
 - Claude Code or Codex CLI for agent-led playtests
 - For model-driven play, a TypeSafe API key for the decision model (TypeSafe's Jev). TypeSafe is a separate service with its own account, pricing and terms; Cluewren grants no rights to it
 - One supported game engine:
   - Unity 6000.0 or later
-  - Godot 4 (tested with 4.7.2)
+  - Godot 4.6 or later (tested with 4.7.2)
   - Unreal Engine 5.8 and 5.9 (Win64 only, needs a C++ toolchain to build the plugin, plugin marked beta)
 - No administrator rights are needed
 
@@ -160,7 +160,7 @@ Invalid arguments or a missing `harness.cs` return exit code 2 before the comman
 Use the `cluewren` command and engine plugin from the same release (0.3.4 with 0.3.4). Before inviting an editor, the command checks whether the advertised protocol range includes its protocol; it checks the protocol again in the connection handshake. A different release is not necessarily refused solely because its version differs. A 0.1.x plugin writes no advert, so the 0.3.4 cluewren command does not see that editor at all: `start_run` (and `cluewren run`) say "No editor with the Cluewren plugin is open", or, when other editors are open, "No open editor has that project. Open: ...". Right after an upgrade, that means the project still has the 0.1.x plugin, so install the 0.3.4 plugin there. A 0.3.4 plugin is never invited by a 0.1.x cluewren command and does not connect.
 
 - Unity 6000.0+: `cluewren-unity-0.3.4.zip` (package `com.cranevalley.cluewren` 0.3.4); source `plugin/unity/com.cranevalley.cluewren` - [install](https://docs.cluewren.dev/engines/unity/)
-- Godot 4 (tested with 4.7.2): `cluewren-godot-0.3.4.zip` (unzips to `addons/cluewren` in the project root); source `plugin/godot/addons/cluewren` - [install](https://docs.cluewren.dev/engines/godot/)
+- Godot 4.6 or later (tested with 4.7.2): `cluewren-godot-0.3.4.zip` (unzips to `addons/cluewren` in the project root); source `plugin/godot/addons/cluewren` - [install](https://docs.cluewren.dev/engines/godot/)
 - Unreal Engine (Win64 only, beta): 5.8 and 5.9, `cluewren-unreal-0.3.4.zip` (source, requires a C++ toolchain) - [install](https://docs.cluewren.dev/engines/unreal/)
 
 ## Privacy

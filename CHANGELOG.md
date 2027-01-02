@@ -57,6 +57,7 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - `report` refuses a `summary` that is not a string. Such a report made every later `start_run` in the project fail.
 - A run ends even if its report cannot be saved, and the agent is asked to tell you the outcome. Until now the run stayed open and blocked the next one.
 - `cluewren connect claude` recognises its own entry when Cluewren is in a folder with a non-ASCII name, such as a Japanese user name.
+- The instructions of a run name the `stop` tool, and say what `move` does on each engine.
 
 ## [0.3.4] - 2026-12-31
 

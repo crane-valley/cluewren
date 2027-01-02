@@ -84,14 +84,14 @@ Keep JSON reports, compiler logs and editor logs private. Only publish the [JUni
   - After a session ends nothing already read is delivered or forwarded and requests being served are cancelled.
   - The child cannot send raw messages to the game (a `send` from the child ends the session).
   - A notification from the child that an episode began or ended, for another episode than the one being played, ends the session.
-  - Messages from the game that nobody reads (for example a recording a harness starts under `cluewren run`) are kept to the newest 32; older ones are dropped.
+  - Messages from the game that nobody reads are kept to the newest 32; older ones are dropped.
 
 #### The link to the game is bounded
 
 - Messages the harness has the brain send to the game (a message that expects no reply, such as input; a request; a status) are taken only while less than 16 MiB waits to be written to the game. A request that is not taken fails at once, a status is dropped, and a message that expects no reply and is not taken ends the child's session (and kills the child, as every other violation does). The brain's own messages to the game (releasing held input, pausing, ending a run) are always sent.
 - The messages kept for replay after a reconnect are at most 1024 messages and 32 MiB.
 - So what the brain holds for the game on behalf of a child is at most 16 MiB waiting plus 32 MiB kept for replay.
-- A reconnect (an editor coming back after a script reload) that needs a request dropped from the messages kept for replay is not resumed: the brain ends the connection and the run ("the game came back after requests it missed were no longer kept"). The editor sees a normal disconnect.
+- A reconnect (an editor coming back after a script reload) that needs a request dropped from the messages kept for replay is not resumed: the brain ends the connection and the run ("the game resumed with an invalid position or missed requests no longer kept"). The editor sees a normal disconnect.
 - Requests reach the game in the order they were made, also across reconnects, and a reconnect does not repeat a request the game already has.
 
 #### What is not guaranteed
@@ -114,9 +114,9 @@ Keep JSON reports, compiler logs and editor logs private. Only publish the [JUni
 
 ### MCP tool annotations
 
-MCP tool annotations say what the tools do: only `wait` and `frames` are read-only; all others (including `stop`) act on the live game or editor or write files (destructive); `start_run`, `probe`, `check_harness`, `run_harness` can reach the TypeSafe API (open world). Each tool has a title. Clients that ask before destructive tools will ask.
+MCP tool annotations say what the tools do: only `wait`, `frames` and `host_status` are read-only; all others (including `stop`) act on the live game or editor or write files (destructive); `start_run`, `probe`, `check_harness`, `run_harness` can reach the TypeSafe API (open world). Each tool has a title. Clients that ask before destructive tools will ask.
 
-The `stop` tool ends the episode, check or probe still going where it is: the keys are let go and the game is paused; then call `wait` for what it gave until then. It and a client's cancellation (`notifications/cancelled`) act only on a call that plays: `probe`, `check_harness`, `run_harness`. For another call still going (`start_run`, for example), `stop` answers "<tool> is still going and can't be stopped: call wait."; for one that has already ended, "<tool> has ended: call wait for its result." A cancellation of the `wait` request stops the play it waits for. A stop that arrives while the call is still compiling or starting its child is kept, and the call answers "Stopped before it began."
+The `stop` tool ends the episode, check or probe still going where it is: the keys are let go, the game is paused, and `stop` answers with what the call gave until then. It and a client's cancellation (`notifications/cancelled`) act only on a call that plays: `probe`, `check_harness`, `run_harness`. For another call still going (`start_run`, for example), `stop` answers "<tool> is still going and can't be stopped: call wait."; for one that has already ended, it gives that call's result. A cancellation of the `wait` request stops the play it waits for. A stop that arrives while the call is still compiling or starting its child is kept, and the call answers "Stopped before it began."
 
 When a subagent starts its own `cluewren mcp` in the same working folder, it passes the `frame_run` identifier from the generated `INSTRUCTIONS.md` example to `frames` along with the episode and game times. Each run has its own named pipe, which only the current user can open. The identifier selects the intended run, including when multiple runs share a folder; an absent or incorrect identifier cannot retrieve another run. Only `frames` uses this route; frames are never written to disk.
 

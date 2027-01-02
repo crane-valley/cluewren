@@ -1,6 +1,6 @@
 # 0021 A second cluewren process reaches a run's frames, and a call can be stopped
 
-Status: accepted, what `stop` answers amended by 0028
+Status: accepted, what `stop` answers amended by 0028, handles on calls amended by 0027
 Date: 2026-11-16
 Amends: 0008
 
