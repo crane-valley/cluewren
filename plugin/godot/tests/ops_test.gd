@@ -60,8 +60,16 @@ static func run(test) -> void:
 	detector_settings(test)
 	names_load_nothing(test)
 	calls_that_cant_be_made(test)
+	values_as_text(test)
+	enums_by_name(test)
+	typed_arrays(test)
+	argument_names(test)
+	modifiers_and_buttons(test)
+	stretched_window(test)
+	movement_keys(test)
 	drag(test)
 	set_values(test)
+	covered_clicks(test)
 	stale_elements(test)
 	hidden_hosts(test)
 	visibility_chain(test)
@@ -69,6 +77,7 @@ static func run(test) -> void:
 	meshes(test)
 	test.current_scene = null
 	scene.free()
+	view_without_a_scene(test)
 	Engine.max_fps = max_fps
 
 
@@ -106,6 +115,19 @@ static func _status(answers: Array) -> int:
 	if answers.size() != 1 or typeof(answers[0]) != TYPE_DICTIONARY or answers[0].get("ok", true):
 		return 0
 	return int(answers[0].get("status", 0))
+
+
+static func _error(answers: Array) -> String:
+	return str(answers[0].get("error", "")) if _status(answers) != 0 else ""
+
+
+static func _call(game: Game, function: String, parameters, path := "/root/Probe") -> Array:
+	return _ask(game, "rc", {"verb": "call", "body": {"objectPath": path, "functionName": function, "parameters": parameters}})
+
+
+static func _write(game: Game, property: String, value) -> Array:
+	return _ask(game, "rc", {"verb": "property", "body": {"objectPath": "/root/Probe", "propertyName": property,
+		"propertyValue": {property: value}}})
 
 
 static func numbers(test, body: CharacterBody3D) -> void:
@@ -354,6 +376,206 @@ static func calls_that_cant_be_made(test) -> void:
 		"objectPath": "/root/Probe", "functionName": "pick_safe", "parameters": []}})), game.sent)
 	probe.asked = 0
 	game.free()
+
+
+static func values_as_text(test) -> void:
+	var game := _game(test)
+	var probe = test.root.get_node("Probe")
+	var errors: int = test._errors.count()
+	for row in [["score", "fast", "int"], ["speed", "1.5 m", "float"], ["armed", "maybe", "bool"], ["tint", "reddish", "Color"],
+			["state", "PATROL", "IDLE, CHASE, ATTACK_NOW"], ["shown", "PATROL", "Idle, Chase, Attack Now"],
+			["process_mode", "SOMETIMES", "Disabled"]]:
+		var before = probe.get(row[0])
+		var said := _write(game, row[0], row[1])
+		test.expect("text", "%s refuses \"%s\", naming it and what it takes" % [row[0], row[1]], _status(said) == 400
+			and _error(said).contains(row[1]) and _error(said).contains(row[2]), game.sent)
+		test.expect("text", "and %s keeps its value" % row[0], probe.get(row[0]) == before, probe.get(row[0]))
+	for row in [["score", " 7 ", 7], ["speed", " 2.5 ", 2.5], ["armed", "Yes", true], ["armed", "off", false],
+			["tint", " #00ff00 ", Color(0, 1, 0)], ["tint", "blue", Color.BLUE], ["state", "CHASE", 1], ["state", "attack now", 2],
+			["state", " 1 ", 1], ["shown", "ATTACK_NOW", 2]]:
+		var said := _write(game, row[0], row[1])
+		test.expect("text", "%s takes \"%s\"" % [row[0], row[1]], _ok(said) and probe.get(row[0]) == row[2],
+			[game.sent, probe.get(row[0])])
+	test.expect("text", "with no error logged", test._errors.count() == errors)
+	probe.score = 3
+	game.free()
+
+
+static func enums_by_name(test) -> void:
+	var game := _game(test)
+	var probe = test.root.get_node("Probe")
+	var errors: int = test._errors.count()
+	probe.state = 0
+	var said := _call(game, "set_state", {"to": "PATROL"})
+	test.expect("enums", "a parameter refuses a name its enum hasn't and tells those it has", _status(said) == 400
+		and _error(said).contains("PATROL") and _error(said).contains("IDLE, CHASE, ATTACK_NOW") and probe.state == 0, game.sent)
+	said = _call(game, "set_state", {"to": "ATTACK_NOW"})
+	test.expect("enums", "and takes one it has", _ok(said) and probe.state == 2, game.sent)
+	said = _call(game, "set_process_mode", ["PROCESS_MODE_ALWAYS"])
+	test.expect("enums", "so does a parameter of the engine's", _ok(said) and probe.process_mode == Node.PROCESS_MODE_ALWAYS, game.sent)
+	probe.process_mode = Node.PROCESS_MODE_INHERIT
+	game.rc._classes = {"EnumFixture": "res://tests/fixture.gd", "EnumData": "res://.cluewren/runs/x/work/evil.gd"}
+	test.expect("enums", "one of a class_name is known", game.rc._enum("EnumFixture.State").get("hint_string") == "IDLE:0,CHASE:1,ATTACK_NOW:2",
+		game.rc._enum("EnumFixture.State"))
+	for label in ["EnumData.State", "res://.cluewren/runs/x/work/evil.gd.State", "res://tests/../.cluewren/evil.gd.State",
+			"res://addons/cluewren/lib/rc.gd.REFUSED_MEMBERS"]:
+		test.expect("enums", "%s is not looked up" % label, game.rc._enum(label).is_empty(), game.rc._enum(label))
+	test.expect("enums", "with no error logged", test._errors.count() == errors)
+	game.free()
+
+
+static func typed_arrays(test) -> void:
+	var game := _game(test)
+	var plain := Node.new()
+	plain.name = "TypedPlain"
+	test.root.add_child(plain)
+	var errors: int = test._errors.count()
+	for row in [["sum_of", [[1.0, "2", 3.0]], 6.0], ["sum_of", {"numbers": []}, 0.0], ["states_of", [["CHASE", 2.0]], [1.0, 2.0]],
+			["nodes_of", [["/root/Probe"]], 1.0], ["nodes_of", {"all": []}, 0.0]]:
+		var said := _call(game, row[0], row[1])
+		test.expect("typed", "%s runs with %s" % [row[0], JSON.stringify(row[1])], _ok(said)
+			and said[0].result.ReturnValue == row[2], game.sent)
+	for row in [["sum_of", [["many"]], "Array[int]"], ["states_of", [["PATROL"]], "IDLE, CHASE, ATTACK_NOW"],
+			["nodes_of", [["/root/TypedPlain"]], "Array[Node3D]"], ["nodes_of", [[3.0]], "Array[Node3D]"],
+			["mapped", [{"a": 1.0}], "typed dictionary"]]:
+		var said := _call(game, row[0], row[1])
+		test.expect("typed", "%s is refused with %s" % [row[0], JSON.stringify(row[1])], _status(said) == 400
+			and _error(said).contains(row[2]), game.sent)
+	var said := _call(game, "tuned", {})
+	test.expect("typed", "a typed default runs, or is refused and not answered as done", _status(said) == 400
+		or _ok(said) and said[0].result.ReturnValue == 2, game.sent)
+	said = _write(game, "items", ["/root/TypedPlain"])
+	test.expect("typed", "a list of resources takes no node", _status(said) == 400
+		and test.root.get_node("Probe").items.is_empty(), game.sent)
+	test.expect("typed", "with no error logged", test._errors.count() == errors)
+	plain.free()
+	game.free()
+
+
+const DERIVED := """extends "res://tests/fixture.gd"
+func add(a: int, b: int, c := 0) -> int:
+	return a + b + c
+"""
+
+
+static func argument_names(test) -> void:
+	var game := _game(test)
+	var derived := Node3D.new()
+	derived.name = "Derived"
+	derived.set_script(_scripted(DERIVED))
+	test.root.add_child(derived)
+	for parameters in [{"a": 1.0, "b": 2.0, "c": 4.0}, [1.0, 2.0, 4.0]]:
+		var said := _call(game, "add", parameters, "/root/Derived")
+		test.expect("names", "a function takes the parameters its own script gives it: %s" % JSON.stringify(parameters),
+			_ok(said) and said[0].result.ReturnValue == 7, game.sent)
+	derived.free()
+	for parameters in [{"a": 1.0, "b": 2.0, "bb": 4.0}, {"a": 1.0, "b": 2.0, "A": 4.0}]:
+		var said := _call(game, "add", parameters)
+		test.expect("names", "%s is refused with the name it has too many and those it takes" % JSON.stringify(parameters),
+			_status(said) == 400 and _error(said).contains("unknown argument(s) %s; it takes a, b" % parameters.keys()[2]), game.sent)
+	var said := _call(game, "get_name", {"of": "x"})
+	test.expect("names", "a function without parameters says so", _status(said) == 400
+		and _error(said).contains("unknown argument(s) of; it takes none"), game.sent)
+	said = _call(game, "add", {"A": 1.0, "b": 2.0})
+	test.expect("names", "a name in another case is read", _ok(said) and said[0].result.ReturnValue == 3, game.sent)
+	said = _call(game, "add", {"a": 1.0, "b": 2.0, "file": "res://.godot/x.tres"})
+	test.expect("names", "a path rc refuses is refused as that, whatever its name", _status(said) == 403, game.sent)
+	game.free()
+
+
+class Heard extends Node:
+	var seen := []
+
+	func _input(event: InputEvent) -> void:
+		seen.append(event)
+
+	func last() -> Dictionary:
+		var event = seen.back()
+		if not event is InputEventWithModifiers:
+			return {}
+		return {"shift": event.shift_pressed, "ctrl": event.ctrl_pressed,
+			"unicode": event.unicode if event is InputEventKey else 0,
+			"buttons": int(event.button_mask) if event is InputEventMouse else 0}
+
+
+static func modifiers_and_buttons(test) -> void:
+	var game := _game(test)
+	var heard := Heard.new()
+	test.root.add_child(heard)
+	var left := MOUSE_BUTTON_MASK_LEFT
+	var right := MOUSE_BUTTON_MASK_RIGHT
+	for row in [["LeftShift", "hold", {"shift": false, "ctrl": false, "unicode": 0, "buttons": 0}],
+			["W", "hold", {"shift": true, "ctrl": false, "unicode": "W".unicode_at(0), "buttons": 0}],
+			["LeftMouseButton", "hold", {"shift": true, "ctrl": false, "unicode": 0, "buttons": left}],
+			["MouseX", "press", {"shift": true, "ctrl": false, "unicode": 0, "buttons": left}],
+			["RightMouseButton", "hold", {"shift": true, "ctrl": false, "unicode": 0, "buttons": left | right}],
+			["RightMouseButton", "release", {"shift": true, "ctrl": false, "unicode": 0, "buttons": left}],
+			["LeftShift", "release", {"shift": false, "ctrl": false, "unicode": 0, "buttons": 0}],
+			["MouseX", "press", {"shift": false, "ctrl": false, "unicode": 0, "buttons": left}]]:
+		_ask(game, "key", {"key": row[0], "mode": row[1]})
+		test.expect("held", "%s %s tells what is held with it" % [row[0], row[1]], heard.last() == row[2], heard.last())
+	game._release_all()
+	heard.free()
+	game.free()
+
+
+static func stretched_window(test) -> void:
+	var game := _game(test)
+	var window: Window = test.root
+	var before := [window.size, window.content_scale_size, window.content_scale_mode]
+	window.size = Vector2i(800, 600)
+	window.content_scale_size = Vector2i(400, 300)
+	window.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	var heard := Heard.new()
+	window.add_child(heard)
+	_ask(game, "key", {"key": "LeftMouseButton", "mode": "hold"})
+	var at: Vector2 = heard.seen.back().position if not heard.seen.is_empty() else Vector2.INF
+	test.expect("stretched", "a mouse button goes down in the middle of a stretched view", at.is_equal_approx(Vector2(200, 150)),
+		[at, window.get_visible_rect()])
+	game._release_all()
+	heard.free()
+	window.content_scale_mode = before[2]
+	window.content_scale_size = before[1]
+	window.size = before[0]
+	game.free()
+
+
+static func movement_keys(test) -> void:
+	var game := _game(test)
+	var bound := [["test_quick_save", KEY_S, true], ["test_back", KEY_S, false], ["test_climb", KEY_W, false],
+		["test_forward", KEY_W, false]]
+	for row in bound:
+		var event := InputEventKey.new()
+		event.keycode = row[1]
+		event.ctrl_pressed = row[2]
+		InputMap.add_action(row[0])
+		InputMap.action_add_event(row[0], event)
+	var actions := game._move_actions()
+	test.expect("move", "an action that needs Ctrl is none of the key's", actions[1] == "test_back", actions)
+	_ask(game, "move", {"direction": {"X": 1.0, "Y": 0.0, "Z": 0.0}, "seconds": 8.0})
+	game._process(0.016)
+	test.expect("move", "a key with two actions is pressed itself, for both", Input.is_key_pressed(KEY_W)
+		and Input.is_action_pressed("test_climb") and Input.is_action_pressed("test_forward"), actions)
+	game._release_all()
+	game._process(0.016)
+	test.expect("move", "and let go", not Input.is_key_pressed(KEY_W) and not Input.is_action_pressed("test_forward"))
+	for row in bound:
+		InputMap.erase_action(row[0])
+	game.free()
+
+
+static func view_without_a_scene(test) -> void:
+	var player := CharacterBody2D.new()
+	player.name = "Player2D"
+	player.add_child(Camera2D.new())
+	test.root.add_child(player)
+	var game := _game(test)
+	var errors: int = test._errors.count()
+	var said := _ask(game, "view")
+	test.expect("view", "a 2D game without a current scene is answered", _status(said) == 400
+		and _error(said).contains("No scene") and test._errors.count() == errors, game.sent)
+	game.free()
+	player.free()
 
 
 # A slot as inventories make one: it gives up its item when a drag takes it, and gets it back when the drag fails.
@@ -788,6 +1010,64 @@ static func _set_value(game: Game, name: String, given: Dictionary) -> Array:
 	var args := {"id": "SetUI." + name, "action": "set"}
 	args.merge(given)
 	return _ask(game, "ui_act", args)
+
+
+static func covered_clicks(test) -> void:
+	var game := _game(test)
+	var window_size: Vector2i = test.root.size
+	test.root.size = Vector2i(800, 600)
+	var ui := Control.new()
+	ui.name = "CoverUI"
+	ui.size = Vector2(800, 600)
+	test.root.add_child(ui)
+	var under = _control(ui, Button.new(), "Under", BUTTON, Vector2(20, 20), Vector2(80, 30))
+	var cover = _control(ui, Button.new(), "Cover", BUTTON, Vector2(10, 10), Vector2(120, 60))
+	var emitted := [0]
+	under.pressed.connect(func(): emitted[0] += 1)
+	var errors: int = test._errors.count()
+	for action in ["click", "right_click", "double_click"]:
+		var said := _ask(game, "ui_act", {"id": "/root/CoverUI/Under", "action": action})
+		test.expect("covered", "a %s on a covered button is answered 400 with what covers it" % action, _status(said) == 400
+			and _error(said).contains("/root/CoverUI/Cover"), game.sent)
+	test.expect("covered", "and neither button is pressed or signalled", under.presses == 0 and emitted[0] == 0
+		and cover.presses == 0, [under.presses, emitted[0], cover.presses])
+	cover.visible = false
+	test.expect("covered", "the button is clicked once nothing covers it", _ok(_ask(game, "ui_act", {"id": "/root/CoverUI/Under",
+		"action": "click"})) and under.presses == 1, game.sent)
+	var bag := Window.new()
+	bag.name = "CoverBag"
+	bag.position = Vector2i(300, 300)
+	bag.size = Vector2i(200, 100)
+	test.root.add_child(bag)
+	var behind = _control(ui, Button.new(), "Behind", BUTTON, Vector2(350, 330), Vector2(80, 30))
+	var hidden := _ask(game, "ui_act", {"id": "/root/CoverUI/Behind", "action": "click"})
+	test.expect("covered", "a button behind an embedded Window is answered 400 with the Window", _status(hidden) == 400
+		and _error(hidden).contains("/root/CoverBag") and behind.presses == 0, game.sent)
+	bag.free()
+	var list := ScrollContainer.new()
+	list.name = "List"
+	list.position = Vector2(20, 100)
+	list.size = Vector2(140, 100)
+	ui.add_child(list)
+	var rows := Control.new()
+	rows.name = "Rows"
+	rows.custom_minimum_size = Vector2(100, 500)
+	list.add_child(rows)
+	var row = _control(rows, Button.new(), "Row", BUTTON, Vector2(0, 300), Vector2(80, 30))
+	var below = _control(ui, Button.new(), "Below", BUTTON, Vector2(20, 390), Vector2(120, 50))
+	list.get_minimum_size()
+	list.notification(Container.NOTIFICATION_SORT_CHILDREN)
+	test.expect("covered", "a row starts out of its list, at another button's place",
+		below.get_global_rect().encloses(row.get_global_rect()), row.get_global_rect())
+	var scrolled := _ask(game, "ui_act", {"id": "/root/CoverUI/List/Rows/Row", "action": "click"})
+	test.expect("covered", "the row is scrolled to and clicked with the mouse", _ok(scrolled)
+		and scrolled[0].result.via == "mouse" and row.presses == 1 and list.get_global_rect().encloses(row.get_global_rect()),
+		[game.sent, row.get_global_rect()])
+	test.expect("covered", "and the button at its first place is not", below.presses == 0, below.presses)
+	test.expect("covered", "with no error logged", test._errors.count() == errors)
+	ui.free()
+	test.root.size = window_size
+	game.free()
 
 
 ## An id from a listing names what is on screen when it is used, as for Unity and Unreal: a control hidden, taken out of

@@ -24,6 +24,7 @@ const Media = preload("lib/media.gd")
 const Discovery = preload("lib/discovery.gd")
 const Arguments = preload("lib/arguments.gd")
 const SESSION_TIMEOUT := 60.0
+const MAX_LISTED := 12
 const RESUME_META := &"cluewren_resume"
 const BUSY_SLEEP_USEC := 1000
 
@@ -60,6 +61,7 @@ func _ready() -> void:
 	link.on_welcomed = _on_welcomed
 	link.on_closed = _on_closed
 	link.on_refused = _on_refused
+	link.on_expired = _end_session
 	debugger.game_message.connect(_on_game_message)
 	debugger.session_started.connect(_on_session_started)
 	debugger.session_stopped.connect(_on_session_stopped)
@@ -205,13 +207,17 @@ func _on_closed(was_connected: bool) -> void:
 		return
 	_set_busy(false)
 	if link.session == "":
-		run_active = false
-		_record = null
-		_record_starts.clear()
-		_detach()
+		_end_session()
 	elif _game_session >= 0:
 		debugger.send(_game_session, "release", [])
 	state_changed.emit()
+
+
+func _end_session() -> void:
+	run_active = false
+	_record = null
+	_record_starts.clear()
+	_detach()
 
 
 func _on_refused() -> void:
@@ -346,6 +352,29 @@ func _is_playing_scene() -> bool:
 	return EditorInterface.is_playing_scene()
 
 
+func _plays(id, scene: String) -> bool:
+	_play(scene)
+	if _is_playing_scene():
+		return true
+	if scene != "":
+		_respond_error(id, "%s didn't start: see the Godot editor's output" % scene, 500)
+	elif str(ProjectSettings.get_setting("application/run/main_scene", "")) != "":
+		_respond_error(id, "The main scene didn't start: see the Godot editor's output", 500)
+	else:
+		var scenes := Export.scenes()
+		var more := " (and %d more)" % (scenes.size() - MAX_LISTED) if scenes.size() > MAX_LISTED else ""
+		_respond_error(id, "The project has no main scene. " + ("It has no other scene either" if scenes.is_empty()
+			else "Retry start_run with level, one of %s%s" % [", ".join(scenes.slice(0, MAX_LISTED)), more]), 500)
+	return false
+
+
+func _ended_early(id) -> bool:
+	if _game_ready or _is_playing_scene():
+		return false
+	_respond_error(id, "The play session ended before the game answered: see the Godot editor's output", 500)
+	return true
+
+
 func _write_summary() -> void:
 	if _summary_written():
 		_summary_task = WorkerThreadPool.add_task(_export, false, "Cluewren export")
@@ -384,7 +413,8 @@ func _session(id, args: Dictionary, text: String) -> void:
 		"start":
 			_write_summary()
 			if not _game_ready and not _is_playing_scene():
-				_play(scene)
+				if not _plays(id, scene):
+					return
 				_last_played = scene  # (what a restart without a map plays again)
 			_wait_ready(id, scene, text)
 		"stop":
@@ -421,20 +451,22 @@ func _session(id, args: Dictionary, text: String) -> void:
 			var phase := {"stopping": EditorInterface.is_playing_scene()}
 			if phase.stopping:
 				EditorInterface.stop_playing_scene()
-			else:
-				_play(target)
+			elif not _plays(id, target):
+				return
 			var started := _now()
 			_pending.append({"tick": func(now: float) -> bool:
 				if phase.stopping:
 					if not EditorInterface.is_playing_scene():
 						phase.stopping = false
-						_play(target)
+						return not _plays(id, target)
 					elif now - started > SESSION_TIMEOUT:
 						_respond_error(id, "Timed out waiting for the play session to stop", 500)
 						return true
 					return false
 				if _game_ready and _game_gen > gen:
 					_respond(id, {"running": true})
+					return true
+				if _ended_early(id):
 					return true
 				if now - started > SESSION_TIMEOUT:
 					_respond_error(id, "Timed out waiting for the play session", 500)
@@ -454,6 +486,8 @@ func _wait_ready(id, scene: String, text: String) -> void:
 			# The game may have changed scenes after launch; only it can confirm what is running.
 			if _forward(id, text):
 				return true
+		if _ended_early(id):
+			return true
 		if now - started > SESSION_TIMEOUT:
 			var waiting_for := "the play session" if scene == "" else "%s to open in the play session" % scene
 			_respond_error(id, "Timed out waiting for %s" % waiting_for, 500)

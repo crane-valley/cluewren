@@ -12,6 +12,7 @@ const Handshake = preload("handshake.gd")
 const MAX_BACKOFF := 15.0
 const LOOK_SECONDS := 1.0
 const CONNECT_SECONDS := 10.0
+const RESUME_SECONDS := 90.0
 const MAX_HELD := 200
 const CLOSE_NORMAL := 1000
 const CLOSE_POLICY := 1008
@@ -40,6 +41,7 @@ var on_frame: Callable  # (frame: Dictionary, text: String)
 var on_welcomed: Callable  # (resumed: bool)
 var on_closed: Callable  # (was_connected: bool)
 var on_refused: Callable  # ()
+var on_expired: Callable  # (): the session wasn't resumed in time
 
 var _discovery := Discovery.new()
 var _json := JSON.new()
@@ -48,6 +50,7 @@ var _nonce := PackedByteArray()
 var _said_hello := false
 var _asked_resume := ""
 var _deadline := 0.0
+var _lost_at := 0.0
 var _held := PackedStringArray()
 var _refused := false  # the problem is a brain's refusal: it stays shown when that brain takes its invite away
 static var _control_chars := RegEx.create_from_string("[\\x00-\\x1f]")
@@ -160,6 +163,7 @@ func _send_hello() -> void:
 
 ## Poll the socket; each frame that came in goes to on_frame.
 func poll() -> void:
+	_expire()
 	if ws == null:
 		if want and _now() >= next_try:
 			_connect()
@@ -183,6 +187,20 @@ func poll() -> void:
 		problem = "No welcome from %s within %d s" % [url, int(CONNECT_SECONDS)]
 		close_socket()
 		_schedule()
+
+
+func _expire() -> void:
+	if connected or session == "":
+		_lost_at = 0.0
+	elif _lost_at == 0.0:
+		_lost_at = _now()
+	elif _now() - _lost_at >= RESUME_SECONDS:
+		session = ""
+		received = 0
+		_asked_resume = ""
+		_held.clear()
+		if on_expired.is_valid():
+			on_expired.call()
 
 
 func _closed() -> void:

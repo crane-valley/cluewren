@@ -6,9 +6,11 @@
 ## the nearest scene instance above it, else "Screen" (controls built in code); repeated keys get "#2", "#3".
 ## A text or control counts when it is visible in the tree, on the viewport and not fully transparent.
 ## ui_act acts as the player's mouse does: a click is a mouse press and release pushed into the viewport at the
-## control's middle (so an overlay that stops the mouse stops it too); when that doesn't press it (nothing took the
+## control's middle, once it is scrolled to and nothing covers it there; when that doesn't press it (nothing took the
 ## click), the control's `pressed` signal is emitted instead and the answer says "via": "signal".
 extends RefCounted
+
+const Keys = preload("keys.gd")
 
 var host: Node
 var _last := {}  # id -> Control, from the latest listing
@@ -273,6 +275,7 @@ func _push_motion(vp: Viewport, from: Vector2, to: Vector2, mask: int) -> void:
 	motion.global_position = to
 	motion.relative = to - from
 	motion.button_mask = mask
+	Keys.set_modifiers(motion)
 	vp.push_input(motion, true)
 
 
@@ -285,6 +288,7 @@ func _push_button(vp: Viewport, button: int, pos: Vector2, pressed: bool, double
 	ev.position = pos
 	ev.global_position = pos
 	ev.button_mask = (1 << (button - 1)) if pressed else 0
+	Keys.set_modifiers(ev)
 	vp.push_input(ev, true)
 
 
@@ -484,6 +488,46 @@ func _drag(c: Control, to: Control, id: String, to_id: String) -> Array:
 	return [true, {}] if why == "" else [false, why]
 
 
+func _reach(c: Control, id: String) -> String:
+	var root := c.get_tree().root
+	var vp := c.get_viewport()
+	var box := c.get_parent()
+	while box != null and box != vp:
+		if box is ScrollContainer:
+			box.ensure_control_visible(c)
+			# The engine moves what is scrolled at the end of the frame, after the click.
+			box.notification(Container.NOTIFICATION_SORT_CHILDREN)
+		box = box.get_parent()
+	var at := c.get_global_transform_with_canvas() * (c.size / 2.0)
+	var passed_on := _unreached(vp, root) == ""
+	var pointer := _in_window(root, vp, at) if passed_on else at
+	_push_motion(root if passed_on else vp, pointer, pointer, 0)
+	if not (is_instance_valid(c) and c.is_inside_tree()):
+		return "%s left the tree when the pointer came over it" % id
+	var over: Node = null
+	if _takes(vp.gui_get_hovered_control(), at, c):
+		over = vp.gui_get_hovered_control()
+	elif passed_on and _takes(root.gui_get_hovered_control(), pointer, c):
+		over = root.gui_get_hovered_control()
+	elif passed_on:
+		var windows := root.get_embedded_subwindows()
+		windows.reverse()
+		for w in windows:
+			if w.is_ancestor_of(c):
+				break
+			if Rect2i(w.position, w.size).has_point(Vector2i(pointer)) and not w.mouse_passthrough:
+				over = w
+				break
+	return "" if over == null else "%s is covered by %s at its middle" % [id, str(over.get_path())]
+
+
+## The engine goes on giving a control an earlier move left as the hovered one: it counts only where the mouse is now.
+static func _takes(over: Control, at: Vector2, c: Control) -> bool:
+	if over == null or over == c or c.is_ancestor_of(over) or over.is_ancestor_of(c):
+		return false
+	return Rect2(Vector2.ZERO, over.size).has_point(over.get_global_transform_with_canvas().affine_inverse() * at)
+
+
 func act(args: Dictionary) -> Array:
 	var id := str(args.get("id", ""))
 	var action := str(args.get("action", "click"))
@@ -492,6 +536,10 @@ func act(args: Dictionary) -> Array:
 		return [false, "no element %s on screen" % id]
 	if c is BaseButton and c.disabled:
 		return [false, "%s is disabled" % id]
+	if action in ["click", "right_click", "double_click"]:
+		var why := _reach(c, id)
+		if why != "":
+			return [false, why]
 	match action:
 		"click":
 			if c is OptionButton:

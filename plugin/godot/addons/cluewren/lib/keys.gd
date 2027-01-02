@@ -209,17 +209,29 @@ static func controls() -> Array:
 	return out
 
 
-## The action a key (an Unreal name) is bound to, preferring the game's own actions over ui_* ones; "" when none.
-static func action_for_key(name: String) -> String:
+## The game's own actions a key (an Unreal name) sets off with no modifier held; when there are none, the first ui_* one.
+static func actions_for_key(name: String) -> Array:
 	var s := spec(name)
 	if s.get("kind", "") != "key":
-		return ""
-	var found := ""
+		return []
+	var own := []
+	var ui := []
 	for action in InputMap.get_actions():
 		for ev in InputMap.action_get_events(action):
-			if ev is InputEventKey and (ev.keycode == s.keycode or ev.physical_keycode == s.keycode):
-				if not str(action).begins_with("ui_"):
-					return str(action)
-				if found == "":
-					found = str(action)
-	return found
+			if ev is InputEventKey and (ev.keycode == s.keycode or ev.physical_keycode == s.keycode) \
+					and ev.get_modifiers_mask() == 0:
+				if str(action).begins_with("ui_"):
+					ui.append(str(action))
+				else:
+					own.append(str(action))
+				break
+	return own if not own.is_empty() else ui.slice(0, 1)
+
+
+## (the engine's own event for a modifier's key doesn't tell that modifier as held)
+static func set_modifiers(ev: InputEventWithModifiers) -> void:
+	var own: int = ev.keycode if ev is InputEventKey else KEY_NONE
+	ev.shift_pressed = own != KEY_SHIFT and Input.is_key_pressed(KEY_SHIFT)
+	ev.ctrl_pressed = own != KEY_CTRL and Input.is_key_pressed(KEY_CTRL)
+	ev.alt_pressed = own != KEY_ALT and Input.is_key_pressed(KEY_ALT)
+	ev.meta_pressed = own != KEY_META and Input.is_key_pressed(KEY_META)
