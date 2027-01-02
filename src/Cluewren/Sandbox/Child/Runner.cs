@@ -11,7 +11,7 @@ sealed class Runner
     const int MinDecisions = 3;
     // The brain ends a child whose line passes 4 MiB, and a character can take six bytes there.
     const int MaxText = 50_000;
-    const int MaxFacts = 100_000;
+    const int MaxFacts = 500_000;
 
     static readonly JsonSerializerOptions Snake = new()
     {

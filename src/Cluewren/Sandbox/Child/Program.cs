@@ -37,7 +37,14 @@ sealed class Printed(int most)
         {
             var first = Math.Min(Half - _start.Length, text.Length);
             _start.Append(text[..first]);
-            _end.Append(text[first..]);
+            text = text[first..];
+            if (text.Length > most)
+            {
+                _dropped += _end.Length + text.Length - most;
+                _end.Clear();
+                text = text[^most..];
+            }
+            _end.Append(text);
             if (_end.Length <= 2 * most)
                 return;
             _dropped += _end.Length - most;
@@ -50,8 +57,15 @@ sealed class Printed(int most)
         lock (_lock)
         {
             var length = _start.Length + _dropped + _end.Length;
-            return length <= most ? $"{_start}{_end}"
-                : $"{_start}\n... ({length - 2 * Half} characters cut) ...\n{_end.ToString(_end.Length - Half, Half)}";
+            if (length <= most)
+                return $"{_start}{_end}";
+            var (head, tail) = (Half, Half);
+            if (char.IsHighSurrogate(_start[head - 1]))
+                head--;
+            if (char.IsLowSurrogate(_end[_end.Length - tail]))
+                tail--;
+            return $"{_start.ToString(0, head)}\n... ({length - head - tail} characters cut) ...\n"
+                   + _end.ToString(_end.Length - tail, tail);
         }
     }
 }

@@ -176,19 +176,7 @@ public sealed class HarnessHost : IAsyncDisposable
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            Delete(path);
             return $"Note: {Path.GetFileName(path)} couldn't be saved: {e.Message}\n";
-        }
-    }
-
-    static void Delete(string path)
-    {
-        try
-        {
-            File.Delete(path);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
         }
     }
 
@@ -340,7 +328,6 @@ public sealed class HarnessHost : IAsyncDisposable
             var n = ++_episodes;
             _played++;
             session.Episode = n;
-            string? copy = null;
             var stopAsked = Running(session);
             var numberTakenBack = false;
             using var stop = ct.Register(() => session.StopWithin(StopGrace));
@@ -353,8 +340,6 @@ public sealed class HarnessHost : IAsyncDisposable
                     numberTakenBack = true;
                     return NoEpisode(StoppedEarly);
                 }
-                copy = Path.Combine(_runFolder, $"harness{n}.cs");
-                var unsaved = Save(copy, compiled.Source!);
                 // Play that goes on from where it is begins here, before any harness code runs; one that starts the level
                 // over begins when the session sees the restart answered.
                 if (!restart)
@@ -377,6 +362,7 @@ public sealed class HarnessHost : IAsyncDisposable
                     }
                     return NoEpisode(note + session.RefusedInputs);
                 }
+                var unsaved = Save(Path.Combine(_runFolder, $"harness{n}.cs"), compiled.Source!);
                 // The report's gate rests on this number, so it is no more than the decisions this process saw answered.
                 var decisions = Math.Min(value.GetProperty("decisions").GetInt32(), session.DecisionsServed);
                 _mostDecisions = Math.Max(_mostDecisions, decisions);
@@ -404,11 +390,7 @@ public sealed class HarnessHost : IAsyncDisposable
                 await Abandon(session).ConfigureAwait(false);
                 // After the session is gone: nothing it still had under way can mark this number again.
                 if (numberTakenBack)
-                {
                     _options.Recorder?.Forget(n);
-                    if (copy is not null)
-                        Delete(copy);
-                }
             }
         }
         finally

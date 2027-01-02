@@ -237,6 +237,7 @@ public sealed class SandboxTests : IDisposable
             """, seconds: 3);
         Assert.Single(host.Writes);
         Assert.StartsWith("first\U0001F600", text);
+        Assert.DoesNotContainSubstring("\uFFFD", text);
         Assert.Contains("characters cut) ...", text);
         Assert.Contains("CUT OFF", text);
     }
@@ -246,7 +247,7 @@ public sealed class SandboxTests : IDisposable
         {
             public override string Goal => "talk";
 
-            public override Task<Obs> Observe(Game game) => Task.FromResult(new Obs { ["said"] = new string('f', 200_000) });
+            public override Task<Obs> Observe(Game game) => Task.FromResult(new Obs { ["said"] = new string('f', 600_000) });
 
             public override List<Option> Options(Obs obs) => [new("wait", "Stand still", (g, o) => Wait(g, 1))];
 

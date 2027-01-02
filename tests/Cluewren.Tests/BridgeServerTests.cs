@@ -158,6 +158,8 @@ public sealed class BridgeServerTests : IDisposable
         var settings = given.Replace("{taken}", ((IPEndPoint)taken.LocalEndpoint).Port.ToString()).Split(' ')
             .Select(setting => setting.Split('=')).ToDictionary(pair => pair[0], pair => pair[1]);
         var before = Environment.CurrentDirectory;
+        var held = settings.Keys.Select(name => name.Replace(":", "__"))
+            .ToDictionary(name => name, Environment.GetEnvironmentVariable);
         try
         {
             if (file)
@@ -174,8 +176,8 @@ public sealed class BridgeServerTests : IDisposable
         finally
         {
             Environment.CurrentDirectory = before;
-            foreach (var name in settings.Keys)
-                Environment.SetEnvironmentVariable(name.Replace(":", "__"), null);
+            foreach (var (name, value) in held)
+                Environment.SetEnvironmentVariable(name, value);
         }
     }
 
