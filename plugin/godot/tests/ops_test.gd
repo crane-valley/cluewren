@@ -1070,7 +1070,7 @@ static func covered_clicks(test) -> void:
 	ui.add_child(list)
 	var rows := Control.new()
 	rows.name = "Rows"
-	rows.custom_minimum_size = Vector2(100, 500)
+	rows.custom_minimum_size = Vector2(100, 1000)
 	list.add_child(rows)
 	var row = _control(rows, Button.new(), "Row", BUTTON, Vector2(0, 300), Vector2(80, 30))
 	var below = _control(ui, Button.new(), "Below", BUTTON, Vector2(20, 390), Vector2(120, 50))
@@ -1083,6 +1083,15 @@ static func covered_clicks(test) -> void:
 		and scrolled[0].result.via == "mouse" and row.presses == 1 and list.get_global_rect().encloses(row.get_global_rect()),
 		[game.sent, row.get_global_rect()])
 	test.expect("covered", "and the button at its first place is not", below.presses == 0, below.presses)
+	var far = _control(rows, Button.new(), "Far", BUTTON, Vector2(0, 900), Vector2(80, 30))
+	test.expect("covered", "a row past the window's edge is none of the listed", not _ask(game, "ui", {})[0].result.elements.any(
+		func(e): return e.path.ends_with("/Far")) and far.get_global_rect().position.y > test.root.size.y, far.get_global_rect())
+	test.expect("covered", "its path names it: it is scrolled to and clicked too", _ok(_ask(game, "ui_act", {"id": "/root/CoverUI/List/Rows/Far",
+		"action": "click"})) and far.presses == 1, [game.sent, far.get_global_rect()])
+	var lost = _control(rows, Button.new(), "Lost", BUTTON, Vector2(0, -300), Vector2(80, 30))
+	var unseen := _ask(game, "ui_act", {"id": "/root/CoverUI/List/Rows/Lost", "action": "click"})
+	test.expect("covered", "one the list can't scroll to is answered 400", _status(unseen) == 400 and _error(unseen).contains("off the screen")
+		and lost.presses == 0, [game.sent, lost.get_global_rect()])
 	test.expect("covered", "with no error logged", test._errors.count() == errors)
 	ui.free()
 	test.root.size = window_size

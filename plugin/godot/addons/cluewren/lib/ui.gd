@@ -131,6 +131,18 @@ func _shown(c) -> bool:
 	return is_instance_valid(c) and c is Control and c.is_inside_tree() and not host.is_ancestor_of(c) and on_screen(c)
 
 
+## On screen, or in a list on screen that scrolls to it.
+func _reachable(c) -> bool:
+	if _shown(c):
+		return true
+	if not (is_instance_valid(c) and c is Control and c.is_inside_tree() and not host.is_ancestor_of(c) and _drawn(c) and _alpha(c) > 0.01):
+		return false
+	var box: Node = c.get_parent()
+	while box is Control and not box is ScrollContainer:
+		box = box.get_parent()
+	return box is ScrollContainer and _reachable(box)
+
+
 func _controls() -> Array:
 	var out := []
 	_stack.clear()
@@ -248,17 +260,17 @@ func list() -> Array:
 	return out
 
 
-## The control an id names on screen now. The latest listing's control is taken only while it is still in the tree and
-## on screen; else the screen is listed again, so a control hidden or taken out since then is not acted on in its place
+## The control an id names on screen now, or in a list that scrolls to it. The latest listing's control is taken only while
+## it is still in the tree and there; else the screen is listed again, so a control hidden or taken out since then is not acted on in its place
 ## and one rebuilt under the same id is found.
 func _find(id: String) -> Control:
 	if id.begins_with("/"):
 		var n := host.get_tree().root.get_node_or_null(NodePath(id))
-		return n if _shown(n) else null
-	if not _shown(_last.get(id)):
+		return n if _reachable(n) else null
+	if not _reachable(_last.get(id)):
 		list()
 	var c = _last.get(id)
-	return c if _shown(c) else null
+	return c if _reachable(c) else null
 
 
 func _push_mouse(c: Control, button: int, double := false) -> void:
@@ -500,6 +512,8 @@ func _reach(c: Control, id: String) -> String:
 			# The engine moves what is scrolled at the end of the frame, after the click.
 			box.notification(Container.NOTIFICATION_SORT_CHILDREN)
 		box = box.get_parent()
+	if not _shown(c):
+		return "%s is off the screen, and its list doesn't scroll to it" % id
 	var at := c.get_global_transform_with_canvas() * (c.size / 2.0)
 	var passed_on := _unreached(vp, root) == ""
 	var pointer := _in_window(root, vp, at) if passed_on else at
