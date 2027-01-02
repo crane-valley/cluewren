@@ -22,13 +22,27 @@ namespace Cluewren
 
         /// <summary>The editor's scene loading in play mode (EditorHost): any scene of the project, not only the
         /// build's. False when it can't load `map` (SceneManager then tries).</summary>
-        public static Func<string, bool> EditorLoad;
+        public static Func<string, LoadSceneMode, bool> EditorLoad;
 
-        // By the time scale alone: the game's own code can set it back after the bridge paused.
-        public static bool IsPaused => Application.isPlaying && Time.timeScale == 0f;
+        /// <summary>The scenes that were open beside the launch scene when the editor entered play mode (EditorHost).</summary>
+        public static Func<string[]> EditorOtherScenes;
+
+        // By the time scale and not by `paused`: the game's own code can set it back after the bridge paused.
+        public static bool IsPaused => Application.isPlaying && (Time.timeScale == 0f || Media.EditorPaused);
+
+        static readonly HashSet<string> GameOps = new HashSet<string>
+        {
+            "key", "input", "pointer", "view", "rc", "pause", "move", "watch", "screen", "ui", "ui_act", "find", "transforms", "pose", "movement",
+        };
 
         public static void Handle(PlaytestClient client, long id, string op, Dictionary<string, object> args)
         {
+            var letsGo = (op == "key" || op == "input") && Json.Str(args, "mode").StartsWith("release", StringComparison.Ordinal);
+            if (!client.Host.SessionRunning && GameOps.Contains(op) && !letsGo)
+            {
+                client.RespondError(id, "No game is running", 409);
+                return;
+            }
             switch (op)
             {
                 case "key":
@@ -261,12 +275,15 @@ namespace Cluewren
                 return;
             }
             Hands.ReleaseAll();
-            if (paused) SetPaused(false);
+            SetPaused(false);
             var old = SceneManager.GetActiveScene().handle;
+            var others = new List<string>();
             try
             {
                 if (int.TryParse(target, out var index)) SceneManager.LoadScene(index, LoadSceneMode.Single);
-                else if (EditorLoad == null || !EditorLoad(target)) SceneManager.LoadScene(target, LoadSceneMode.Single);
+                else if (EditorLoad == null || !EditorLoad(target, LoadSceneMode.Single)) SceneManager.LoadScene(target, LoadSceneMode.Single);
+                if (string.IsNullOrEmpty(map) && EditorOtherScenes != null)
+                    others = EditorOtherScenes().Where(s => !Paths.DataPath(s) && EditorLoad(s, LoadSceneMode.Additive)).ToList();
             }
             catch (Exception e)
             {
@@ -282,7 +299,7 @@ namespace Cluewren
                 Tick = (p, now) =>
                 {
                     var active = SceneManager.GetActiveScene();
-                    if (active.handle != old && active.isLoaded && ++frames >= 2)
+                    if (active.handle != old && active.isLoaded && others.All(s => SceneManager.GetSceneByPath(s).isLoaded) && ++frames >= 2)
                     {
                         client.Respond(p.Id, new Dictionary<string, object> { ["running"] = true, ["scene"] = active.path });
                         return true;
@@ -315,16 +332,14 @@ namespace Cluewren
                 if (Time.timeScale == 0f) Time.timeScale = timeScaleBefore;
                 AudioListener.pause = false;
             }
+#if UNITY_EDITOR
+            if (!value) UnityEditor.EditorApplication.isPaused = false;
+#endif
             paused = value;
         }
 
         static void Pause(PlaytestClient client, long id, Dictionary<string, object> args)
         {
-            if (!Application.isPlaying)
-            {
-                client.RespondError(id, "No game is running");
-                return;
-            }
             SetPaused(Json.Bool(args, "paused", false));
             client.Respond(id, new Dictionary<string, object> { ["paused"] = IsPaused });
         }
@@ -426,6 +441,10 @@ namespace Cluewren
                 var rb = go.GetComponent<Rigidbody>();
                 if (cc != null && cc.enabled) velocity = cc.velocity;
                 else if (rb != null) velocity = rb.linearVelocity;
+#endif
+#if CLUEWREN_PHYSICS2D
+                var body = go.GetComponent<Rigidbody2D>();
+                if (body != null) velocity = body.linearVelocity;
 #endif
                 var box = BoundsOf(go);
                 result[path] = new Dictionary<string, object>
@@ -531,6 +550,15 @@ namespace Cluewren
             if (rb != null && !rb.isKinematic)
             {
                 rb.MovePosition(rb.position + step);
+                return;
+            }
+#endif
+#if CLUEWREN_PHYSICS2D
+            var body = player.GetComponent<Rigidbody2D>();
+            if (body != null && body.bodyType != RigidbodyType2D.Static)
+            {
+                // Not MovePosition: it holds gravity off a dynamic body, which would then cross every gap.
+                body.Slide(step, 1f, new Rigidbody2D.SlideMovement { gravity = Vector2.zero, surfaceAnchor = Vector2.zero });
                 return;
             }
 #endif

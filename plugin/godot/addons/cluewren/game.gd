@@ -29,7 +29,6 @@ const Arguments = preload("lib/arguments.gd")
 const CAPTURE := "cluewren"
 const KEY_TAP_SECONDS := 0.05
 const KEY_TAP_FRAMES := 2  # a tap stays down this many frames too: input read once a frame misses a shorter one
-const MOVE_KEYS := ["W", "S", "A", "D"]
 const NO_ID := -1
 const FINITE_DEPTH := 32
 
@@ -641,12 +640,21 @@ func timestep(args: Dictionary):
 # --- the player's hands -----------------------------------------------------------------------------
 
 func _deliver(ev: InputEvent) -> void:
+	if ev is InputEventWithModifiers:
+		Keys.set_modifiers(ev)
+	if ev is InputEventMouse:
+		var mask: int = Input.get_mouse_button_mask()
+		if ev is InputEventMouseButton:
+			var button: int = 1 << (ev.button_index - 1)
+			mask = mask | button if ev.pressed else mask & ~button
+		ev.button_mask = mask
 	Input.parse_input_event(ev)
 	Input.flush_buffered_events()  # headless, nothing else flushes them (and windowed, they land this frame)
 
 
+## The middle of the window in its own pixels, as the system tells a mouse: a stretched game's are not its viewport's.
 func _crosshair() -> Vector2:
-	return get_viewport().get_visible_rect().size / 2.0
+	return get_viewport().get_final_transform() * (get_viewport().get_visible_rect().size / 2.0)
 
 
 func _event(spec: Dictionary, pressed: bool, value := 1.0) -> InputEvent:
@@ -659,7 +667,7 @@ func _event(spec: Dictionary, pressed: bool, value := 1.0) -> InputEvent:
 			ev.pressed = pressed
 			var s := OS.get_keycode_string(spec.keycode)
 			if pressed and s.length() == 1:
-				ev.unicode = s.to_lower().unicode_at(0)
+				ev.unicode = (s if Input.is_key_pressed(KEY_SHIFT) else s.to_lower()).unicode_at(0)
 			elif pressed and spec.keycode == KEY_SPACE:
 				ev.unicode = 32
 			return ev
@@ -669,7 +677,6 @@ func _event(spec: Dictionary, pressed: bool, value := 1.0) -> InputEvent:
 			ev.pressed = pressed
 			ev.position = _crosshair()
 			ev.global_position = ev.position
-			ev.button_mask = (1 << (spec.button - 1)) if pressed else 0
 			if spec.kind == "wheel":
 				ev.factor = absf(value)
 			return ev
@@ -855,21 +862,22 @@ func input_op(id, args: Dictionary):
 	return null
 
 
-## The game's movement actions: [forward, back, left, right], the actions W, S, A, D are bound to (the arrow keys
-## when those aren't bound), "" where none.
-func _move_actions() -> Array:
+## The game's movement actions: [forward, back, left, right], the one bound to W, S, A, D (to the arrow keys when those
+## aren't bound), "" where there is none or more than one. `keys` gets the key to press in place of each.
+func _move_actions(keys := []) -> Array:
 	var out := []
 	for pair in [["W", "Up"], ["S", "Down"], ["A", "Left"], ["D", "Right"]]:
-		var a := Keys.action_for_key(pair[0])
-		if a == "":
-			a = Keys.action_for_key(pair[1])
-		out.append(a)
+		var bound := Keys.actions_for_key(pair[0])
+		var arrow := Keys.actions_for_key(pair[1]) if bound.is_empty() else []
+		keys.append(pair[0] if arrow.is_empty() else pair[1])
+		bound.append_array(arrow)
+		out.append(bound[0] if bound.size() == 1 else "")
 	return out
 
 
 ## `move`: walk the player in a kit-frame direction for `seconds`, as its movement keys would (the actions bound to
 ## W/A/S/D, pressed with analog strengths that point the camera-relative input that way; the keys themselves when the
-## game has no such actions). Answers {"moved": units across the floor, "via"}.
+## game has no such action or several on one key). Answers {"moved": units across the floor, "via"}.
 func move_op(id, args: Dictionary):
 	var player: Node = world.player()
 	if player == null:
@@ -878,7 +886,8 @@ func move_op(id, args: Dictionary):
 	var d = args.get("direction", {})
 	var scale := clampf(float(args.get("scale", 1.0)), 0.0, 1.0)
 	var seconds := float(args.get("seconds", 0.35))
-	var actions := _move_actions()
+	var keys := []
+	var actions := _move_actions(keys)
 	var via := "keys" if actions.has("") else "actions"
 	var start: Vector3 = player.global_position if is3d else Vector3(player.global_position.x, 0, player.global_position.y)
 	var started := _now()
@@ -888,7 +897,7 @@ func move_op(id, args: Dictionary):
 	var state := {"let_go": false}
 	var release := func():
 		state.let_go = true
-		_drive(0.0, 0.0, actions, keys_down)
+		_drive(0.0, 0.0, actions, keys, keys_down)
 	_pending.append({"id": id, "op": "move", "release": release, "tick": func(now: float) -> bool:
 		var p = instance_from_id(pid)
 		var alive: bool = p != null and is_instance_valid(p) and p.is_inside_tree()
@@ -912,9 +921,9 @@ func move_op(id, args: Dictionary):
 				# 2D: kit X is screen right, kit Z screen up
 				r = clampf(float(d.get("X", 0.0)), -1.0, 1.0) * scale
 				f = clampf(float(d.get("Z", 0.0)), -1.0, 1.0) * scale
-			_drive(f, r, actions, keys_down)
+			_drive(f, r, actions, keys, keys_down)
 			return false
-		_drive(0.0, 0.0, actions, keys_down)
+		_drive(0.0, 0.0, actions, keys, keys_down)
 		var end: Vector3 = start
 		if alive:
 			end = p.global_position if is3d else Vector3(p.global_position.x, 0, p.global_position.y)
@@ -924,7 +933,7 @@ func move_op(id, args: Dictionary):
 	return null
 
 
-func _drive(f: float, r: float, actions: Array, keys_down: Dictionary) -> void:
+func _drive(f: float, r: float, actions: Array, keys: Array, keys_down: Dictionary) -> void:
 	for i in 4:
 		var s: float = maxf(0.0, f if i == 0 else -f if i == 1 else -r if i == 2 else r)
 		var a: String = actions[i]
@@ -939,7 +948,7 @@ func _drive(f: float, r: float, actions: Array, keys_down: Dictionary) -> void:
 			var down := s > 0.38
 			if down != keys_down.get(i, false):
 				keys_down[i] = down
-				_send_key(Keys.spec(MOVE_KEYS[i]), down)
+				_send_key(Keys.spec(keys[i]), down)
 
 
 func watch_op(id, args: Dictionary):

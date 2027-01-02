@@ -6,6 +6,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.TestTools;
@@ -18,7 +19,7 @@ namespace Cluewren.Tests
         public string HostName => "test";
         public string ProjectDir => "";
         public string ProjectId => "";
-        public bool SessionRunning => false;
+        public bool SessionRunning => true;
         public bool Session(PlaytestClient client, long id, string action, Dictionary<string, object> args) => false;
         public void Exit(int code) { }
     }
@@ -51,6 +52,9 @@ namespace Cluewren.Tests
 
         static Keyboard Bridge() =>
             InputSystem.devices.OfType<Keyboard>().Single(d => d.name.StartsWith("CluewrenKeyboard", StringComparison.Ordinal));
+
+        static T Bridge<T>() where T : InputDevice =>
+            InputSystem.devices.OfType<T>().Single(d => d.name.StartsWith("Cluewren", StringComparison.Ordinal));
 
         void NextFrame()
         {
@@ -190,6 +194,42 @@ namespace Cluewren.Tests
             }
         }
 
+        [TestCase("<Gamepad>/leftStick/down", 0f, -1f)]
+        [TestCase("<Gamepad>/leftStick/left", -1f, 0f)]
+        [TestCase("<Gamepad>/leftStick/up", 0f, 1f)]
+        [TestCase("<Gamepad>/rightStick/down", 0f, -1f)]
+        [TestCase("<Gamepad>/rightStick/left", -1f, 0f)]
+        public void AnActionBoundToAStickDirectionPushesTheStickThatWay(string binding, float x, float y)
+        {
+            var crouch = new InputAction("Crouch", InputActionType.Button, binding);
+            crouch.Enable();
+            try
+            {
+                Ops.Handle(client, 1, "input", Args(("action", "Crouch"), ("mode", "hold")));
+                NextFrame();
+                var pad = Bridge<Gamepad>();
+                var stick = binding.StartsWith("<Gamepad>/left", StringComparison.Ordinal) ? pad.leftStick : pad.rightStick;
+                Assert.AreEqual(new Vector2(x, y), stick.ReadUnprocessedValue());
+                Assert.IsTrue(crouch.IsPressed());
+            }
+            finally
+            {
+                crouch.Disable();
+                crouch.Dispose();
+            }
+        }
+
+        [Test]
+        public void AWheelNotchIsWhatAMouseSendsForOne([Values] InputSettings.ScrollDeltaBehavior behavior)
+        {
+            var platformSpecific = behavior == InputSettings.ScrollDeltaBehavior.KeepPlatformSpecificInputRange;
+            var notch = platformSpecific && Application.platform == RuntimePlatform.WindowsEditor ? 120f : 1f;
+            InputSystem.settings.scrollDeltaBehavior = behavior;
+            Ops.Handle(client, 1, "key", Args(("key", "MouseWheelAxis"), ("value", 1.0)));
+            NextFrame();
+            Assert.AreEqual(notch, Bridge<Mouse>().scroll.y.ReadValue());
+        }
+
         [Test]
         public void AChosenPlayerIsForgottenWithItsSession()
         {
@@ -258,6 +298,63 @@ namespace Cluewren.Tests
             }
             yield return new ExitPlayMode();
             Assert.IsEmpty(problems, string.Join("; ", problems));
+        }
+
+        [UnityTest]
+        public IEnumerator ResumingLiftsThePauseOfTheEditorItself()
+        {
+            yield return new EnterPlayMode();
+            var sent = new List<string>();
+            var client = new PlaytestClient(new Playing()) { TestWire = sent.Add };
+            var problems = new List<string>();
+            try
+            {
+                client.TestConnected(true);
+                bool Says() => Json.Bool(Json.Obj(Json.ParseObject(sent.Last()), "result"), "paused", false);
+                EditorApplication.isPaused = true;
+                Ops.Handle(client, 1, "context", AfterAStopTests.Args());
+                if (!Says()) problems.Add("context says the game runs");
+                Ops.Handle(client, 2, "pause", AfterAStopTests.Args(("paused", false)));
+                if (EditorApplication.isPaused) problems.Add("the editor is still paused");
+                if (Says()) problems.Add("the answer says the game is paused");
+                if (Time.timeScale != 1f) problems.Add("the time scale is " + Time.timeScale);
+            }
+            finally
+            {
+                EditorApplication.isPaused = false;
+                client.Shutdown();
+            }
+            yield return new ExitPlayMode();
+            Assert.IsEmpty(problems, string.Join("; ", problems));
+        }
+
+        [UnityTest]
+        public IEnumerator APauseOfTheEditorIsNoHitch()
+        {
+            yield return new EnterPlayMode();
+            var sent = new List<string>();
+            var client = new PlaytestClient(new Playing()) { TestWire = sent.Add };
+            string told;
+            try
+            {
+                client.TestConnected(true);
+                EditorApplication.isPaused = true;
+                for (var until = EditorApplication.timeSinceStartup + 2.5; EditorApplication.timeSinceStartup < until;)
+                {
+                    client.Tick();
+                    yield return null;
+                }
+                Ops.Handle(client, 1, "pause", AfterAStopTests.Args(("paused", false)));
+                for (var until = EditorApplication.timeSinceStartup + 1; EditorApplication.timeSinceStartup < until;) yield return null;
+                told = sent.FirstOrDefault(m => m.Contains("\"hitch\""));
+            }
+            finally
+            {
+                EditorApplication.isPaused = false;
+                client.Shutdown();
+            }
+            yield return new ExitPlayMode();
+            Assert.IsNull(told);
         }
     }
 }

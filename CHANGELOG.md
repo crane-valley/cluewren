@@ -58,6 +58,29 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - A run ends even if its report cannot be saved, and the agent is asked to tell you the outcome. Until now the run stayed open and blocked the next one.
 - `cluewren connect claude` recognises its own entry when Cluewren is in a folder with a non-ASCII name, such as a Japanese user name.
 - The instructions of a run name the `stop` tool, and say what `move` does on each engine.
+- Godot: a text that is no number, enum name, color or flag is refused with the value received and, for an enum, the names it takes. It was written as 0, white or false and answered as done. An enum that a script or an engine class declares can be given by name.
+- Godot: a function with a typed array parameter, such as `Array[int]`, can be called. It never ran, and the answer said it had. A value the engine would not take is refused.
+- Godot: a function that a script overrides is called with the parameters of the script's own version.
+- Godot: a parameter name the function does not have is refused with the names it takes. It was ignored. A name that differs only in case is read.
+- Godot: keys and mouse events tell which modifier keys and mouse buttons are held, so Ctrl+S, Shift+click and dragging with the mouse reach games that read them from the event.
+- Godot: `UiAct` refuses a click on a control that another one covers and names what covers it. It pressed what was on top and the covered button as well. A row of a scrolled list is scrolled into view first.
+- Godot: a play session that cannot start or ends before the game answers is reported at once with the reason. A project without a main scene gets its scenes named and is asked for `level`. It used to take 60 seconds and give no reason.
+- Godot: mouse buttons are pressed in the middle of the view when the window is stretched.
+- Godot: when an agent is gone for 90 seconds without ending its run, the editor ends the run and the game is no longer filmed.
+- Godot: when PowerShell cannot check who owns an invite, the message says so and gives the exit code. It said the invite was not this user's. The invite is still refused.
+- Godot: `View` in a 2D game without a current scene says there is none. It gave no answer.
+- Godot: `move` no longer presses an action that needs Ctrl, Shift or Alt as well, and presses the key itself when several actions are bound to it.
+- In Unity, a run imports the files changed on disk and waits for the scripts to compile before it plays. It could play the old code after an agent had edited a script.
+- A Unity project whose scripts don't compile answers a run at once with the first errors. It used to wait 90 seconds and report a timeout.
+- When Stop is pressed in Unity during a run, the harness is told that no game is running. Until now its reads and changes went to the scene open in the editor.
+- `MouseWheelAxis` is one wheel notch in a Unity game on the Input System. It was 120 notches with the default settings.
+- A run goes on after Error Pause or the Pause button has paused the Unity editor. The pause is lifted when Cluewren next resumes the game, and is reported until then.
+- In Unity, an input action bound to down or left on a stick pushes the stick that way. It went up or right.
+- `Restart` in the Unity editor reopens every scene that was open when play mode started. It reopened only the active one.
+- In Unity, a list of more than 1000 entries says how many were left out and how many there are. A multidimensional array keeps its rows.
+- In Unity, `UiAct` no longer clicks a uGUI element that another one covers. It is refused with the name of what covers it. A click on a canvas drawn by a camera has the right position.
+- `game.Velocity` gives the velocity of a 2D body in Unity, and `move` stops a 2D player at walls.
+- In Unity, time spent paused no longer counts as part of a long fall.
 - Unreal: a path with a doubled slash, such as `/Game//Maps/Level`, closed the editor. Repeated slashes now count as one. A call that loads a level instance under a name with a slash in front or a doubled one is refused, as it could close the editor too.
 - Unreal: a list or map of more than 4,000 elements gives the first 4,000 and says how many there are. An answer over 16 MiB is an error that says to read a part of it. It used to end the run's connection.
 - Unreal: while the game plays in the editor, a path into the level open in the editor means the played level. It used to read and change your level. Something only your level has is not found.

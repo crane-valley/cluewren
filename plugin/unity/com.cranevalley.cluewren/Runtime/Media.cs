@@ -90,7 +90,7 @@ namespace Cluewren
             }
         }
 
-        static bool EditorPaused
+        internal static bool EditorPaused
         {
             get
             {
@@ -256,7 +256,7 @@ namespace Cluewren
                 ReleaseTexture();
                 return;
             }
-            if (!View.Rendering || !Compiled || !client.Host.SessionRunning || Ops.IsPaused || EditorPaused || !SystemInfo.supportsAsyncGPUReadback)
+            if (!View.Rendering || !Compiled || !client.Host.SessionRunning || Ops.IsPaused || !SystemInfo.supportsAsyncGPUReadback)
                 return;
 #if CLUEWREN_SCREENCAPTURE && CLUEWREN_IMAGECONVERSION
             var now = PlaytestClient.Now;
