@@ -60,6 +60,37 @@ static func scenes() -> Array:
 	return out
 
 
+static func changed_since(unix: float) -> Array:
+	var out := []
+	if unix <= 0.0:
+		return out
+	var found := []
+	walk("res://", "", found)
+	for f in found:
+		var path := "res://" + str(f)
+		if FileAccess.get_modified_time(path) > unix:
+			out.append(path)
+	return out
+
+
+static func res_path(path: String) -> String:
+	var id := ResourceUID.text_to_id(path) if path.begins_with("uid://") else ResourceUID.INVALID_ID
+	return ResourceUID.get_id_path(id) if ResourceUID.has_id(id) else path
+
+
+static func main_scene() -> String:
+	return res_path(str(ProjectSettings.get_setting("application/run/main_scene", "")))
+
+
+static func uses_csharp() -> bool:
+	if not ClassDB.class_exists("CSharpScript"):
+		return false
+	for file in DirAccess.get_files_at("res://"):
+		if file.get_extension().to_lower() == "csproj":
+			return true
+	return false
+
+
 # res://.godot/ is the engine's cache and res://.cluewren/ holds Cluewren's data, what the harness wrote included: rc and
 # a scene change never load from either. Decided by the text alone: what a path names is never opened to find out, so it
 # is refused under any root, drive or share it is reached by.
@@ -220,7 +251,7 @@ static func write_summary() -> String:
 static func summary_text() -> String:
 	var lines := PackedStringArray()
 	lines.append("Godot project: %s (Godot %s)" % [ProjectSettings.get_setting("application/config/name", ""), Engine.get_version_info().string])
-	lines.append("Main scene: %s" % ProjectSettings.get_setting("application/run/main_scene", ""))
+	lines.append("Main scene: %s" % main_scene())
 	lines.append("")
 	lines.append("Autoloads (nodes under /root, created before the main scene, in this order):")
 	for p in ProjectSettings.get_property_list():
@@ -229,7 +260,7 @@ static func summary_text() -> String:
 			var name := n.substr(9)
 			if name == "Cluewren":
 				continue
-			lines.append("  /root/%s = %s" % [name, str(ProjectSettings.get_setting(n)).trim_prefix("*")])
+			lines.append("  /root/%s = %s" % [name, res_path(str(ProjectSettings.get_setting(n)).trim_prefix("*"))])
 	lines.append("")
 	lines.append("Input actions (InputMap; project.godot [input]):")
 	for p in ProjectSettings.get_property_list():

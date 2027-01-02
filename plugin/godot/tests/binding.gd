@@ -110,7 +110,7 @@ class FakeDebugger extends RefCounted:
 		return true
 
 	func resume(_session_id: int) -> void:
-		pass
+		sent.append("resume")
 
 
 static func _bridge(t, fake: FakeDebugger):
@@ -171,10 +171,13 @@ static func the_editor_attaches_only_for_a_proved_brain(t) -> void:
 	bridge._attach_until = Time.get_ticks_msec() / 1000.0 + 60.0
 	bridge._process(0.0)
 	t.expect("binding", "no attach while no brain has proved itself", not "attach" in fake.sent, fake.sent)
+	t.expect("binding", "and a game stopped at an error stays stopped", not "resume" in fake.sent, fake.sent)
 	bridge.link.connected = true
 	bridge._on_welcomed(false)
 	bridge._process(0.0)
 	t.expect("binding", "an attach once a brain has proved itself", "attach" in fake.sent, fake.sent)
+	t.expect("binding", "a game stopped at an error goes on first", "resume" in fake.sent
+		and fake.sent.find("resume") < fake.sent.find("attach"), fake.sent)
 	bridge.link.connected = false
 	bridge.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
 	bridge.free()
@@ -201,6 +204,10 @@ static func a_new_session_gets_no_answer_owed_to_the_one_before(t) -> void:
 	bridge._on_game_message("frame", [6, true, JSON.stringify({"type": "response", "id": 6, "ok": true})], 1)
 	t.expect("binding", "an answer to this session's request is", bridge.link._held.size() == 1 and
 		bridge.link._held[0].contains("\"id\":6"), bridge.link._held)
+	bridge._forward(7, JSON.stringify({"type": "request", "id": 7, "op": "watch", "args": {}}))
+	bridge.leave_game()
+	t.expect("binding", "a plugin turned off lets the game go and answers what it owed", fake.sent.back() == "detach"
+		and bridge.link._held.size() == 2 and bridge.link._held[1].contains("turned off"), [fake.sent, bridge.link._held])
 	bridge.link.close()
 	bridge.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
 	bridge.free()

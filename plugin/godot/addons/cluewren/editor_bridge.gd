@@ -23,7 +23,9 @@ const Keys = preload("lib/keys.gd")
 const Media = preload("lib/media.gd")
 const Discovery = preload("lib/discovery.gd")
 const Arguments = preload("lib/arguments.gd")
+const AUTOLOAD_PATH := "res://addons/cluewren/game.gd"
 const SESSION_TIMEOUT := 60.0
+const SCAN_SECONDS := 20.0
 const MAX_LISTED := 12
 const RESUME_META := &"cluewren_resume"
 const BUSY_SLEEP_USEC := 1000
@@ -47,6 +49,8 @@ var _summary_task := -1
 var _summary_said := ""  # what the task says, for the editor's thread to read once the task is over
 var _export_problem := ""
 var _last_played := ""
+var _played_since_unix := 0.0
+var _started_by_run := false
 var _record = null  # the brain's `record` start args while it records (kept across play sessions; null: not recording)
 var _record_frames := 0  # frames passed on since that start
 var _record_next := 0  # the next frame's number (a new play session goes on from it)
@@ -144,8 +148,15 @@ func _set_busy(busy: bool) -> void:
 		_editor_sleep = OS.low_processor_usage_mode_sleep_usec
 		OS.low_processor_usage_mode_sleep_usec = BUSY_SLEEP_USEC
 	elif not busy and _editor_sleep >= 0:
+		_stay_busy()
 		OS.low_processor_usage_mode_sleep_usec = _editor_sleep
 		_editor_sleep = -1
+
+
+func _stay_busy() -> void:
+	if OS.low_processor_usage_mode_sleep_usec != BUSY_SLEEP_USEC:
+		_editor_sleep = OS.low_processor_usage_mode_sleep_usec
+		OS.low_processor_usage_mode_sleep_usec = BUSY_SLEEP_USEC
 
 
 func _hello() -> Dictionary:
@@ -161,7 +172,7 @@ func _hello() -> Dictionary:
 func _process(_delta: float) -> void:
 	var now := _now()
 	if _editor_sleep >= 0:
-		OS.low_processor_usage_mode_sleep_usec = BUSY_SLEEP_USEC
+		_stay_busy()
 	link.poll()
 	# (the link changes its problem as it retries, with no event of its own: the dock shows why it doesn't connect)
 	if state_text() != _shown_state:
@@ -197,9 +208,11 @@ func _on_welcomed(resumed: bool) -> void:
 		_record_starts.clear()
 		_detach()  # (the game drops what it owes the session before)
 		_game_ready = false  # (a game already playing is attached again, for this brain)
-	if _game_session >= 0 and not _game_ready:
-		_attach_at = 0.0
-		_attach_until = _now() + SESSION_TIMEOUT
+	if _game_session >= 0:
+		debugger.resume(_game_session)
+		if not _game_ready:
+			_attach_at = 0.0
+			_attach_until = _now() + SESSION_TIMEOUT
 
 
 func _on_closed(was_connected: bool) -> void:
@@ -337,19 +350,66 @@ func _editor_context() -> Dictionary:
 ## `levels`: the project's scenes, what a start without a map plays (the main scene) and the one playing.
 func _levels() -> Dictionary:
 	var playing := EditorInterface.get_playing_scene() if EditorInterface.is_playing_scene() else ""
-	return {"levels": Export.scenes(), "open": str(ProjectSettings.get_setting("application/run/main_scene", "")), "playing": playing}
+	return {"levels": Export.scenes(), "open": Export.main_scene(), "playing": Export.res_path(playing)}
 
 
 func _play(scene: String) -> void:
-	var main := str(ProjectSettings.get_setting("application/run/main_scene", ""))
-	if scene == "" or scene == main:
+	if scene == "" or Export.res_path(scene) == Export.main_scene():
 		EditorInterface.play_main_scene()
 	else:
 		EditorInterface.play_custom_scene(scene)
 
 
+func _stop() -> void:
+	EditorInterface.stop_playing_scene()
+
+
 func _is_playing_scene() -> bool:
 	return EditorInterface.is_playing_scene()
+
+
+func _filesystem():
+	return EditorInterface.get_resource_filesystem()
+
+
+func _play_anew(id, scene: String, then: Callable) -> void:
+	var started := _now()
+	var state := {"stopping": _is_playing_scene(), "scan_until": started + SCAN_SECONDS, "asked": false}
+	if state.stopping:
+		_stop()
+	var tick := func(now: float) -> bool:
+		if state.stopping:
+			if _is_playing_scene():
+				if now - started > SESSION_TIMEOUT:
+					_respond_error(id, "Timed out waiting for the play session to stop", 500)
+					return true
+				return false
+			state.stopping = false
+			state.scan_until = now + SCAN_SECONDS
+		if now < state.scan_until and not _scanned(state):
+			return false
+		if _is_playing_scene():
+			then.call()
+			return true
+		if _plays(id, scene):
+			_started_by_run = true
+			_last_played = scene
+			then.call()
+		return true
+	if not tick.call(started):
+		_pending.append({"tick": tick})
+
+
+# The editor imports what changed on disk, and learns new class names, by itself only when it gets the focus.
+func _scanned(state: Dictionary) -> bool:
+	var files = _filesystem()
+	if files.is_scanning():
+		return false
+	if state.asked:
+		return true
+	state.asked = true
+	files.scan_sources()
+	return not files.is_scanning()
 
 
 func _plays(id, scene: String) -> bool:
@@ -371,6 +431,7 @@ func _plays(id, scene: String) -> bool:
 func _ended_early(id) -> bool:
 	if _game_ready or _is_playing_scene():
 		return false
+	_started_by_run = false
 	_respond_error(id, "The play session ended before the game answered: see the Godot editor's output", 500)
 	return true
 
@@ -413,10 +474,27 @@ func _session(id, args: Dictionary, text: String) -> void:
 		"start":
 			_write_summary()
 			if not _game_ready and not _is_playing_scene():
-				if not _plays(id, scene):
-					return
-				_last_played = scene  # (what a restart without a map plays again)
-			_wait_ready(id, scene, text)
+				_play_anew(id, scene, func() -> void: _wait_ready(id, scene, text))
+				return
+			# A file's time is in whole seconds: one saved in the second of the start counts only where playing again costs no
+			# progress, as the editor itself saves files right before it plays.
+			var changed := Export.changed_since(floorf(_played_since_unix) - 1.0 if _started_by_run else _played_since_unix)
+			if changed.is_empty():
+				_wait_ready(id, scene, text)
+				return
+			var what: String = changed[0]
+			if changed.size() > 1:
+				what += " and %d more file%s" % [changed.size() - 1, "" if changed.size() == 2 else "s"]
+			if _started_by_run:
+				var again := ["The game was started again, because %s changed after it had started." % what]
+				var noted := _with_notes(id, args, again)
+				var gen := _game_gen
+				_play_anew(id, scene if scene != "" else _last_played, func() -> void: _wait_ready(id, scene, noted, again, gen))
+				return
+			var kept := ["%s changed after the user had started this game from the editor, so it may still play the old version." % what,
+				"It was not started again, because that ends the user's progress in it. To play what is on disk, call "
+				+ "game.Request(\"session\", new { action = \"restart\", fresh = true }, timeout: 90)."]
+			_wait_ready(id, scene, _with_notes(id, args, kept), kept)
 		"stop":
 			if not EditorInterface.is_playing_scene():
 				_respond(id, {"running": false})
@@ -448,40 +526,21 @@ func _session(id, args: Dictionary, text: String) -> void:
 				return
 			_last_played = target
 			var gen := _game_gen
-			var phase := {"stopping": EditorInterface.is_playing_scene()}
-			if phase.stopping:
-				EditorInterface.stop_playing_scene()
-			elif not _plays(id, target):
-				return
-			var started := _now()
-			_pending.append({"tick": func(now: float) -> bool:
-				if phase.stopping:
-					if not EditorInterface.is_playing_scene():
-						phase.stopping = false
-						return not _plays(id, target)
-					elif now - started > SESSION_TIMEOUT:
-						_respond_error(id, "Timed out waiting for the play session to stop", 500)
-						return true
-					return false
-				if _game_ready and _game_gen > gen:
-					_respond(id, {"running": true})
-					return true
-				if _ended_early(id):
-					return true
-				if now - started > SESSION_TIMEOUT:
-					_respond_error(id, "Timed out waiting for the play session", 500)
-					return true
-				return false})
+			_play_anew(id, target, func() -> void: _wait_ready(id, "", text, [], gen))
 		_:
 			_respond(id, {"running": _game_ready})
 
 
-func _wait_ready(id, scene: String, text: String) -> void:
+func _with_notes(id, args: Dictionary, notes: Array) -> String:
+	return JSON.stringify({"type": "request", "id": id, "op": "session", "args": args.merged({"notes": notes}, true)})
+
+
+func _wait_ready(id, scene: String, text: String, notes := [], after_gen := -1) -> void:
 	var started := _now()
 	_pending.append({"tick": func(now: float) -> bool:
-		if _game_ready and _summary_written():
+		if _game_ready and _game_gen > after_gen and _summary_written():
 			if scene == "":
-				_respond(id, {"running": true})
+				_respond(id, {"running": true} if notes.is_empty() else {"running": true, "notes": notes})
 				return true
 			# The game may have changed scenes after launch; only it can confirm what is running.
 			if _forward(id, text):
@@ -490,15 +549,25 @@ func _wait_ready(id, scene: String, text: String) -> void:
 			return true
 		if now - started > SESSION_TIMEOUT:
 			var waiting_for := "the play session" if scene == "" else "%s to open in the play session" % scene
-			_respond_error(id, "Timed out waiting for %s" % waiting_for, 500)
+			_respond_error(id, "Timed out waiting for %s%s" % [waiting_for, "" if _game_ready else ": " + _why_silent()], 500)
 			return true
 		return false})
+
+
+func _why_silent() -> String:
+	var autoload := Export.res_path(str(ProjectSettings.get_setting("autoload/Cluewren", "")).trim_prefix("*"))
+	if autoload != AUTOLOAD_PATH:
+		var wrong := "is missing" if autoload == "" else "is %s instead of %s" % [autoload, AUTOLOAD_PATH]
+		return ("the autoload Cluewren (Project Settings > Globals > Autoload) %s. Turn the plugin off and on again, stop the "
+			+ "game and retry") % wrong
+	return "the game runs without Cluewren, as one started before the plugin was turned on does, or it hangs. Stop it and retry"
 
 
 # --- the game (over the debugger) -------------------------------------------------------------------
 
 func _on_session_started(session_id: int) -> void:
 	_game_session = session_id
+	_played_since_unix = Time.get_unix_time_from_system()
 	_game_ready = false
 	_attach_at = 0.0
 	_attach_until = _now() + SESSION_TIMEOUT
@@ -512,6 +581,7 @@ func _on_session_stopped(session_id: int) -> void:
 	var was := _game_ready
 	_game_ready = false
 	_game_session = -1
+	_started_by_run = false
 	for id in _forwarded:
 		_respond_error(id, "the game stopped", 500)
 	_forwarded.clear()
@@ -524,6 +594,14 @@ func _on_session_breaked(session_id: int) -> void:
 	# brain as a log event and a log_error finding); otherwise it stays stopped for the developer.
 	if link.connected and session_id == _game_session:
 		debugger.resume(session_id)
+
+
+func leave_game() -> void:
+	for id in _forwarded:
+		_respond_error(id, "Cluewren was turned off in the Godot editor", 500)
+	_forwarded.clear()
+	_record_starts.clear()
+	_detach()
 
 
 func _detach() -> void:

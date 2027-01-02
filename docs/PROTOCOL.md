@@ -248,7 +248,8 @@ exits with code 1.
 
 All frames are WebSocket text frames holding one JSON object each. The brain reads frames of at most 16 MiB. An
 oversized frame or invalid JSON ends the session. Unreal answers a request whose answer would be larger with status 500
-("The answer is larger than 16 MiB: read a part of it").
+("The answer is larger than 16 MiB: read a part of it"). Godot answers it with status 413 and the answer's size; for a
+game played from the editor its limit is 7 MiB, as a message over the editor's debugger connection holds at most 8 MiB.
 
 Brain to plugin:
 - request: `{ "type": "request", "id": 1, "op": "<op>", "args": {} }`. args is always an object.
@@ -294,7 +295,8 @@ If it does not (or none was asked for), it is a new session: plugin resets recei
 sending, and drops pending work. A new session drops what the one before left unfinished, in every plugin: pending
 work and captures in flight (Unity: by a session serial; Godot: stills are dropped, every input the session pressed
 (taps and holds) is let go with the event its press was made with, so a game that follows input events sees
-the release, and the editor forwards only answers to requests of this session and detaches the game; Unreal: by
+the release, and the editor forwards only answers to requests of this session and detaches the game, which also
+lifts a pause the brain had set, not one the game set itself; Unreal: by
 a session serial on session ops and captures). A Unity editor's waits for play mode are not advanced while it is
 not connected and are dropped when their session ends (a new session, a normal close, a refusal, and also an
 abnormal close). In an ordinary Unreal editor (no connect flag) the log capture is attached only after the
@@ -335,7 +337,7 @@ watch      (harness)  {objects[], seconds?, ...} -> {changes[]}
 rc         (harness)  {verb: call|property|describe, body}
                       -> the call's return values, the property values, or the description
 context    (harness)  {player? (Unity)} -> {world, character, controller, engine, engine_version, project_dir, session_running,
-                      paused, game_time, controls[], ...}
+                      paused, game_time, controls[], log_omits? (Godot), ...}
 session    (harness: restart only)
                       {action: status|start|stop|restart, map?, fresh?} -> {running, export_state?, ...}
 levels     (harness)  {} -> {levels[], open, playing}
@@ -353,6 +355,13 @@ transforms (harness)  {objects[]} -> {objects{path: {location, rotation, velocit
 pose       (harness)  {} -> the player's position, eye, rotation, velocity, on-ground state
 movement   (harness)  {} -> the character's movement numbers (walk speed, jump height, gravity, capsule, ...)
 ```
+
+`log_omits` in the answer of `context` says in words which errors of the game never come as log events, and where they are
+shown. The brain puts it in the briefing and after each episode's summary. Godot sends it for a C# project played from the
+editor: the engine gives an exception of C# code to the editor's debugger alone.
+
+`velocity` in `transforms`, `pose` and the body of `view` is null when the engine knows none (Godot, for anything but a
+CharacterBody or a RigidBody), and `on_ground` is null for a body that can't tell.
 
 A `key` is an Unreal FKey name on every engine, or a name the engine or an input action of the game has (Unity, Godot).
 One that is none of these is looked up without the spaces around it, in any case, and by other common names: Space,
@@ -468,6 +477,10 @@ Before a start, or a restart that enters play mode, the Unity editor imports the
 scripts compile. Scripts that don't compile are answered 409 with the first errors. A start not done after 110 s, or a
 restart after 50 s, is answered 500 with what Unity is still doing, and can be sent again.
 
+The Godot editor scans the project for changed files before it starts a game process, for at most 20 s, and then plays. A
+start that finds a game a run had started, with a project file (script, scene, resource or shader) changed since, starts
+that game again. A game the user started is kept, as a start never ends the user's own play. Either is said in the answer.
+
 Unreal reports `export_state` on session start and status. The brain polls while the state is `pending`. It uses the
 export when the editor reports `ready` and the summary exists. On `unavailable` or timeout it proceeds without the
 export. A standalone Unreal game reports `unavailable`. An exported Godot game reports it too and writes no export, as
@@ -485,6 +498,7 @@ Failure statuses:
 400  unknown op
 403  a refusal (rc's refusal categories, a map or path under .cluewren), error text "<what> is refused: <why>"
 404  something that is not there
+413  an answer, or a still picture, too large to send (Godot)
 409  no picture to record or capture, a conflicting play session, scripts that don't compile (Unity), or an op that
      needs a running game sent to a Unity or Godot editor that runs none
 500  a failure inside the plugin
