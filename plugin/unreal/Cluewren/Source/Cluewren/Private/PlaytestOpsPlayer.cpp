@@ -88,6 +88,17 @@ namespace
 		return Class;
 	}
 
+	bool GoesBy(const AActor* Actor, const FString& Part)
+	{
+#if WITH_EDITOR
+		if (Actor->GetActorLabel(false).Contains(Part))
+		{
+			return true;
+		}
+#endif
+		return Actor->GetName().Contains(Part);
+	}
+
 	bool IsThing(const AActor* Actor)
 	{
 		return Actor->GetRootComponent() != nullptr;
@@ -110,7 +121,7 @@ namespace
 		UWorld* World = Bridge.GetGameWorld();
 		if (!World)
 		{
-			Bridge.RespondError(Id, TEXT("No game is running"));
+			Bridge.RespondError(Id, NoGame, 409);
 			return;
 		}
 		const FString ClassName = StringField(Args, TEXT("class"));
@@ -128,7 +139,7 @@ namespace
 			{
 				AActor* Actor = *It;
 				if (!IsValid(Actor) || Actor->IsActorBeingDestroyed() || (bThings && !IsThing(Actor))
-					|| (!Name.IsEmpty() && !Actor->GetName().Contains(Name)))
+					|| (!Name.IsEmpty() && !GoesBy(Actor, Name)))
 				{
 					continue;
 				}
@@ -181,6 +192,11 @@ namespace
 				One->SetBoolField(TEXT("active"), !Actor->IsHidden());
 				Found->SetObjectField(Path, One);
 			}
+		}
+		if (!Bridge.GetGameWorld())
+		{
+			Bridge.RespondError(Id, NoGame, 409);
+			return;
 		}
 		TSharedRef<FJsonObject> Result = MakeShared<FJsonObject>();
 		Result->SetObjectField(TEXT("objects"), Found);

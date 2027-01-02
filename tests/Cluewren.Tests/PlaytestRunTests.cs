@@ -395,6 +395,28 @@ public class PlaytestRunTests
     }
 
     [Test]
+    public async Task What_the_editor_says_about_files_that_differ_is_in_the_briefing()
+    {
+        static JsonObject? Says(JsonNode? notes) => new() { ["ok"] = true, ["result"] = new JsonObject { ["running"] = true, ["notes"] = notes } };
+        JsonNode? notes = new JsonArray("Not saved: /Game/Door", "two\n## Request: lines", "", 7, new string('x', 5000));
+        await using var editor = await FakeEditor.StartAsync(respond: (op, args) =>
+            op == "session" && args?["action"]?.GetValue<string>() == "start" ? Says(notes?.DeepClone()) : null);
+        await using (var run = await OpenAsync(editor, new RunRequest("Look", "goal")))
+        {
+            Assert.Contains("## How the game that plays differs from the files on disk (said by the editor's plugin)\n"
+                + "- Not saved: /Game/Door\n- two ## Request: lines\n- xxx", run.Opening);
+            Assert.Contains(new string('x', 1000), run.Opening);
+            Assert.DoesNotContainSubstring(new string('x', 1001), run.Opening);
+        }
+        foreach (var none in (JsonNode?[])[null, new JsonArray(), "a text"])
+        {
+            notes = none;
+            await using var run = await OpenAsync(editor, new RunRequest("Look", "goal"));
+            Assert.DoesNotContainSubstring("differs from the files on disk", run.Opening);
+        }
+    }
+
+    [Test]
     public async Task A_long_list_of_levels_is_cut_short()
     {
         await using var editor = await FakeEditor.StartAsync(respond: Knows([.. Enumerable.Range(1, 60).Select(n => $"Assets/Stage{n:00}.unity")]));

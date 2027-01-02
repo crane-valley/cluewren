@@ -6,7 +6,9 @@
 #include "PlaytestSubsystem.h"
 
 #include "Engine/Engine.h"
+#include "Engine/UserDefinedEnum.h"
 #include "Engine/World.h"
+#include "InputActionValue.h"
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
 #include "Serialization/JsonReader.h"
@@ -47,12 +49,26 @@ namespace
 		{
 			return FString();
 		}
-		FString Text = Enum->GetDisplayNameTextByValue(Value).ToString();
+		FString Text = Enum->IsA<UUserDefinedEnum>() ? Enum->GetDisplayNameTextByValue(Value).ToString() : FString();
 		if (Text.IsEmpty())
 		{
 			Text = Enum->GetAuthoredNameStringByValue(Value);
 		}
 		return Text;
+	}
+
+	FString OpaqueText(const FStructProperty* Property, const void* ValuePtr)
+	{
+		FString Text;
+		if (Property->Struct == FInputActionValue::StaticStruct())
+		{
+			Text = static_cast<const FInputActionValue*>(ValuePtr)->ToString();
+		}
+		else if (!TFieldIterator<FProperty>(Property->Struct))
+		{
+			Property->ExportTextItem_Direct(Text, ValuePtr, nullptr, nullptr, PPF_None);
+		}
+		return Text == TEXT("()") ? FString() : Text;
 	}
 
 	bool EnumValue(const UEnum* Enum, const TSharedPtr<FJsonValue>& Json, int64& OutValue)
@@ -356,6 +372,11 @@ TSharedPtr<FJsonValue> PropertyToJson(const FProperty* Property, const void* Val
 	}
 	if (const FStructProperty* Struct = CastField<FStructProperty>(Property))
 	{
+		const FString Text = OpaqueText(Struct, ValuePtr);
+		if (!Text.IsEmpty())
+		{
+			return MakeShared<FJsonValueString>(Text);
+		}
 		return MakeShared<FJsonValueObject>(StructToJson(Struct->Struct, ValuePtr));
 	}
 	if (const FArrayProperty* Array = CastField<FArrayProperty>(Property))
@@ -496,20 +517,16 @@ namespace
 		const UPlaytestSubsystem* Bridge = UPlaytestSubsystem::Get();
 		const UWorld* Game = Bridge ? Bridge->GetGameWorld() : nullptr;
 		const FWorldContext* Context = Game ? GEngine->GetWorldContextFromWorld(Game) : nullptr;
-		if (!Context || Context->WorldType != EWorldType::PIE || Context->PIEInstance == INDEX_NONE)
-		{
-			return Found;
-		}
 		const FString Full = Found ? Found->GetPathName() : Path;
 		int32 Dot = INDEX_NONE;
-		if (!Full.StartsWith(TEXT("/")) || !Full.FindChar(TEXT('.'), Dot))
+		if (Context && Context->WorldType == EWorldType::PIE && Context->PIEInstance != INDEX_NONE
+			&& Full.StartsWith(TEXT("/")) && Full.FindChar(TEXT('.'), Dot))
 		{
-			return Found;
-		}
-		const FString Copy = UWorld::ConvertToPIEPackageName(Full.Left(Dot), Context->PIEInstance) + Full.Mid(Dot);
-		if (UObject* Played = FitsName(Copy) ? StaticFindObject(UObject::StaticClass(), nullptr, *Copy) : nullptr)
-		{
-			return Played;
+			const FString Copy = UWorld::ConvertToPIEPackageName(Full.Left(Dot), Context->PIEInstance) + Full.Mid(Dot);
+			if (UObject* Played = FitsName(Copy) ? StaticFindObject(UObject::StaticClass(), nullptr, *Copy) : nullptr)
+			{
+				return Played;
+			}
 		}
 		const UWorld* World = Cast<UWorld>(Found);
 		if (Found && !World)

@@ -35,6 +35,8 @@ public sealed partial class PlaytestRun : IAsyncDisposable
     const int BriefRuns = 8;
     const int BriefHits = 24;
     const int BriefLevels = 40;
+    const int MaxNotes = 10;
+    const int MaxNote = 1000;
     const long MaxSearched = 2_000_000;
     const string NoReport = "No report";
 
@@ -114,7 +116,7 @@ public sealed partial class PlaytestRun : IAsyncDisposable
     public static async Task<PlaytestRun> OpenAsync(BridgeLink link, RunRequest request, IDecisionRelay jev, string client,
         SandboxMode sandbox, CancellationToken ct = default)
     {
-        var (project, exportState, previousSummary) = await StartSessionAsync(link, request.Level, ct).ConfigureAwait(false);
+        var (project, exportState, previousSummary, differences) = await StartSessionAsync(link, request.Level, ct).ConfigureAwait(false);
         MakeHome(project);
         var memory = MemoryFolder(project);
         var id = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
@@ -132,7 +134,7 @@ public sealed partial class PlaytestRun : IAsyncDisposable
         var run = new PlaytestRun(link, request, host, recorder, project, memory, runFolder, id, client);
         try
         {
-            await run.PrepareAsync(exportState, previousSummary, ct).ConfigureAwait(false);
+            await run.PrepareAsync(exportState, previousSummary, differences, ct).ConfigureAwait(false);
         }
         catch
         {
@@ -148,7 +150,7 @@ public sealed partial class PlaytestRun : IAsyncDisposable
     public static async Task<string> StartGameAsync(BridgeLink link, string? level, CancellationToken ct) =>
         (await StartSessionAsync(link, level, ct).ConfigureAwait(false)).Project;
 
-    static async Task<(string Project, string? ExportState, DateTime? PreviousSummary)> StartSessionAsync(
+    static async Task<(string Project, string? ExportState, DateTime? PreviousSummary, List<string> Differences)> StartSessionAsync(
         BridgeLink link, string? level, CancellationToken ct)
     {
         var project = link.Project ?? throw new InvalidOperationException("the editor connected without a verified project");
@@ -172,8 +174,12 @@ public sealed partial class PlaytestRun : IAsyncDisposable
             throw await LevelNames.ExplainAsync(link, e, level, ct).ConfigureAwait(false);
         }
         await ConfirmProjectAsync(game, project, ct).ConfigureAwait(false);
-        return (project.Path, start["export_state"].Text, previousSummary);
+        return (project.Path, start["export_state"].Text, previousSummary, Differences(start["notes"]));
     }
+
+    static List<string> Differences(GameValue notes) => notes.Strings()
+        .Select(note => Fmt.Cut(string.Join(' ', note.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), MaxNote))
+        .Where(note => note.Length > 0).Take(MaxNotes).ToList();
 
     static async Task ConfirmProjectAsync(Game game, VerifiedFolder project, CancellationToken ct)
     {
@@ -185,7 +191,7 @@ public sealed partial class PlaytestRun : IAsyncDisposable
             throw new InvalidOperationException($"{project.Path} is no longer the folder the editor connected for");
     }
 
-    async Task PrepareAsync(string? exportState, DateTime? previousSummary, CancellationToken ct)
+    async Task PrepareAsync(string? exportState, DateTime? previousSummary, List<string> differences, CancellationToken ct)
     {
         var exportReady = await WaitForRunExportAsync(exportState, previousSummary, ct).ConfigureAwait(false);
         _link.Send(json => json.WriteString("type", "run_started"));
@@ -199,7 +205,7 @@ public sealed partial class PlaytestRun : IAsyncDisposable
             File.WriteAllText(Path.Combine(RunFolder, part), Resource(part), Utf8);
         File.WriteAllText(Path.Combine(RunFolder, "prompt.txt"), _request.Request, Utf8);
         var message = $"Request: {_request.Request}\n\nThe game: {_project}. This run's folder: {RunFolder}. Write "
-            + $"{Path.Combine(RunFolder, "harness.cs")}, run it, revise, then report.\n\n{Briefing(levels, opening, exportReady)}\n\n{LookingNote()}";
+            + $"{Path.Combine(RunFolder, "harness.cs")}, run it, revise, then report.\n\n{Briefing(levels, differences, opening, exportReady)}\n\n{LookingNote()}";
         File.WriteAllText(Path.Combine(RunFolder, "REQUEST.md"), message, Utf8);
         var where = _link.WithoutEditor ? "running by itself, outside the editor," : "open in the user's editor";
         Opening = $"""
@@ -356,11 +362,14 @@ public sealed partial class PlaytestRun : IAsyncDisposable
     // What lib.cs and a reused harness were written against: without the commit a build carries after the plus.
     public static string KitVersion { get; } = BridgeServer.Version.Split('+')[0];
 
-    string Briefing(string? levels, string opening, bool exportReady)
+    string Briefing(string? levels, List<string> differences, string opening, bool exportReady)
     {
         var parts = new List<string>();
         if (levels is not null)
             parts.Add(levels);
+        if (differences.Count > 0)
+            parts.Add("## How the game that plays differs from the files on disk (said by the editor's plugin)\n"
+                + string.Join("\n", differences.Select(note => "- " + note)));
         var (notes, lib) = (Read(Path.Combine(_memory, "notes.md")), Read(Path.Combine(_memory, "lib.cs")));
         if (notes is not null)
             parts.Add($"## notes.md (what earlier requests on this game verified)\n{notes}");

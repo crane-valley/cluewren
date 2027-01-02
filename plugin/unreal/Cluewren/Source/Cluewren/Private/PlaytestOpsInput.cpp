@@ -5,6 +5,7 @@
 
 #include "PlaytestOps.h"
 
+#include "Engine/GameViewportClient.h"
 #include "EnhancedInputSubsystems.h"
 #include "GameFramework/InputSettings.h"
 #include "GameFramework/Pawn.h"
@@ -26,6 +27,15 @@ namespace
 	// (Enhanced Input's triggers) misses a press and release that land in the same frame, as a slow frame allows
 	constexpr double TapSeconds = 0.05;
 	constexpr uint64 TapFrames = 2;
+
+	const TCHAR* const KeyIgnored = TEXT("Not sent: the game gives its input to its UI only (input mode UI Only) and ignores keys ")
+		TEXT("and the mouse now. Use game.UiAct, or close the menu first");
+
+	bool IgnoresKeys(const APlayerController* PC)
+	{
+		UGameViewportClient* Viewport = PC && PC->GetWorld() ? PC->GetWorld()->GetGameViewport() : nullptr;
+		return Viewport && Viewport->IgnoreInput();
+	}
 
 	bool TapDone(const FPending& P, double Now, uint64 StartFrame)
 	{
@@ -189,6 +199,11 @@ namespace
 			Bridge.Respond(Id, Obj(MakeShared<FJsonObject>()));
 			return;
 		}
+		if (IgnoresKeys(PC))
+		{
+			Bridge.RespondError(Id, KeyIgnored, 409);
+			return;
+		}
 		if (Mode == TEXT("hold"))
 		{
 			SendKey(PC, Key, IE_Pressed);
@@ -223,6 +238,10 @@ namespace
 
 	void SendMouseMove(APlayerController* PC, double Right, double Up)
 	{
+		if (IgnoresKeys(PC))
+		{
+			return;
+		}
 		if (Right != 0.0)
 		{
 			SendAxis(PC, EKeys::MouseX, (float)Right, FApp::GetDeltaTime());
@@ -433,6 +452,11 @@ namespace
 			Bridge.Respond(Id, Obj(MakeShared<FJsonObject>()));
 			return;
 		}
+		if (IgnoresKeys(PC))
+		{
+			Bridge.RespondError(Id, KeyIgnored, 409);
+			return;
+		}
 		if (Mode == TEXT("hold"))
 		{
 			FHeldKey* Held = HeldKeys.Find(Key.GetFName());
@@ -508,9 +532,9 @@ namespace
 			return;
 		}
 		APlayerController* PC = PlayerController(Bridge.GetGameWorld());
-		if (!Bridge.IsConnected() || !PC || PC != KeysController.Get())
+		if (!Bridge.IsConnected() || !PC || PC != KeysController.Get() || IgnoresKeys(PC))
 		{
-			ReleaseHeldKeys(PC && PC == KeysController.Get() ? PC : nullptr);  // the brain or the session is gone
+			ReleaseHeldKeys(PC && PC == KeysController.Get() ? PC : nullptr);
 			return;
 		}
 		const double Now = FPlatformTime::Seconds();

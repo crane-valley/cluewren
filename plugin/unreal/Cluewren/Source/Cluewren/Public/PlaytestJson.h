@@ -16,9 +16,9 @@ class UStruct;
 namespace PlaytestJson
 {
 	/** A property value as JSON: numbers, booleans, strings, references as path names ("" for none),
-	 *  enums as display names, structs as objects keyed by field name, arrays and sets as lists, maps as
-	 *  objects. A list or a map over 4000 elements ends after them with a text that gives the true count,
-	 *  "(1 more, 4001 in all)" (a map's under the key "..."). Returns nullptr for values that aren't reported (multicast delegates). */
+	 *  enums as authored names (made in the editor: display names), structs as objects by field name (without fields: text),
+	 *  arrays and sets as lists, maps as objects. Past 4000 elements a text gives the true count, "(1 more, 4001 in all)"
+	 *  (a map's under the key "..."). nullptr for values that aren't reported (multicast delegates). */
 	CLUEWREN_API TSharedPtr<FJsonValue> PropertyToJson(const FProperty* Property, const void* ValuePtr);
 
 	/** Every element of a property (fixed-size C arrays become lists). ContainerPtr is the object or struct. */
@@ -52,8 +52,7 @@ namespace PlaytestJson
 	CLUEWREN_API FString OneSlash(const FString& Text);
 
 	/** Find an object by path (StaticFindObject, then LoadObject). An asset's short path (/Game/X/Name) is the asset, or its
-	 *  class where only that exists. During Play In Editor, a path into the level open in the editor is the played copy's,
-	 *  nullptr when there is none. */
+	 *  class where only that exists. A path into the level open in the editor is the played copy's or nullptr. */
 	CLUEWREN_API UObject* ResolveObject(const FString& Path);
 
 	/** ResolveObject for a class: a Blueprint's own path is its class. */

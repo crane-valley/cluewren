@@ -387,7 +387,7 @@ namespace CluewrenExport
 						{
 							continue;
 						}
-						if (Count >= Opt.Max)
+						if (Count >= Opt.Max || Fields >= 6)
 						{
 							++Hidden;
 							continue;
@@ -399,10 +399,7 @@ namespace CluewrenExport
 						}
 						Out.Add(Name + TEXT(".") + FP->GetAuthoredName() + TEXT("=") + Cap(FV, Opt.MaxLen));
 						++Count;
-						if (++Fields >= 6)
-						{
-							break;
-						}
+						++Fields;
 					}
 					continue;
 				}

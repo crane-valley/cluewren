@@ -32,7 +32,6 @@
 #include "Widgets/SViewport.h"
 #include "Widgets/SWidget.h"
 #include "Widgets/SWindow.h"
-#include "Widgets/Text/STextBlock.h"
 
 #if PLATFORM_WINDOWS
 #include "Windows/AllowWindowsPlatformTypes.h"
@@ -110,14 +109,10 @@ namespace
 				}
 			}
 		}
-		static const FName TextBlockType(TEXT("STextBlock"));
-		if (Widget->GetType() == TextBlockType)
+		const FString Text = PlaytestScreen::TextOf(Widget).TrimStartAndEnd();
+		if (!Text.IsEmpty() && !Out.Contains(Text))
 		{
-			const FString Text = StaticCastSharedRef<STextBlock>(Widget)->GetText().ToString().TrimStartAndEnd();
-			if (!Text.IsEmpty() && !Out.Contains(Text))
-			{
-				Out.Add(Text.Left(60));
-			}
+			Out.Add(Text.Left(60));
 		}
 		if (FChildren* Children = Widget->GetChildren())
 		{
@@ -712,6 +707,14 @@ TArray<TSharedPtr<FJsonValue>> List(UWorld* World)
 		else if (const USlider* Slider = Cast<USlider>(W))
 		{
 			Item->SetNumberField(TEXT("value"), Slider->GetValue());
+		}
+		else if (const UEditableTextBox* Box = Cast<UEditableTextBox>(W); Box && !Box->GetIsPassword())
+		{
+			Item->SetStringField(TEXT("text"), Box->GetText().ToString());
+		}
+		else if (const UEditableText* Field = Cast<UEditableText>(W); Field && !Field->GetIsPassword())
+		{
+			Item->SetStringField(TEXT("text"), Field->GetText().ToString());
 		}
 		Out.Add(MakeShared<FJsonValueObject>(Item));
 	}

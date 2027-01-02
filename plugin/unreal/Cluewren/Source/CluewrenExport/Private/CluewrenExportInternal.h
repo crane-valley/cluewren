@@ -134,6 +134,7 @@ namespace CluewrenExport
 	};
 
 	FString Vec(const FVector& V);
+	FString ActorTitle(const FString& Label, const FString& Name);
 	/** Where an actor is, its tags, and its instance-editable Blueprint properties that differ from its class's. */
 	FString ActorDetails(AActor* A);
 }

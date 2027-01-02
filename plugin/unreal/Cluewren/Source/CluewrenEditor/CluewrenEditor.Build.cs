@@ -13,6 +13,7 @@ public class CluewrenEditor : ModuleRules
 			"CoreUObject",
 			"Engine",
 			"UnrealEd",
+			"Projects",
 			"Cluewren",
 		});
 	}

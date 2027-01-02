@@ -11,6 +11,7 @@
 #include "Components/DirectionalLightComponent.h"
 #include "Components/LightComponent.h"
 #include "Components/ProgressBar.h"
+#include "Components/RichTextBlock.h"
 #include "Components/SceneComponent.h"
 #include "Components/ShapeComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -276,6 +277,10 @@ namespace
 				else if (UTextBlock* Block = Cast<UTextBlock>(Widget))
 				{
 					AddText((Block->TextDelegate.IsBound() ? Block->TextDelegate.Execute() : Block->GetText()).ToString());
+				}
+				else if (const URichTextBlock* Rich = Cast<URichTextBlock>(Widget))
+				{
+					AddText(PlaytestScreen::PlainText(Rich->GetText().ToString()));
 				}
 				else if (UProgressBar* Bar = Cast<UProgressBar>(Widget))
 				{
