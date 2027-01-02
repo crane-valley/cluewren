@@ -855,8 +855,8 @@ public sealed partial class Runtime
                         catch (Exception other) when (other is not OperationCanceledException)
                         {
                         }
-                        if (missing && missingSince is { } since && (g.Played - since.Played >= MissingPlayerSeconds
-                            || clock.Monotonic() - since.Wall >= MissingPlayerHeldSeconds))
+                        if (missing && missingSince is { } from && (g.Played - from.Played >= MissingPlayerSeconds
+                            || clock.Monotonic() - from.Wall >= MissingPlayerHeldSeconds))
                         {
                             status = new Status(Status.Failed, "the player is gone (died or despawned) and did not come back in "
                                 + "time. If the game brings the player back later, let Observe return without the player's "
