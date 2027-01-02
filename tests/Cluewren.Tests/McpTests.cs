@@ -2235,8 +2235,10 @@ public class FramesRelayTests
                 Directory.Delete(link);
             }
             var sensitive = Directory.CreateDirectory(Path.Combine(root, "Sensitive")).FullName;
-            if (await ProjectBindingTests.CreateCasePairAsync(sensitive) is { } pair)
-                Assert.NotEqual(Name(pair.Upper), Name(pair.Lower));
+            var pair = await ProjectBindingTests.CreateCasePairAsync(sensitive);
+            if (pair is null)
+                Assert.Skip("inconclusive: fsutil can't make a case-sensitive folder on this machine");
+            Assert.NotEqual(Name(pair.Value.Upper), Name(pair.Value.Lower));
         }
         finally
         {

@@ -28,7 +28,9 @@ try {
         throw 'Supply the extracted com.cranevalley.cluewren package folder.'
     }
     $Project = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Project)
-    if (Test-Path -LiteralPath $Project) { throw 'Choose a new project folder.' }
+    if (Test-Path -LiteralPath $Project) {
+        throw "$Project exists. Choose a new project folder, or delete this one if an earlier preparation failed (see create-example.log in it)."
+    }
     & (Join-Path $PSScriptRoot 'assert-regression-path.ps1') $Project ('.cluewren\runs\' + 'x' * 36 + '\' + 'x' * 32 + '.tmp')
     $source = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../examples/UnityRegression')).Path
     $parent = Split-Path -Parent $Project
