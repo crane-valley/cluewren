@@ -19,15 +19,16 @@ public sealed record TestOptions(string Project, bool List, IReadOnlyList<string
         {
             var flag = args[i];
             if (flag is not ("--list" or "--project" or "--case" or "--repeat" or "--suite-timeout-seconds"
-                    or "--junit" or "--plan" or "--expect-plan" or "--retry-from")
-                || options.ContainsKey(flag))
-                throw new TestError(Reason.InvalidArguments, "Unknown or repeated option.");
+                    or "--junit" or "--plan" or "--expect-plan" or "--retry-from"))
+                throw new TestError(Reason.InvalidArguments, $"Unknown option {flag}. See cluewren test --help.");
+            if (options.ContainsKey(flag))
+                throw new TestError(Reason.InvalidArguments, $"Give {flag} only once.");
             if (flag is "--list" or "--plan")
                 options[flag] = "";
             else
             {
                 TestError.Require(++i < args.Length && !string.IsNullOrWhiteSpace(args[i]) &&
-                    !args[i].StartsWith("--", StringComparison.Ordinal), Reason.InvalidArguments, "Missing option value.");
+                    !args[i].StartsWith("--", StringComparison.Ordinal), Reason.InvalidArguments, $"{flag} is missing its value.");
                 if (flag == "--case")
                 {
                     TestError.Require(TestSuite.Id(args[i]), Reason.InvalidArguments, "Invalid case ID.");

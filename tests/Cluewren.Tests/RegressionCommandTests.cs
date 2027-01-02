@@ -102,6 +102,14 @@ public sealed class RegressionCommandTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(Project, ".cluewren")));
     }
 
+    [Test]
+    [Arguments("--suite-timeout 900", "Unknown option --suite-timeout.")]
+    [Arguments("--repeat 2 --repeat 3", "Give --repeat only once.")]
+    [Arguments("--case chest --case --plan", "--case is missing its value.")]
+    [Arguments("--junit", "--junit is missing its value.")]
+    public void A_refused_option_is_named(string command, string why) =>
+        Assert.StartsWith(why, Assert.ThrowsExactly<TestError>(() => TestOptions.Parse(command.Split(' '))).Detail);
+
     [Test, RequiresWindows(windows11X64: true)]
     public async Task A_relative_project_is_rejected_even_without_a_duplicate_option()
     {

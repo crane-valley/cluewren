@@ -375,15 +375,19 @@ namespace Cluewren
                     throw new RcError($"no component type named {className}");
             }
             var objects = new List<object>();
+            var truncated = false;
             foreach (var go in Paths.All(inactive))
             {
-                if (objects.Count >= limit) break;
                 if (!string.IsNullOrEmpty(name) && go.name.IndexOf(name, StringComparison.OrdinalIgnoreCase) < 0) continue;
                 if (type != null && go.GetComponent(type) == null) continue;
                 if (things && (View.IsGroup(go.transform) || go.transform.parent != null && !View.IsGroup(go.transform.parent))) continue;
+                truncated = objects.Count >= limit;
+                if (truncated) break;
                 objects.Add(Paths.Of(go));
             }
-            return new Dictionary<string, object> { ["objects"] = objects };
+            var result = new Dictionary<string, object> { ["objects"] = objects };
+            if (truncated) result["truncated"] = true;
+            return result;
         }
 
         /// <summary>A particle system's renderer (only when the project has the Particle System module).</summary>

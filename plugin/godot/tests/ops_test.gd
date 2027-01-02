@@ -54,6 +54,7 @@ static func run(test) -> void:
 	numbers(test, body)
 	falls(test, body)
 	unknown_velocity(test, scene)
+	found(test, scene)
 	pauses(test)
 	editor_sleep(test)
 	big_answer(test)
@@ -197,6 +198,21 @@ static func unknown_velocity(test, scene: Node) -> void:
 	test.expect("velocity", "one the engine doesn't know is null, not zero", told[paths[0]].get("velocity", "missing") == null, told)
 	test.expect("velocity", "a body's is told", typeof(told[paths[1]].velocity) == TYPE_DICTIONARY, told)
 	bullet.free()
+	game.free()
+
+
+static func found(test, scene: Node) -> void:
+	var game := _game(test)
+	for i in 2:
+		var coin := Node3D.new()
+		coin.name = "Coin%d" % i
+		scene.add_child(coin)
+	var one: Dictionary = _ask(game, "find", {"name": "coin", "limit": 1})[0].result
+	test.expect("find", "an answer cut at the limit says so", one.objects.size() == 1 and one.get("truncated") == true, one)
+	var all: Dictionary = _ask(game, "find", {"name": "coin", "limit": 2})[0].result
+	test.expect("find", "a whole one does not", all.objects.size() == 2 and not all.has("truncated"), all)
+	for path in all.objects:
+		test.root.get_node(NodePath(path)).free()
 	game.free()
 
 

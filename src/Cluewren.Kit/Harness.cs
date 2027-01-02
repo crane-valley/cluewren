@@ -23,10 +23,50 @@ public class Obs : Dictionary<string, object?>
 {
     internal double Begun { get; set; }
 
-    public T? Get<T>(string key) => TryGetValue(key, out var value)
-        && (typeof(IRead).IsAssignableFrom(typeof(T)) ? value : Plain(value)) is T typed ? typed : default;
+    public T? Get<T>(string key)
+    {
+        var value = this.GetValueOrDefault(key);
+        if (!typeof(IRead).IsAssignableFrom(typeof(T)))
+            value = Plain(value);
+        return value switch
+        {
+            T typed => typed,
+            null or GameValue { IsNull: true } => default,
+            _ => Converted(value, Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T)) is T converted ? converted
+                : throw new InvalidCastException($"the observation's \"{key}\" is a {value.GetType()}, not a {typeof(T)}"),
+        };
+    }
 
     static object? Plain(object? value) => value is IRead read ? read.Value : value;
+
+    static object? Converted(object value, Type type)
+    {
+        if (value is GameValue game && (type == typeof(bool) || type == typeof(string)))
+            return type == typeof(bool) ? game.Truthy : game.Text;
+        if (value is GameValue vector && type == typeof(Vec))
+            return vector.IsObject && (vector["X"].Number ?? vector["x"].Number) is null ? null : vector.Vector;
+        if (Number(value) is not { } number)
+            return null;
+        if (type == typeof(bool))
+            return number != 0;
+        if (type == typeof(double))
+            return number;
+        if (type == typeof(float))
+            return (float)number;
+        if (type == typeof(int) && (int)number == number)
+            return (int)number;
+        return type == typeof(long) && (long)number == number ? (long)number : null;
+    }
+
+    static double? Number(object? value) => value switch
+    {
+        double number => number,
+        int number => number,
+        long number => number,
+        float number => number,
+        GameValue game => game.Number,
+        _ => null,
+    };
 
     public bool Bool(string key) => TryGetValue(key, out var value) && Plain(value) switch
     {
@@ -41,15 +81,7 @@ public class Obs : Dictionary<string, object?>
         _ => true,
     };
 
-    public double Num(string key) => TryGetValue(key, out var value) ? Plain(value) switch
-    {
-        double number => number,
-        int number => number,
-        long number => number,
-        float number => number,
-        GameValue game => game.Number ?? 0,
-        _ => 0,
-    } : 0;
+    public double Num(string key) => TryGetValue(key, out var value) ? Number(Plain(value)) ?? 0 : 0;
 
     public string? Text(string key) => TryGetValue(key, out var value) ? Plain(value) switch
     {

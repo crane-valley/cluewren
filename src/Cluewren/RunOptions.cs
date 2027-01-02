@@ -58,7 +58,7 @@ public sealed record RunOptions(string Folder, double Seconds, string? Project, 
             }
             else if (arg.StartsWith("--", StringComparison.Ordinal))
             {
-                throw new ArgumentException("Unknown option for run. See cluewren --help.");
+                throw new ArgumentException($"Unknown option {arg}. See cluewren run --help.");
             }
             else if (folder is null)
             {

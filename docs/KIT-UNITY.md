@@ -12,8 +12,11 @@ Finding things. `game.Actors("Door")`: the GameObjects with a component of that 
 name, subclasses and interfaces too; `Collider`, `Rigidbody`, `Camera` work as well). `game.AllActors()`: the scene's
 things (objects that aren't plain groups, at the top or under a plain group). `game.Named("door")`: by name.
 `game.Request("find", new Dictionary<string, object> { ["class"] = ..., ["name"] = ..., ["inactive"] = true })` also lists
-inactive objects. The export's `scenes/<scene>.txt` lists every object of a scene by these same paths with its components
-and their values.
+inactive objects: at most `limit` of them, 10000 when you give none, with `truncated` true in the answer when there are more.
+An object the game switches off (`SetActive(false)` on it or a parent: a coin picked up, an enemy put back in a pool) is gone
+for `game.Exists` as for `game.Actors`, though `game.Get` still reads it. A component's path exists for as long as the
+component does, on or off. The export's `scenes/<scene>.txt` lists every object of a scene by these same paths with its
+components and their values.
 
 Reading and calling (`game.Get`, `game.Props`, `game.Call`, `game.Describe`). On a component: its fields,
 public and private (an auto-property by its name), and properties; methods by name with arguments by parameter name

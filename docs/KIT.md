@@ -67,7 +67,8 @@ Reads (privileged: any object, any property):
   A failed read comes back as a `Read<T>` with `.Ok` false and `.Error` set; `.Value`, or using it as a `T`, throws that
   GameException. `await game.Map(items, item => read)`: read for each item, at once. Use these in Observe: every read is
   a round trip. An observation may hold a `Read<T>` as it is: `obs.Bool`, `Num`, `Text` and `Get` give its value or throw
-  its error, and a failed one is traced as `(unreadable: <the error>)`.
+  its error, and a failed one is traced as `(unreadable: <the error>)`. `obs.Get<T>` turns a number or a GameValue into the
+  `T` asked for and throws when the value can't be one; a key that isn't there gives the default.
 - `game.T`: game time of the latest answer.
 
 `GameValue` is a read value of any JSON shape: `.Number` (double?), `.Text`, `.Truthy`, `.IsNull`, `.Vector`, `["field"]`,

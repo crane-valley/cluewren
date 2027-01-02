@@ -97,6 +97,12 @@ namespace Cluewren.Tests
             Assert.AreEqual(new Vector3(1, 2, 3), go.transform.position);
             var read = Reflect.Property(Body(("objectPath", path), ("propertyName", "position")));
             Assert.AreEqual(2.0, Convert.ToDouble(((Dictionary<string, object>)read["position"])["y"]), 1e-5);
+            foreach (var on in new[] { true, false })
+            {
+                go.SetActive(on);
+                var active = Reflect.Property(Body(("objectPath", path), ("propertyName", "activeInHierarchy")));
+                Assert.AreEqual(on, active["activeInHierarchy"]);
+            }
         }
 
         [Test]

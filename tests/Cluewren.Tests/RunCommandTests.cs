@@ -60,6 +60,10 @@ public sealed class RunCommandTests : IDisposable
     }
 
     [Test]
+    public void An_unknown_option_is_named() =>
+        Assert.Contains("--timeout", Assert.ThrowsExactly<ArgumentException>(() => RunOptions.Parse(["run", "--timeout", "5"])).Message);
+
+    [Test]
     public void A_host_must_be_one_of_the_two_explicit_choices()
     {
         Assert.ThrowsExactly<ArgumentException>(() => RunOptions.Parse(["run", "--host"]));
