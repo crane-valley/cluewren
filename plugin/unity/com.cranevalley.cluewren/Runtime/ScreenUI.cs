@@ -479,7 +479,10 @@ namespace Cluewren
             var hits = new List<RaycastResult>();
             system.RaycastAll(new PointerEventData(system) { position = Middle(go) }, hits);
             hits.RemoveAll(h => !h.isValid);
-            return hits.FindIndex(h => h.gameObject.transform.IsChildOf(go.transform)) > 0 ? hits[0].gameObject : null;
+            var reached = hits.FindIndex(h => h.gameObject.transform.IsChildOf(go.transform));
+            if (reached != 0) return reached > 0 ? hits[0].gameObject : null;
+            var taker = hits[0].gameObject.GetComponentsInParent<Selectable>().FirstOrDefault(s => s.enabled);
+            return taker != null && taker.gameObject != go && taker.transform.IsChildOf(go.transform) ? taker.gameObject : null;
         }
 
         static string Click(GameObject go, string id, PointerEventData.InputButton button, int times)

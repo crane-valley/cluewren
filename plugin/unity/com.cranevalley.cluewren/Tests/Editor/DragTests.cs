@@ -232,6 +232,15 @@ namespace Cluewren.Tests
                 veil.GetComponent<Image>().raycastTarget = false;
                 var free = Click("ClickCanvas.Play", "click");
                 if (free != "" || !seen.SequenceEqual(new[] { "enter", "down", "click" })) problems.Add($"with nothing over it but its own label: '{free}' {string.Join(", ", seen)}");
+
+                var close = Element<Button>(play.transform, "Close", 0);
+                Object.DestroyImmediate(Element<Button>(close.transform, "Cross", 0).GetComponent<Button>());
+                for (var i = 0; i < 3; ++i) yield return null;
+                var nested = Click("ClickCanvas.Play", "click");
+                if (nested != $"ClickCanvas.Play is covered by {Paths.Of(close)} at its middle" || seen.Count > 0) problems.Add($"with a button in its middle: '{nested}' {string.Join(", ", seen)}");
+                close.GetComponent<Button>().enabled = false;
+                var off = Click("ClickCanvas.Play", "click");
+                if (off != "" || !seen.SequenceEqual(new[] { "enter", "down", "click" })) problems.Add($"with that button's component off: '{off}' {string.Join(", ", seen)}");
             }
             finally
             {

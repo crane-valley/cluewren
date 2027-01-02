@@ -739,7 +739,15 @@ namespace Cluewren.Tests
 
         const string FoundKey = "Cluewren.Tests.Found";
 
+        const string ScriptAsset = "Assets/CluewrenTestScript.cs";
+
         static string Script => Path.Combine(UnityEngine.Application.dataPath, "CluewrenTestScript.cs");
+
+        [TearDown]
+        public void RemoveScript()
+        {
+            if (File.Exists(Script) && !AssetDatabase.DeleteAsset(ScriptAsset)) File.Delete(Script);
+        }
 
         static Dictionary<string, object> Answer(List<string> sent) =>
             sent.Select(Json.ParseObject).FirstOrDefault(m => Json.Str(m, "type") == "response" && Json.Num(m, "id", 0) == 7);
@@ -779,6 +787,7 @@ namespace Cluewren.Tests
         [UnityTest]
         public IEnumerator AStartPlaysTheScriptsAsTheyAreOnDisk()
         {
+            if (!UnityEngine.Application.isBatchMode) Assert.Ignore("Run this test in an isolated batch project.");
             yield return null;
             File.WriteAllText(Script, "public static class CluewrenTestScript { public const string Text = \"old\"; }\n");
             AssetDatabase.Refresh();
@@ -802,7 +811,7 @@ namespace Cluewren.Tests
             Leave(client);
             if (EditorApplication.isPlaying) yield return new ExitPlayMode();
 
-            AssetDatabase.DeleteAsset("Assets/CluewrenTestScript.cs");
+            AssetDatabase.DeleteAsset(ScriptAsset);
             yield return Compiled();
             Assert.AreEqual("new started", SessionState.GetString(FoundKey, ""));
         }
@@ -810,6 +819,7 @@ namespace Cluewren.Tests
         [UnityTest]
         public IEnumerator AStartWithScriptsThatDontCompileIsAnsweredWithTheErrors()
         {
+            if (!UnityEngine.Application.isBatchMode) Assert.Ignore("Run this test in an isolated batch project.");
             yield return null;
             LogAssert.ignoreFailingMessages = true;
             File.WriteAllText(Script, "class CluewrenTestScript { int Nothing = ; }\n");
@@ -824,7 +834,7 @@ namespace Cluewren.Tests
             SessionState.SetString(FoundKey, answer == null ? "no answer within 20 s" : $"{answer["status"]} {answer["error"]}");
             Leave(client);
 
-            AssetDatabase.DeleteAsset("Assets/CluewrenTestScript.cs");
+            AssetDatabase.DeleteAsset(ScriptAsset);
             yield return Compiled();
             StringAssert.IsMatch(@"^409 The project's scripts don't compile, so Unity can't enter Play mode:\n.*CluewrenTestScript\.cs\(1,\d+\): error CS\d+", SessionState.GetString(FoundKey, ""));
         }

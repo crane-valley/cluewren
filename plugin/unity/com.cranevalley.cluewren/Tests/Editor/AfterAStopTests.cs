@@ -219,10 +219,11 @@ namespace Cluewren.Tests
             }
         }
 
-        [TestCase(InputSettings.ScrollDeltaBehavior.UniformAcrossAllPlatforms, 1f)]
-        [TestCase(InputSettings.ScrollDeltaBehavior.KeepPlatformSpecificInputRange, 120f)]
-        public void AWheelNotchIsWhatAMouseSendsForOne(InputSettings.ScrollDeltaBehavior behavior, float notch)
+        [Test]
+        public void AWheelNotchIsWhatAMouseSendsForOne([Values] InputSettings.ScrollDeltaBehavior behavior)
         {
+            var platformSpecific = behavior == InputSettings.ScrollDeltaBehavior.KeepPlatformSpecificInputRange;
+            var notch = platformSpecific && Application.platform == RuntimePlatform.WindowsEditor ? 120f : 1f;
             InputSystem.settings.scrollDeltaBehavior = behavior;
             Ops.Handle(client, 1, "key", Args(("key", "MouseWheelAxis"), ("value", 1.0)));
             NextFrame();

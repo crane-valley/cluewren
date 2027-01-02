@@ -333,6 +333,7 @@ namespace Cluewren.Editor
             {
                 var done = false;
                 var playing = EditorApplication.isPlaying && EditorApplication.isPlayingOrWillChangePlaymode && !EditorApplication.isCompiling;
+                var late = w.Limit > 0 && now - w.Asked > w.Limit;
                 switch (w.Action)
                 {
                     case "start":
@@ -340,7 +341,7 @@ namespace Cluewren.Editor
                         {
                             w.Since = now;
                             idleUpdates = EditorApplication.isCompiling || EditorApplication.isUpdating ? 0 : idleUpdates + 1;
-                            if (idleUpdates < 3) break;
+                            if (late || idleUpdates < 3) break;
                             w.Stage = 1;
                             done = !EnterPlayMode(client, w.Id, w.Map);
                         }
@@ -358,19 +359,19 @@ namespace Cluewren.Editor
                         }
                         break;
                     case "fresh":
-                        if (!EditorApplication.isPlayingOrWillChangePlaymode)
+                        if (!late && !EditorApplication.isPlayingOrWillChangePlaymode)
                         {
                             w.Action = "start";
                             Import(client);
                         }
                         break;
                 }
-                var late = w.Action == "start" && now - w.Asked > w.Limit;
                 if (!done && (late || now - w.Since > 90))
                 {
                     if (!EditorApplication.isPlayingOrWillChangePlaymode) RestoreStartScene();
+                    var doing = w.Action == "fresh" ? "leaving Play mode" : w.Stage == 0 ? "importing and compiling changed files" : "entering Play mode";
                     client.RespondError(w.Id, late
-                        ? $"Unity is still {(w.Stage == 0 ? "importing and compiling changed files" : "entering Play mode")} after {w.Limit:0} s and goes on with it. Try again in a while."
+                        ? $"Unity is still {doing} after {w.Limit:0} s and goes on with it. Try again in a while."
                         : $"Timed out: session {w.Action}", 500);
                     done = true;
                 }

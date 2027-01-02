@@ -977,6 +977,7 @@ namespace Cluewren
 
         static List<object> Row(Array array, int[] at, int dimension, int depth, Answer answer)
         {
+            --answer.Left;
             var a = new List<object>();
             for (var i = 0; i < array.GetLength(dimension) && answer.Takes(a.Count); ++i)
             {
@@ -1102,9 +1103,9 @@ namespace Cluewren
                     // left out
                 }
             }
+            if (!type.IsValueType) answer.Visiting.Remove(value);
             if (fields.Count == 0 && type.IsValueType == false && type.Namespace != null && type.Namespace.StartsWith("System", StringComparison.Ordinal))
                 return value.ToString();
-            if (!type.IsValueType) answer.Visiting.Remove(value);
             return fields;
         }
 

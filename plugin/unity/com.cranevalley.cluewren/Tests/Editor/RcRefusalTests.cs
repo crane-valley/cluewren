@@ -250,6 +250,13 @@ namespace Cluewren.Tests
         }
 
         [Test]
+        public void ToJsonWritesAnObjectAsOftenAsItIsListed()
+        {
+            var version = new Version(1, 2);
+            Assert.AreEqual(new List<object> { "1.2", "1.2" }, Reflect.ToJson(new[] { version, version }, 0));
+        }
+
+        [Test]
         public void ToJsonKeepsTheRowsOfAGrid()
         {
             var grid = new[,] { { 1, 2, 3 }, { 4, 5, 6 } };

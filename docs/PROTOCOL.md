@@ -397,8 +397,9 @@ after the press    the target left the tree during the drag, or its id now names
 the pointer itself, and the plugin doesn't move the user's cursor.
 
 A Unity `ui_act` click, right_click or double_click of a uGUI element is answered 400 before any event when the
-EventSystem's raycast at its middle finds another object in front of it ("<id> is covered by <path> at its middle"). An
-element the raycast does not find at all (a canvas without a GraphicRaycaster) is clicked.
+EventSystem's raycast at its middle finds another object in front of it, or another control nested in it ("<id> is
+covered by <path> at its middle"). An element the raycast does not find at all is clicked: its canvas has no
+GraphicRaycaster, or nothing at its middle takes raycasts.
 
 A Unity `ui_act` drag sends the uGUI events a mouse drag gets from the input module, to the listed elements themselves
 (no raycast): over the source, press and potential drag at its middle, one move to the target's middle (exit, enter,
