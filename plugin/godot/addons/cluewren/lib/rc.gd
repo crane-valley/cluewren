@@ -406,7 +406,7 @@ func _object(path: String) -> Object:
 	return null
 
 
-func _declared(info: Dictionary, json, current = null) -> Dictionary:
+func _expected(info: Dictionary, json, current = null) -> Dictionary:
 	var type: int = info.get("type", TYPE_NIL)
 	var hint: int = info.get("hint", PROPERTY_HINT_NONE)
 	var name := str(info.get("class_name", ""))
@@ -576,7 +576,7 @@ func _call(body: Dictionary) -> Array:
 			return [false, "%s on %s: takes at most %d parameters, %d given" % [fname, path, args.size(), params.size()]]
 		for i in params.size():
 			var a: Dictionary = args[i] if i < args.size() else {}
-			var declared := _declared(a, params[i])
+			var declared := _expected(a, params[i])
 			argv.append(Values.from_json(params[i], a.get("type", TYPE_NIL), null, declared, _object))
 			if Values.unread:
 				return _unusable(params, UNREAD % [fname, path, "parameter %s" % a.get("name", i), Values.type_label(a),
@@ -599,7 +599,7 @@ func _call(body: Dictionary) -> Array:
 		for i in args.size():
 			var a: Dictionary = args[i]
 			if given.has(a.name):
-				var declared := _declared(a, given[a.name])
+				var declared := _expected(a, given[a.name])
 				argv.append(Values.from_json(given[a.name], a.get("type", TYPE_NIL), null, declared, _object))
 				if Values.unread:
 					return _unusable(params, UNREAD % [fname, path, "parameter %s" % a.name, Values.type_label(a),
@@ -745,7 +745,7 @@ func _property(body: Dictionary) -> Array:
 		Values.unread = false
 		_unloaded = ""
 		_absent = ""
-		var declared := _declared({} if ":" in name else info, value, current)
+		var declared := _expected({} if ":" in name else info, value, current)
 		var v = Values.from_json(value, type, current, declared, _object)
 		if Values.unread:
 			return _unusable(value, UNREAD % [name, path, "the value", Values.type_label(info) if type == TYPE_OBJECT
