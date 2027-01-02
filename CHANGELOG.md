@@ -26,6 +26,7 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - Keys can be named `Space`, `Ctrl`, `Shift`, `Alt`, `Esc`, `Return`, `LMB`, `RMB`, `MMB` and `0` to `9` on every engine. An input action of the game with such a name comes first.
 - `check_harness` lists the options it did not try and why.
 - Unreal: the briefing of a run names the assets and levels that are not saved. A run uses them as they are in the editor, and the export shows the saved state. It also names the C++ modules that may be older than their source files, and how to compile them.
+- Unity: the briefing of a run names the scenes and assets that are not saved and says which version plays. It also says when the open scene was never saved, as such a level can't start over.
 
 ### Changed
 
@@ -108,6 +109,17 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - In Unity, `UiAct` no longer clicks a uGUI element that another one covers. It is refused with the name of what covers it. A click on a canvas drawn by a camera has the right position.
 - `game.Velocity` gives the velocity of a 2D body in Unity, and `move` stops a 2D player at walls.
 - In Unity, time spent paused no longer counts as part of a long fall.
+- Unity: a run started after scripts, scenes or assets had changed starts the game of the run before again. It played the old version. A game you started yourself is kept, and the agent is told what changed.
+- Unity: an input action goes through the control scheme that the game's `PlayerInput` uses, and `move` through its keys or its stick accordingly. An action with a gamepad binding got the gamepad, which made the game switch its scheme or was ignored.
+- Unity: `Screen` and `Ui` leave out what is off the screen or cut off by a mask or a scroll view. `UiAct` scrolls a row of a list into view first, and refuses an element that is off the screen. It clicked what a player can't see.
+- Unity: the velocity of something the engine doesn't move, such as a platform moved by a script, is null in `transforms` instead of zero. A NavMeshAgent has its own velocity. `on_ground` and `falling` in `View` are null for a player that can't tell.
+- Unity: what `game.Set` writes into an asset is put back when play mode ends or scripts reload. It stayed in the project.
+- Unity: a dictionary whose keys have no name of their own gives every entry, as a list of `key` and `value`. It gave one.
+- Unity: `Screen` and `Ui` give texts without their markup and a sprite in a text by its name, and leave other text in angle brackets as it is. `Ui` no longer gives what a password field holds.
+- Unity: errors that the game logs while play mode starts, such as in `Awake`, are in the result of the first episode. They were lost. On every engine, errors logged between `start_run` and the first episode are there too, marked "before the first episode".
+- Unity: a level loaded during play that lies deeper than the first one is no longer reported as outside the world.
+- Unity: a game goes on when the agent's session ends or when you press Disconnect. It stayed paused.
+- Unity: the agent is told that a UI with the Standalone Input Module sees neither the pointer nor the keys, and to use `UiAct` there.
 - Unreal: a path with a doubled slash, such as `/Game//Maps/Level`, closed the editor. Repeated slashes now count as one. A call that loads a level instance under a name with a slash in front or a doubled one is refused, as it could close the editor too.
 - Unreal: a list or map of more than 4,000 elements gives the first 4,000 and says how many there are. An answer over 16 MiB is an error that says to read a part of it. It used to end the run's connection.
 - Unreal: while the game plays in the editor, a path into the level open in the editor means the played level. It used to read and change your level. Something only your level has is not found.

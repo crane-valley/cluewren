@@ -201,7 +201,7 @@ namespace Cluewren
                     ? new JevClient(JevOptions.FromSettings(key) with { KeyFrom = from }) : null;
                 await using var host = new HarnessHost(new HostOptions(link, runFolder)
                 {
-                    Decider = jev, Say = Console.WriteLine, Mode = sandbox,
+                    Decider = jev, Say = Console.WriteLine, Mode = sandbox, Before = HostOptions.HoldBefore(link),
                 });
                 var (map, problem) = await host.StartMapAsync(ct).ConfigureAwait(false);
                 if (problem is not null)

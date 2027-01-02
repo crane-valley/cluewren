@@ -43,6 +43,15 @@ sealed class FakeEditor : IAsyncDisposable
         _answering = AnswerAsync();
     }
 
+    public Task LogAsync(string message) => _plugin.SendAsync(new JsonObject
+    {
+        ["type"] = "events",
+        ["events"] = new JsonArray(new JsonObject
+        {
+            ["kind"] = "log", ["t"] = 0.0, ["verbosity"] = "Error", ["category"] = "Exception", ["message"] = message,
+        }),
+    });
+
     public Task LeaveAsync() => _plugin.Socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "the editor closed", default);
 
     public Task Saw(string op) =>
@@ -338,6 +347,22 @@ public class PlaytestRunTests
         var played = await run.CallAsync("run_harness", new JsonObject { ["seconds"] = 60.0, ["restart"] = false });
         Assert.Contains("Episode 1", played.Text);
         Assert.Contains("seconds: 6, not 60", played.Text);
+    }
+
+    [Test]
+    public async Task An_error_logged_while_the_run_starts_is_in_its_first_episode()
+    {
+        FakeEditor? editor = null;
+        await using var started = editor = await FakeEditor.StartAsync(respond: (op, _) =>
+        {
+            if (op == "session")
+                editor!.LogAsync("No settings asset").GetAwaiter().GetResult();
+            return null;
+        });
+        await using var run = await OpenAsync(editor, new RunRequest("Look for bugs", "explore", Minutes: 0.1));
+        await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "harness.cs"), Still);
+        var played = await run.CallAsync("run_harness", new JsonObject { ["seconds"] = 5.0, ["restart"] = false });
+        Assert.Contains("before the first episode game_log: [Error] Exception: No settings asset", played.Text);
     }
 
     static JsonObject? RefuseJmp(string op, JsonNode? args) =>

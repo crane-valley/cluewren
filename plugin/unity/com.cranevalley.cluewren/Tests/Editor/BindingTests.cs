@@ -816,6 +816,43 @@ namespace Cluewren.Tests
             Assert.AreEqual("new started", SessionState.GetString(FoundKey, ""));
         }
 
+        static WaitOverReloads Answered(List<string> sent) => new WaitOverReloads("answer", () => Answer(sent) != null);
+
+        const string NoteAsset = "Assets/CluewrenTestNote.txt";
+
+        [UnityTest]
+        public IEnumerator AGameARunStartedIsStartedAgainOnceAFileHasChanged()
+        {
+            if (!UnityEngine.Application.isBatchMode) Assert.Ignore("Run this test in an isolated batch project.");
+            yield return null;
+            Cluewren.Editor.EditorHost.Instance.Session(Connected(new List<string>()), 7, "start", new Dictionary<string, object>());
+            yield return new WaitOverReloads("play mode", () => EditorApplication.isPlaying);
+
+            for (var i = 0; i < 600 && Cluewren.Editor.EditorHost.Client == null; ++i) yield return null;
+            var sent = new List<string>();
+            var client = Connected(sent);
+            for (var i = 0; i < 600 && Answer(sent) == null; ++i) yield return null;
+            File.WriteAllText(Path.Combine(UnityEngine.Application.dataPath, "CluewrenTestNote.txt"), "new");
+            sent.Clear();
+            Cluewren.Editor.EditorHost.Instance.Session(client, 7, "start", new Dictionary<string, object>());
+            yield return Answered(sent);
+
+            if (sent == null)
+            {
+                for (var i = 0; i < 600 && Cluewren.Editor.EditorHost.Client == null; ++i) yield return null;
+                sent = new List<string>();
+                client = Connected(sent);
+                for (var i = 0; i < 600 && Answer(sent) == null; ++i) yield return null;
+            }
+            var answer = Answer(sent);
+            SessionState.SetString(FoundKey, answer == null ? "unanswered" : Json.Write(Json.List(Json.Obj(answer, "result"), "notes") ?? new List<object>()));
+            Leave(client);
+            if (EditorApplication.isPlaying) yield return new ExitPlayMode();
+
+            AssetDatabase.DeleteAsset(NoteAsset);
+            StringAssert.Contains($"The game was started again, because {NoteAsset} changed after it had started.", SessionState.GetString(FoundKey, ""));
+        }
+
         [UnityTest]
         public IEnumerator AStartWithScriptsThatDontCompileIsAnsweredWithTheErrors()
         {

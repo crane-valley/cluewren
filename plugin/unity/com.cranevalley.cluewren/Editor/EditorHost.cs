@@ -34,6 +34,11 @@ namespace Cluewren.Editor
         const string DisconnectedKey = "Cluewren.Disconnected";
         const string IdKey = "Cluewren.EditorId";
         const string RefusedKey = "Cluewren.RefusedInvite";
+        const string StartedMapKey = "Cluewren.StartedMap";
+        const string PlayedSinceKey = "Cluewren.PlayedSince";
+        const string UnsavedKey = "Cluewren.Unsaved";
+        const string NotByARun = "-";
+        const int MostNames = 10;
         const double AutoConnectSeconds = 1;
         static double nextAutoConnect;
         static bool restored;
@@ -50,6 +55,7 @@ namespace Cluewren.Editor
             public double Since;
             public double Asked;
             public double Limit;
+            public List<object> Notes = new List<object>();
         }
 
         // The brain gives up on a start after 120 s, the kit on a restart after 60 s.
@@ -67,6 +73,7 @@ namespace Cluewren.Editor
                 RegressionHost.Install();
                 return;
             }
+            LogCapture.Install();
             EditorApplication.update += Update;
             AssemblyReloadEvents.beforeAssemblyReload += BeforeReload;
             EditorApplication.playModeStateChanged += OnPlayMode;
@@ -240,6 +247,7 @@ namespace Cluewren.Editor
                                 Since = Json.Num(w, "since", EditorApplication.timeSinceStartup),
                                 Asked = Json.Num(w, "asked", EditorApplication.timeSinceStartup),
                                 Limit = Json.Num(w, "limit", StartLimit),
+                                Notes = Json.List(w, "notes") ?? new List<object>(),
                             });
                         }
                     }
@@ -262,6 +270,7 @@ namespace Cluewren.Editor
             Discovery.Withdraw();
             if (Discovery.Invites != null)
                 SessionState.SetString(RefusedKey, Discovery.Invites.Refused.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            Reflect.RestoreAssets();
             if (Client == null) return;
             var state = Client.SaveState();
             if (Json.Bool(state, "want", false))
@@ -270,7 +279,7 @@ namespace Cluewren.Editor
                 SessionState.SetString(PendingKey, Json.Write(waits.Select(w => (object)new Dictionary<string, object>
                 {
                     ["id"] = w.Id, ["action"] = w.Action, ["map"] = w.Map, ["stage"] = w.Stage, ["since"] = w.Since,
-                    ["asked"] = w.Asked, ["limit"] = w.Limit,
+                    ["asked"] = w.Asked, ["limit"] = w.Limit, ["notes"] = w.Notes,
                 }).ToList()));
             }
             Client.CloseForReload();
@@ -281,6 +290,9 @@ namespace Cluewren.Editor
             if (change == PlayModeStateChange.EnteredPlayMode || change == PlayModeStateChange.ExitingEditMode) playFrames = 0;
             if (change == PlayModeStateChange.ExitingEditMode)
             {
+                LogCapture.Drain();
+                if (SessionState.GetString(StartedMapKey, NotByARun) == NotByARun) PlayedSinceNow();
+                SessionState.SetString(UnsavedKey, string.Join("\n", NotesOnUnsavedScenes()));
                 var active = SceneManager.GetActiveScene();
                 SessionState.SetString(EditSceneKey, active.path ?? "");
                 var others = Enumerable.Range(0, EditorSceneManager.playModeStartScene == null ? SceneManager.sceneCount : 0)
@@ -290,7 +302,9 @@ namespace Cluewren.Editor
             if (change == PlayModeStateChange.EnteredEditMode)
             {
                 Ops.ResetSession();
+                Reflect.RestoreAssets();
                 RestoreStartScene();
+                SessionState.EraseString(StartedMapKey);
             }
             // (a project that doesn't reload scripts for play mode: no reload restores the waiting connection)
             if (change == PlayModeStateChange.EnteredPlayMode && Client == null && !string.IsNullOrEmpty(SessionState.GetString(StateKey, "")))
@@ -347,7 +361,7 @@ namespace Cluewren.Editor
                         }
                         else if (playing && playFrames >= 3 && SceneManager.GetActiveScene().isLoaded)
                         {
-                            RespondStarted(client, w.Id, w.Map);
+                            RespondStarted(client, w.Id, w.Map, w.Notes);
                             done = true;
                         }
                         break;
@@ -368,7 +382,11 @@ namespace Cluewren.Editor
                 }
                 if (!done && (late || now - w.Since > 90))
                 {
-                    if (!EditorApplication.isPlayingOrWillChangePlaymode) RestoreStartScene();
+                    if (!EditorApplication.isPlayingOrWillChangePlaymode)
+                    {
+                        RestoreStartScene();
+                        SessionState.EraseString(StartedMapKey);
+                    }
                     var doing = w.Action == "fresh" ? "leaving Play mode" : w.Stage == 0 ? "importing and compiling changed files" : "entering Play mode";
                     client.RespondError(w.Id, late
                         ? $"Unity is still {doing} after {w.Limit:0} s and goes on with it. Try again in a while."
@@ -417,8 +435,7 @@ namespace Cluewren.Editor
                 case "start":
                     if (EditorApplication.isPlaying)
                     {
-                        if (EditorApplication.isPlayingOrWillChangePlaymode)
-                            RespondStarted(client, id, path, refreshExport: true);
+                        if (EditorApplication.isPlayingOrWillChangePlaymode) StartPlaying(client, id, path);
                         else
                             client.RespondError(id, "Wait for Unity to return to Edit mode, then start the session again.", 409);
                         return true;
@@ -443,17 +460,77 @@ namespace Cluewren.Editor
                     }
                     if (Json.Bool(args, "fresh", false))
                     {
-                        // Out of play mode and in again: everything starts over (static state too, when scripts reload)
-                        Hands.ReleaseAll();
-                        EditorApplication.ExitPlaymode();
-                        var now = EditorApplication.timeSinceStartup;
-                        waits.Add(new SessionWait { Id = id, Action = "fresh", Map = path, Since = now, Asked = now, Limit = RestartLimit });
+                        PlayAnew(id, path, RestartLimit);
                         return true;
                     }
                     Ops.Restart(client, id, map);
                     return true;
             }
             return false;
+        }
+
+        static void PlayAnew(long id, string path, double limit, params object[] notes)
+        {
+            Hands.ReleaseAll();
+            EditorApplication.ExitPlaymode();
+            var now = EditorApplication.timeSinceStartup;
+            waits.Add(new SessionWait { Id = id, Action = "fresh", Map = path, Since = now, Asked = now, Limit = limit, Notes = notes.ToList() });
+        }
+
+        static void StartPlaying(PlaytestClient client, long id, string path)
+        {
+            var changed = long.TryParse(SessionState.GetString(PlayedSinceKey, ""), out var since)
+                ? ProjectExport.ChangedSince(Instance.ProjectDir, new DateTime(since, DateTimeKind.Utc)) : new List<string>();
+            var notes = new List<object>();
+            if (changed.Count > 0)
+            {
+                var more = changed.Count - 1;
+                var what = changed[0] + (more == 0 ? "" : $" and {more} more file{(more == 1 ? "" : "s")}");
+                var started = SessionState.GetString(StartedMapKey, NotByARun);
+                if (started != NotByARun)
+                {
+                    PlayAnew(id, path ?? MapScene(started), StartLimit, $"The game was started again, because {what} changed after it had started.");
+                    return;
+                }
+                notes.Add($"{what} changed after the user had started this game from the editor, so it may still play the old version.");
+                notes.Add("It was not started again, because that ends the user's progress in it. To play what is on disk, call "
+                          + "game.Request(\"session\", new { action = \"restart\", fresh = true }, timeout: 90).");
+            }
+            RespondStarted(client, id, path, notes, refreshExport: true);
+        }
+
+        internal static void PlayedSinceNow() =>
+            SessionState.SetString(PlayedSinceKey, DateTime.UtcNow.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        static List<string> NotesOnUnsavedScenes()
+        {
+            var notes = new List<string>();
+            var start = AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene) ?? "";
+            if (start.Length == 0 && string.IsNullOrEmpty(SceneManager.GetActiveScene().path))
+                notes.Add("The open scene was never saved, and a level that is in no file can't start over, as run_harness and restart_level "
+                          + "have it do. Ask the user to save it, then start a new run.");
+            var scenes = Enumerable.Range(0, SceneManager.sceneCount).Select(SceneManager.GetSceneAt)
+                .Where(s => s.isLoaded && s.isDirty && !string.IsNullOrEmpty(s.path)).Select(s => s.path).ToList();
+            var played = scenes.Where(p => start.Length == 0 || p == start).ToList();
+            var others = scenes.Except(played).ToList();
+            if (played.Count > 0)
+                notes.Add("Not saved, so play begins with them as they are in the editor, but a level that starts over is as it was last saved, "
+                          + "and the export may show that state too: " + Listed(played));
+            if (others.Count > 0)
+                notes.Add("Not saved, so the run plays them as they were last saved, without what was changed in the editor since: " + Listed(others));
+            return notes;
+        }
+
+        static List<string> UnsavedAssets() => Resources.FindObjectsOfTypeAll<UnityEngine.Object>()
+            .Where(o => o != null && EditorUtility.IsPersistent(o) && EditorUtility.IsDirty(o)).Select(AssetDatabase.GetAssetPath)
+            .Where(p => p.StartsWith("Assets/", StringComparison.Ordinal) || p.StartsWith("Packages/", StringComparison.Ordinal))
+            .Distinct().ToList();
+
+        static string Listed(List<string> names)
+        {
+            var more = names.Count - MostNames;
+            var shown = string.Join(", ", names.OrderBy(n => n, StringComparer.Ordinal).Take(MostNames));
+            return more > 0 ? $"{shown} and {more} more" : shown;
         }
 
         static void Start(PlaytestClient client, long id, string path, double limit)
@@ -468,6 +545,7 @@ namespace Cluewren.Editor
         {
             client.Status("Importing and compiling changed files");
             idleUpdates = 0;
+            PlayedSinceNow();
             AssetDatabase.Refresh();
         }
 
@@ -487,7 +565,7 @@ namespace Cluewren.Editor
             return $"{problem}:\n{string.Join("\n", compileErrors.Take(told))}{more}";
         }
 
-        static void RespondStarted(PlaytestClient client, long id, string path, bool refreshExport = false)
+        static void RespondStarted(PlaytestClient client, long id, string path, List<object> notes, bool refreshExport = false)
         {
             var active = SceneManager.GetActiveScene().path;
             if (!string.IsNullOrEmpty(path) && path != active)
@@ -496,7 +574,13 @@ namespace Cluewren.Editor
                 return;
             }
             if (refreshExport) RefreshExport(client);
-            client.Respond(id, new Dictionary<string, object> { ["running"] = true, ["scene"] = active });
+            notes.AddRange(SessionState.GetString(UnsavedKey, "").Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries));
+            var assets = UnsavedAssets();
+            if (assets.Count > 0)
+                notes.Add("Not saved, so what the run uses of them is as it is in the editor, and the export may show the saved state: " + Listed(assets));
+            var answer = new Dictionary<string, object> { ["running"] = true, ["scene"] = active };
+            if (notes.Count > 0) answer["notes"] = notes;
+            client.Respond(id, answer);
         }
 
         static void RefreshExport(PlaytestClient client)
@@ -532,8 +616,14 @@ namespace Cluewren.Editor
                 return false;
             }
             client.Status("Entering play mode");
-            EditorApplication.EnterPlaymode();
+            PlayForARun(path);
             return true;
+        }
+
+        internal static void PlayForARun(string path)
+        {
+            SessionState.SetString(StartedMapKey, path ?? "");
+            EditorApplication.EnterPlaymode();
         }
 
         internal static bool PrepareStartScene(string path)

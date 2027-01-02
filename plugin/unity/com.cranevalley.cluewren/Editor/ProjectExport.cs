@@ -83,14 +83,24 @@ namespace Cluewren.Editor
                    || name.EndsWith("~", StringComparison.Ordinal) || name.Equals(OwnPackage, StringComparison.OrdinalIgnoreCase);
         }
 
-        static IEnumerable<string> AssetFiles(string dir)
+        static IEnumerable<string> Files(string dir)
         {
-            foreach (var file in Directory.EnumerateFiles(dir))
-                if (AssetExtensions.Contains(Path.GetExtension(file))) yield return file;
+            foreach (var file in Directory.EnumerateFiles(dir)) yield return file;
             foreach (var child in Directory.EnumerateDirectories(dir))
                 if (!SkippedDir(Path.GetFileName(child)))
-                    foreach (var file in AssetFiles(child)) yield return file;
+                    foreach (var file in Files(child)) yield return file;
         }
+
+        static IEnumerable<string> AssetFiles(string dir) => Files(dir).Where(file => AssetExtensions.Contains(Path.GetExtension(file)));
+
+        static bool Imported(string name) =>
+            !name.StartsWith(".", StringComparison.Ordinal) && !name.EndsWith("~", StringComparison.Ordinal)
+            && !name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && !name.EndsWith(".meta", StringComparison.OrdinalIgnoreCase);
+
+        internal static List<string> ChangedSince(string project, DateTime since) =>
+            new[] { "Assets", "Packages" }.Select(root => Path.Combine(project, root)).Where(Directory.Exists).SelectMany(Files)
+                .Where(file => Imported(Path.GetFileName(file)) && File.GetLastWriteTimeUtc(file) > since)
+                .Select(file => file.Substring(project.Length + 1).Replace('\\', '/')).OrderBy(file => file, StringComparer.Ordinal).ToList();
 
         static string CurrentAssets(string project)
         {

@@ -60,6 +60,99 @@ namespace Cluewren.Tests
         }
 
         [UnityTest]
+        public IEnumerator OnlyWhatTheEngineMovesHasAVelocity()
+        {
+            yield return new EnterPlayMode();
+            var sent = new List<string>();
+            var client = new PlaytestClient(EditorHost.Instance) { TestWire = sent.Add };
+            var problems = new List<string>();
+#if CLUEWREN_AI
+            var walkable = new UnityEngine.AI.NavMeshDataInstance();
+#endif
+            try
+            {
+                client.TestConnected(true);
+                var plain = new GameObject("Platform");
+                var kinematic = new GameObject("Lift", typeof(Rigidbody)).GetComponent<Rigidbody>();
+                kinematic.isKinematic = true;
+                var still = new GameObject("Crate", typeof(Rigidbody)).GetComponent<Rigidbody>();
+                var flying = new GameObject("Ball", typeof(Rigidbody)).GetComponent<Rigidbody>();
+                flying.linearVelocity = new Vector3(0, 0, 2);
+                var expected = new Dictionary<GameObject, double?>
+                {
+                    [plain] = null, [kinematic.gameObject] = null, [still.gameObject] = 0, [flying.gameObject] = 200,
+                };
+#if CLUEWREN_AI
+                var ground = new UnityEngine.AI.NavMeshBuildSource
+                {
+                    shape = UnityEngine.AI.NavMeshBuildSourceShape.Box, size = new Vector3(40, 1, 40), transform = Matrix4x4.Translate(new Vector3(0, -0.5f, 0)),
+                };
+                walkable = UnityEngine.AI.NavMesh.AddNavMeshData(UnityEngine.AI.NavMeshBuilder.BuildNavMeshData(UnityEngine.AI.NavMesh.GetSettingsByIndex(0),
+                    new List<UnityEngine.AI.NavMeshBuildSource> { ground }, new Bounds(Vector3.zero, new Vector3(50, 10, 50)), Vector3.zero, Quaternion.identity));
+                var guard = new GameObject("Guard", typeof(UnityEngine.AI.NavMeshAgent)).GetComponent<UnityEngine.AI.NavMeshAgent>();
+                guard.SetDestination(new Vector3(0, 0, 18));
+                for (var until = Time.realtimeSinceStartup + 20; Time.realtimeSinceStartup < until && guard.velocity.z < 1;) yield return null;
+                if (guard.velocity.z < 1) problems.Add("the guard doesn't walk");
+                expected[guard.gameObject] = guard.velocity.z * 100;
+#endif
+                Ops.Handle(client, 1, "transforms", Args(("objects", expected.Keys.Select(go => (object)Paths.Of(go)).ToList())));
+                var objects = Json.Obj(Json.Obj(Json.ParseObject(sent.Last()), "result"), "objects");
+                foreach (var (go, speed) in expected.Select(e => (e.Key, e.Value)))
+                {
+                    var told = Json.Obj(Json.Obj(objects, Paths.Of(go)), "velocity");
+                    if (speed == null ? told != null : told == null || System.Math.Abs(Json.Num(told, "X", 0) - speed.Value) > 1)
+                        problems.Add($"{go.name}: {(told == null ? "null" : Json.Write(told))}, not {speed}");
+                }
+            }
+            finally
+            {
+#if CLUEWREN_AI
+                walkable.Remove();
+#endif
+                client.Shutdown();
+            }
+            yield return new ExitPlayMode();
+            Assert.IsEmpty(problems, string.Join("; ", problems));
+        }
+
+        [UnityTest]
+        public IEnumerator APlaceBelowTheLevelIsMeasuredFromAFloorThatCameLater()
+        {
+            yield return new EnterPlayMode();
+            var sent = new List<string>();
+            var client = new PlaytestClient(EditorHost.Instance) { TestWire = sent.Add };
+            bool Told() => sent.Any(m => m.Contains("\"out_of_world\""));
+            var problems = new List<string>();
+            try
+            {
+                client.TestConnected(true);
+                new GameObject("Hall", typeof(BoxCollider)).transform.position = new Vector3(0, 0, 0);
+                var player = new GameObject("Diver", typeof(CharacterController));
+                player.transform.position = new Vector3(0, 2, 0);
+                Ops.Handle(client, 1, "context", Args(("player", Paths.Of(player))));
+                for (var until = Time.realtimeSinceStartup + 2; Time.realtimeSinceStartup < until;) { client.Tick(); yield return null; }
+                new GameObject("Cellar", typeof(BoxCollider)).transform.position = new Vector3(0, -500, 0);
+                Physics.SyncTransforms();
+                player.transform.position = new Vector3(0, -498, 0);
+                for (var until = Time.realtimeSinceStartup + 2; Time.realtimeSinceStartup < until;) { client.Tick(); yield return null; }
+                if (Told()) problems.Add("reported in the cellar");
+                player.transform.position = new Vector3(0, -900, 0);
+                for (var until = Time.realtimeSinceStartup + 10; Time.realtimeSinceStartup < until && !Told();) { client.Tick(); yield return null; }
+                if (!Told()) problems.Add("not reported far below the cellar");
+                new GameObject("Well", typeof(BoxCollider)).transform.position = new Vector3(0, -950, 0);
+                Physics.SyncTransforms();
+                for (var until = Time.realtimeSinceStartup + 7; Time.realtimeSinceStartup < until;) { client.Tick(); yield return null; }
+                if (sent.Count(m => m.Contains("\"out_of_world\"")) > 1) problems.Add("still reported above the well");
+            }
+            finally
+            {
+                client.Shutdown();
+            }
+            yield return new ExitPlayMode();
+            Assert.IsEmpty(problems, string.Join("; ", problems));
+        }
+
+        [UnityTest]
         public IEnumerator ALongFallIsTimedByTheGamesClock()
         {
             yield return new EnterPlayMode();

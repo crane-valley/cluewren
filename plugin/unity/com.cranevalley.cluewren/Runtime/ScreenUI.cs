@@ -6,6 +6,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
 using UnityEngine;
 #if CLUEWREN_UGUI
 using UnityEngine.EventSystems;
@@ -22,6 +24,14 @@ namespace Cluewren
 {
     public static class ScreenText
     {
+        // By half a pixel: a panel parked right beside the screen shares its edge.
+        static bool Meets(Rect box, Rect window) =>
+            window.width > 1 && window.height > 1 && box.xMax > window.xMin + 0.5f && box.xMin < window.xMax - 0.5f
+            && box.yMax > window.yMin + 0.5f && box.yMin < window.yMax - 0.5f;
+
+        public static Rect Common(Rect a, Rect b) =>
+            Rect.MinMaxRect(Mathf.Max(a.xMin, b.xMin), Mathf.Max(a.yMin, b.yMin), Mathf.Min(a.xMax, b.xMax), Mathf.Min(a.yMax, b.yMax));
+
         static string Unique(Dictionary<string, string> taken, string key)
         {
             if (!taken.ContainsKey(key)) return key;
@@ -31,8 +41,50 @@ namespace Cluewren
         }
 
 #if CLUEWREN_UGUI
-        /// <summary>Whether a UI object is drawn on screen: active, on an enabled screen-space canvas, not faded out.</summary>
-        public static bool OnScreen(Component c, out Canvas root)
+        static readonly Vector3[] corners = new Vector3[4];
+
+        public static Rect Box(RectTransform rect, Canvas root)
+        {
+            var camera = root.renderMode != RenderMode.ScreenSpaceOverlay ? root.worldCamera : null;
+            rect.GetWorldCorners(corners);
+            var min = RectTransformUtility.WorldToScreenPoint(camera, corners[0]);
+            var max = min;
+            foreach (var corner in corners)
+            {
+                var at = RectTransformUtility.WorldToScreenPoint(camera, corner);
+                min = Vector2.Min(min, at);
+                max = Vector2.Max(max, at);
+            }
+            return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
+        }
+
+        // (the engine doesn't mask a canvas that sorts by itself, as a dropdown's open list does)
+        public static Rect Window(Component c, Canvas root)
+        {
+            var window = root.pixelRect;
+            if (c is MaskableGraphic graphic && !graphic.maskable) return window;
+            for (var t = c.transform; t != null; t = t.parent)
+            {
+                if (t != c.transform && t is RectTransform rect && (t.TryGetComponent<RectMask2D>(out var clip) && clip.isActiveAndEnabled
+                        || t.TryGetComponent<Mask>(out var mask) && mask.MaskEnabled()))
+                    window = Common(window, Box(rect, root));
+                if (t == root.transform || t.TryGetComponent<Canvas>(out var own) && own.overrideSorting) break;
+            }
+            return window;
+        }
+
+        static bool InWindow(Component c, Canvas root)
+        {
+            if (!(c.transform is RectTransform rect)) return true;
+            var box = Box(rect, root);
+            var shrunk = (box.width <= 0 || box.height <= 0) && rect.rect.width > 0 && rect.rect.height > 0;
+            return !shrunk && Meets(box, Window(c, root));
+        }
+
+        public static bool OnScreen(Component c, out Canvas root) => Drawn(c, out root) && InWindow(c, root);
+
+        /// <summary>Whether a UI object is drawn, off the screen or on it: active, on an enabled screen-space canvas, not faded out.</summary>
+        public static bool Drawn(Component c, out Canvas root)
         {
             root = null;
             if (c == null || !c.gameObject.activeInHierarchy) return false;
@@ -62,16 +114,16 @@ namespace Cluewren
 #if CLUEWREN_UGUI
             foreach (var t in Loaded.All<Text>(FindObjectsInactive.Exclude))
             {
-                if (!OnScreen(t, out var root) || string.IsNullOrWhiteSpace(t.text) || t.color.a <= 0.001f) continue;
-                texts[Unique(texts, Owner(root) + "." + t.gameObject.name)] = t.text.Trim();
+                if (!OnScreen(t, out var root) || t.color.a <= 0.001f || !(Read(t) is { Length: > 0 } text)) continue;
+                texts[Unique(texts, Owner(root) + "." + t.gameObject.name)] = text;
             }
 #endif
 #if CLUEWREN_TMP
             foreach (var t in Loaded.All<TMP_Text>(FindObjectsInactive.Exclude))
             {
                 if (t is TextMeshPro) continue;  // (a text in the world: view tells it)
-                if (!OnScreen(t, out var root) || string.IsNullOrWhiteSpace(t.text) || t.color.a <= 0.001f || t.alpha <= 0.001f) continue;
-                texts[Unique(texts, Owner(root) + "." + t.gameObject.name)] = Strip(t.text).Trim();
+                if (!OnScreen(t, out var root) || t.color.a <= 0.001f || t.alpha <= 0.001f || !(Read(t) is { Length: > 0 } text)) continue;
+                texts[Unique(texts, Owner(root) + "." + t.gameObject.name)] = text;
             }
 #endif
 #if CLUEWREN_UITK
@@ -80,23 +132,76 @@ namespace Cluewren
                 if (doc == null || !doc.isActiveAndEnabled || doc.rootVisualElement == null) continue;
                 UIE.UQueryExtensions.Query<UIE.TextElement>(doc.rootVisualElement).ForEach(e =>
                 {
-                    if (!Visible(e) || string.IsNullOrWhiteSpace(e.text)) return;
+                    if (!OnScreen(e) || HidesPassword(e) || !(Read(e) is { Length: > 0 } text)) return;
                     var name = !string.IsNullOrEmpty(e.name) ? e.name : e.GetType().Name;
-                    texts[Unique(texts, doc.gameObject.name + "." + name)] = e.text.Trim();
+                    texts[Unique(texts, doc.gameObject.name + "." + name)] = text;
                 });
             }
 #endif
             return texts;
         }
 
-        static string Strip(string rich)
+        static readonly Regex LegacyTags = new Regex(@"</?(?:b|i|size|color|material)(?:=[^<>]*)?>|<quad(?:\s[^<>]*)?>",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        static readonly Regex TextTags = new Regex(@"</?(?:a|align|allcaps|alpha|b|color|cspace|font|font-weight|gradient|i|indent|line-height"
+            + @"|line-indent|link|lowercase|margin|margin-left|margin-right|mark|material|mspace|nobr|noparse|page|pos|rotate|s|size|smallcaps|space"
+            + @"|strikethrough|style|sub|sup|u|uppercase|voffset|width)(?:[\s=][^<>]*)?>|<#[0-9a-f]{3,8}>",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        static readonly Regex SpriteTag = new Regex(@"<sprite(?:[\s=][^<>]*?)??(?:name=(?:""(?<name>[^""<>]*)""|(?<name>[^\s<>]+))[^<>]*)?>",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        static string Plain(string rich)
         {
-            // TextMeshPro's rich-text tags (<b>, <color=...>) aren't what a player reads
-            return System.Text.RegularExpressions.Regex.Replace(rich, "<[^<>]{1,40}>", "");
+            var named = SpriteTag.Replace(rich, m => "[" + (m.Groups["name"].Success ? m.Groups["name"].Value : "sprite") + "]");
+            return TextTags.Replace(Regex.Replace(named, "<br>", "\n", RegexOptions.IgnoreCase), "").Trim();
         }
 
+        static string PlainLegacy(string text, bool rich) => (rich ? LegacyTags.Replace(text ?? "", "") : text ?? "").Trim();
+
+        public static string Read(TextMesh t) => PlainLegacy(t.text, t.richText);
+
+#if CLUEWREN_UGUI
+        public static string Read(Text t) => PlainLegacy(t.text, t.supportRichText);
+#endif
+#if CLUEWREN_TMP
+        public static string Read(TMP_Text t)
+        {
+            if (string.IsNullOrEmpty(t.text)) return "";
+            if (!t.richText) return t.text.Trim();
+            if (t.havePropertiesChanged) t.ForceMeshUpdate();
+            var info = t.textInfo;
+            if (info == null || info.characterCount == 0) return Plain(t.text);
+            var read = new StringBuilder();
+            for (var i = 0; i < info.characterCount && i < info.characterInfo.Length; ++i)
+            {
+                var c = info.characterInfo[i];
+                if (c.elementType == TMP_TextElementType.Sprite) read.Append('[').Append((c.textElement as TMP_SpriteCharacter)?.name ?? "sprite").Append(']');
+                else if (c.textElement != null && c.textElement.unicode > 0xFFFF) read.Append(char.ConvertFromUtf32((int)c.textElement.unicode));
+                else read.Append(c.character);
+            }
+            return read.ToString().Trim();
+        }
+#endif
+
 #if CLUEWREN_UITK
-        public static bool Visible(UIE.VisualElement e)
+        public static string Read(UIE.TextElement e) => e.enableRichText ? Plain(e.text ?? "") : (e.text ?? "").Trim();
+
+        // (the field's own text element holds what was typed, and draws it masked)
+        static bool HidesPassword(UIE.TextElement e) => !(e is UIE.Label) && e.GetFirstAncestorOfType<UIE.TextField>()?.isPasswordField == true;
+
+        public static bool OnScreen(UIE.VisualElement e)
+        {
+            if (!Drawn(e)) return false;
+            var box = e.worldBound;
+            var window = e.panel.visualTree.worldBound;
+            if (float.IsNaN(box.width) || float.IsNaN(window.width)) return true;  // (not laid out yet)
+            for (var v = e.parent; v != null; v = v.parent)
+                if (v is UIE.ScrollView list && list.contentContainer.Contains(e))
+                    window = Common(window, list.contentViewport.worldBound);
+            return Meets(box, window);
+        }
+
+        public static bool Drawn(UIE.VisualElement e)
         {
             if (e.panel == null) return false;
             for (var v = e; v != null; v = v.parent)
@@ -115,6 +220,7 @@ namespace Cluewren
         {
             public string Id, Kind, Name, Owner, Label;
             public bool Enabled;
+            public bool Shown;
             public object Target;  // a uGUI Selectable, or a UI Toolkit element
         }
 
@@ -137,7 +243,7 @@ namespace Cluewren
                 .OrderBy(s => s.transform.root.GetSiblingIndex()).ThenBy(s => Depth(s.transform)).ToList();
             foreach (var s in selectables)
             {
-                if (!ScreenText.OnScreen(s, out var root)) continue;
+                if (!ScreenText.Drawn(s, out var root)) continue;
                 var kind = Kind(s);
                 if (kind == null) continue;
                 var owner = ScreenText.Owner(root);
@@ -149,6 +255,7 @@ namespace Cluewren
                     Owner = owner,
                     Label = Label(s.gameObject),
                     Enabled = s.IsInteractable(),
+                    Shown = ScreenText.OnScreen(s, out _),
                     Target = s,
                 });
             }
@@ -161,9 +268,9 @@ namespace Cluewren
                 {
                     var kind = e is UIE.Button ? "button" : e is UIE.Toggle ? "checkbox" : e is UIE.DropdownField ? "combo"
                         : e is UIE.Slider || e is UIE.SliderInt ? "slider" : e is UIE.TextField ? "text_input" : null;
-                    if (kind == null || !ScreenText.Visible(e)) return;
+                    if (kind == null || !ScreenText.Drawn(e)) return;
                     var name = !string.IsNullOrEmpty(e.name) ? e.name : e.GetType().Name;
-                    var label = e is UIE.TextElement te ? te.text : e is UIE.BaseField<bool> bf ? bf.label : e is UIE.DropdownField df ? df.label
+                    var label = e is UIE.TextElement te ? ScreenText.Read(te) : e is UIE.BaseField<bool> bf ? bf.label : e is UIE.DropdownField df ? df.label
                         : e is UIE.TextField tf ? tf.label : e is UIE.Slider sl ? sl.label : "";
                     list.Add(new Element
                     {
@@ -173,6 +280,7 @@ namespace Cluewren
                         Owner = doc.gameObject.name,
                         Label = label ?? "",
                         Enabled = e.enabledInHierarchy,
+                        Shown = ScreenText.OnScreen(e),
                         Target = e,
                     });
                 });
@@ -212,12 +320,12 @@ namespace Cluewren
         {
             var found = new List<string>();
             foreach (var t in go.GetComponentsInChildren<Text>())
-                if (t.isActiveAndEnabled && !string.IsNullOrWhiteSpace(t.text) && found.Count < 4 && !found.Contains(t.text.Trim()))
-                    found.Add(t.text.Trim());
+                if (t.isActiveAndEnabled && found.Count < 4 && ScreenText.Read(t) is { Length: > 0 } text && !found.Contains(text))
+                    found.Add(text);
 #if CLUEWREN_TMP
             foreach (var t in go.GetComponentsInChildren<TMP_Text>())
-                if (t.isActiveAndEnabled && !string.IsNullOrWhiteSpace(t.text) && found.Count < 4 && !found.Contains(t.text.Trim()))
-                    found.Add(t.text.Trim());
+                if (t.isActiveAndEnabled && found.Count < 4 && ScreenText.Read(t) is { Length: > 0 } text && !found.Contains(text))
+                    found.Add(text);
 #endif
             var icons = 0;
             foreach (var img in go.GetComponentsInChildren<Image>())
@@ -234,7 +342,7 @@ namespace Cluewren
         /// <summary>ui: the controls on screen ({"id", "kind", "name", "owner", "label", "enabled", ...}).</summary>
         public static List<object> List()
         {
-            last = Scan();
+            last = Scan().Where(e => e.Shown).ToList();
             var outList = new List<object>();
             foreach (var e in last)
             {
@@ -252,7 +360,7 @@ namespace Cluewren
                         item["selected"] = d.options.Count > d.value && d.value >= 0 ? d.options[d.value].text : "";
                         item["options"] = d.options.Take(20).Select(o => (object)o.text).ToList();
                         break;
-                    case InputField f: item["text"] = f.text; break;
+                    case InputField f when f.inputType != InputField.InputType.Password: item["text"] = f.text; break;
                 }
 #if CLUEWREN_TMP
                 switch (e.Target)
@@ -261,7 +369,7 @@ namespace Cluewren
                         item["selected"] = d.options.Count > d.value && d.value >= 0 ? d.options[d.value].text : "";
                         item["options"] = d.options.Take(20).Select(o => (object)o.text).ToList();
                         break;
-                    case TMP_InputField f: item["text"] = f.text; break;
+                    case TMP_InputField f when f.inputType != TMP_InputField.InputType.Password: item["text"] = f.text; break;
                 }
 #endif
 #endif
@@ -275,7 +383,7 @@ namespace Cluewren
                         item["selected"] = d.value ?? "";
                         item["options"] = d.choices.Take(20).Select(o => (object)o).ToList();
                         break;
-                    case UIE.TextField f: item["text"] = f.value; break;
+                    case UIE.TextField f when !f.isPasswordField: item["text"] = f.value; break;
                 }
 #endif
                 outList.Add(item);
@@ -293,6 +401,12 @@ namespace Cluewren
             var e = last.FirstOrDefault(x => x.Id == id);
             if (e == null) return $"no element {id} on screen";
             if (!e.Enabled) return $"{id} is disabled";
+#if CLUEWREN_UGUI
+            var toId = Json.Str(args, "to");
+            if (action == "drag" && e.Target is Selectable && DropOn(toId, out _) is { Length: > 0 } refused) return refused;
+#endif
+            var unreached = Reach(e);
+            if (unreached.Length > 0) return unreached;
             var text = Given(args, "text", "value");
             var option = Given(args, "option", "text", "value");
             var number = double.IsNaN(Json.Num(args, "value", double.NaN)) ? (float?)null : (float)Json.Num(args, "value", 0);
@@ -354,10 +468,8 @@ namespace Cluewren
                         return $"{id} takes no value";
                     case "drag":
                     {
-                        var toId = Json.Str(args, "to");
-                        var to = last.FirstOrDefault(x => x.Id == toId);
-                        if (to == null || !(to.Target is Component target)) return $"no element {toId} on screen to drop on";
-                        return Drag(go, id, target.gameObject, toId);
+                        var moved = DropOn(toId, out var onto);
+                        return moved.Length > 0 ? moved : Drag(go, id, onto.gameObject, toId);
                     }
                 }
                 return $"unknown action {action}";
@@ -420,6 +532,52 @@ namespace Cluewren
             return $"no element {id} on screen";
         }
 
+        static string Reach(Element e)
+        {
+            var listed = false;
+#if CLUEWREN_UGUI
+            if (e.Target is Selectable s)
+            {
+                var lists = s.GetComponentsInParent<ScrollRect>()
+                    .Where(l => l.isActiveAndEnabled && l.content != null && s.transform.IsChildOf(l.content)).ToList();
+                listed = Show(lists, l => ScreenText.OnScreen(l, out _), (l, inner) => ScrollTo(l, (RectTransform)(inner != null ? inner : (Component)s).transform));
+                if (ScreenText.OnScreen(s, out _)) return "";
+            }
+#endif
+#if CLUEWREN_UITK
+            if (e.Target is UIE.VisualElement ve)
+            {
+                var lists = new List<UIE.ScrollView>();
+                for (var v = ve.parent; v != null; v = v.parent)
+                    if (v is UIE.ScrollView list && list.contentContainer.Contains(ve)) lists.Add(list);
+                listed = Show(lists, ScreenText.OnScreen, (l, inner) => l.ScrollTo(inner ?? ve));
+                if (ScreenText.OnScreen(ve)) return "";
+            }
+#endif
+            return listed ? $"{e.Id} is off the screen, and its list doesn't scroll to it" : OffScreen(e.Id);
+        }
+
+        static string OffScreen(string id) => $"{id} is off the screen, where a player can't reach it: open the menu or panel it is on first";
+
+        static bool Show<T>(List<T> innermostFirst, Func<T, bool> onScreen, Action<T, T> scrollTo) where T : class
+        {
+            for (var at = innermostFirst.Count - 1; at >= 0; --at)
+            {
+                if (!onScreen(innermostFirst[at])) return false;
+                var inner = at > 0 ? innermostFirst[at - 1] : null;
+                for (var outer = at; outer < innermostFirst.Count; ++outer) scrollTo(innermostFirst[outer], inner);
+            }
+            return innermostFirst.Count > 0;
+        }
+
+#if CLUEWREN_UGUI
+        static string DropOn(string id, out Component target)
+        {
+            target = last.FirstOrDefault(x => x.Id == id)?.Target as Component;
+            return target == null ? $"no element {id} on screen to drop on" : ScreenText.OnScreen(target, out _) ? "" : OffScreen(id);
+        }
+#endif
+
         static string Given(Dictionary<string, object> args, params string[] keys)
         {
             foreach (var key in keys)
@@ -450,6 +608,30 @@ namespace Cluewren
         }
 
 #if CLUEWREN_UGUI
+        static void ScrollTo(ScrollRect list, RectTransform item)
+        {
+            var view = list.viewport != null ? list.viewport : (RectTransform)list.transform;
+            var corners = new Vector3[4];
+            item.GetWorldCorners(corners);
+            var min = view.InverseTransformPoint(corners[0]);
+            var max = min;
+            foreach (var corner in corners)
+            {
+                var at = view.InverseTransformPoint(corner);
+                min = Vector3.Min(min, at);
+                max = Vector3.Max(max, at);
+            }
+            var window = view.rect;
+            var step = new Vector3(list.horizontal ? Step(min.x, max.x, window.xMin, window.xMax) : 0,
+                list.vertical ? Step(min.y, max.y, window.yMin, window.yMax) : 0);
+            if (step == Vector3.zero) return;
+            list.StopMovement();
+            list.content.position += view.TransformVector(step);
+        }
+
+        static float Step(float from, float to, float low, float high) =>
+            to - from > high - low ? (low + high - from - to) / 2 : to > high ? high - to : from < low ? low - from : 0;
+
         static PointerEventData Pointer(GameObject go, PointerEventData.InputButton button, int clicks)
         {
             var at = Middle(go);
@@ -587,7 +769,11 @@ namespace Cluewren
             var canvas = go.GetComponentInParent<Canvas>();
             var root = canvas != null ? canvas.rootCanvas : null;
             var camera = root != null && root.renderMode != RenderMode.ScreenSpaceOverlay ? root.worldCamera : null;
-            return RectTransformUtility.WorldToScreenPoint(camera, (corners[0] + corners[2]) / 2f);
+            var middle = RectTransformUtility.WorldToScreenPoint(camera, (corners[0] + corners[2]) / 2f);
+            if (root == null) return middle;
+            var window = ScreenText.Window(rt, root);
+            var shown = ScreenText.Common(ScreenText.Box(rt, root), window);
+            return window.Contains(middle) || shown.width <= 0 || shown.height <= 0 ? middle : shown.center;
         }
 
         static RaycastResult Hit(GameObject go, Vector2 at)

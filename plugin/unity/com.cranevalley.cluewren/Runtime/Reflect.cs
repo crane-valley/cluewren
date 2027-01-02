@@ -534,7 +534,7 @@ namespace Cluewren
             {
                 try
                 {
-                    read = owner.Special != null ? owner.Special() : Get(member, owner.Instance);
+                    read = Read(owner, member);
                 }
                 catch (Exception e)
                 {
@@ -587,7 +587,82 @@ namespace Cluewren
             return (new Owner { Instance = target.Instance }, member);
         }
 
+#if UNITY_EDITOR
+        static readonly List<(Owner owner, MemberInfo member, object before, object written)> assetWrites =
+            new List<(Owner, MemberInfo, object, object)>();
+
+        /// <summary>Unity keeps what was written into an asset after play mode: put it back, but for what changed again since.</summary>
+        public static void RestoreAssets()
+        {
+            for (var i = assetWrites.Count - 1; i >= 0; --i)
+            {
+                var (owner, member, before, written) = assetWrites[i];
+                try
+                {
+                    if (owner.Instance is Object o && o == null || !Same(Read(owner, member), written)) continue;
+                    if (owner.SpecialSet != null) owner.SpecialSet(before);
+                    else if (member is FieldInfo f) f.SetValue(owner.Instance, before);
+                    else ((PropertyInfo)member).SetValue(owner.Instance, before);
+                }
+                catch (Exception e)
+                {
+                    Debug.LogWarning($"Cluewren could not put {member.Name} of {owner.Instance} back: {Inner(e).Message}");
+                }
+            }
+            assetWrites.Clear();
+        }
+
+        static bool writingAsset;
+
+        static void Remember(Owner owner, MemberInfo member, object before)
+        {
+            if (Reads(owner, member, out var written) && !ReferenceEquals(before, written)) assetWrites.Add((owner, member, before, written));
+        }
+
+        // (a property such as Mesh.vertices gives a new array at each read)
+        static bool Same(object a, object b) =>
+            Equals(a, b) || a is Array x && b is Array y && x.Cast<object>().SequenceEqual(y.Cast<object>());
+#endif
+
+        static object Read(Owner owner, MemberInfo member) => owner.Special != null ? owner.Special() : Get(member, owner.Instance);
+
+        static bool Reads(Owner owner, MemberInfo member, out object value)
+        {
+            try
+            {
+                value = Read(owner, member);
+                return true;
+            }
+            catch
+            {
+                value = null;
+                return false;
+            }
+        }
+
         static void SetMember(Owner owner, MemberInfo member, object json)
+        {
+#if UNITY_EDITOR
+            if (Application.isPlaying && owner.Instance is Object o && o != null && UnityEditor.EditorUtility.IsPersistent(o))
+            {
+                var kept = Reads(owner, member, out var before);
+                writingAsset = true;
+                try
+                {
+                    WriteMember(owner, member, json);
+                }
+                finally
+                {
+                    writingAsset = false;
+                }
+                if (kept) Remember(owner, member, before);
+                return;
+            }
+#endif
+            WriteMember(owner, member, json);
+        }
+
+        static void WriteMember(Owner owner, MemberInfo member, object json)
         {
             if (owner.SpecialSet != null)
             {
@@ -987,6 +1062,31 @@ namespace Cluewren
             return Counted(a, array.GetLength(dimension));
         }
 
+        static List<object> Pairs(IDictionary dict, int depth, Answer answer)
+        {
+            var pairs = new List<object>();
+            foreach (DictionaryEntry e in dict)
+            {
+                if (!answer.Takes(pairs.Count)) break;
+                pairs.Add(new Dictionary<string, object> { ["key"] = ToJson(e.Key, depth + 1, answer), ["value"] = ToJson(e.Value, depth + 1, answer) });
+            }
+            return Counted(pairs, dict.Count);
+        }
+
+        static List<string> KeyNames(IDictionary dict, Answer answer)
+        {
+            var names = new List<string>();
+            var taken = new HashSet<string>();
+            foreach (DictionaryEntry e in dict)
+            {
+                if (names.Count >= Math.Min(MaxItems, answer.Left)) break;
+                var name = e.Key is Object o ? Paths.OfObject(o) : Convert.ToString(e.Key, CultureInfo.InvariantCulture) ?? "";
+                if (!taken.Add(name) || !(e.Key is string) && name == e.Key.GetType().ToString()) return null;
+                names.Add(name);
+            }
+            return names;
+        }
+
         static object ToJson(object value, int depth, Answer answer)
         {
             --answer.Left;
@@ -1054,14 +1154,14 @@ namespace Cluewren
             if (depth >= MaxDepth) return value.ToString();
             if (value is IDictionary dict)
             {
+                var names = KeyNames(dict, answer);
+                if (names == null) return Pairs(dict, depth, answer);
                 var o = new Dictionary<string, object>();
                 var n = 0;
                 foreach (DictionaryEntry e in dict)
                 {
                     if (!answer.Takes(n)) break;
-                    ++n;
-                    var key = e.Key is Object ko ? Paths.OfObject(ko) : Convert.ToString(e.Key, CultureInfo.InvariantCulture) ?? "";
-                    o[key] = ToJson(e.Value, depth + 1, answer);
+                    o[names[n++]] = ToJson(e.Value, depth + 1, answer);
                 }
                 if (dict.Count > n) o["..."] = Cut(n, dict.Count);
                 return o;
@@ -1339,18 +1439,14 @@ namespace Cluewren
                         var f = FindMember(type, false, pair.Key, true);
                         if (f == null) throw new RcError($"{TypeName(type)} has no {pair.Key}");
                         var fieldType = TypeOf(f);
-                        object cur = null;
-                        try
-                        {
-                            cur = Get(f, instance);
-                        }
-                        catch
-                        {
-                            // (write only)
-                        }
+                        var inner = new Owner { Instance = instance };
+                        var kept = Reads(inner, f, out var cur);
                         var v = FromJson(pair.Value, fieldType, cur);
                         if (f is FieldInfo fi) fi.SetValue(instance, v);
                         else ((PropertyInfo)f).SetValue(instance, v);
+#if UNITY_EDITOR
+                        if (writingAsset && kept && current != null && !type.IsValueType) Remember(inner, f, cur);
+#endif
                     }
                     return instance;
                 }

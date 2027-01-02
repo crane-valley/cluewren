@@ -56,7 +56,8 @@ namespace Cluewren
                           + string.Join(", ", rewritten.Select(r => r.name)) + "): those reads see the bridge's keys, mouse buttons, "
                           + "wheel, gamepad (as joystick 1) and pointer too. Point the mouse first (game.request(\"pointer\", "
                           + "{\"screen_x\", \"screen_y\"} | {\"world\": point} | {\"object\": path})), then press LeftMouseButton or "
-                          + "RightMouseButton there; hold it and point again to drag.");
+                          + "RightMouseButton there; hold it and point again to drag. uGUI's Standalone Input Module is not the game's code "
+                          + "and doesn't see them: while the EventSystem has one, work buttons, menus and fields with game.UiAct.");
                 if (!LegacyInputEnabled)
                     notes.Add("Active Input Handling is Input System only, so UnityEngine.Input itself is off: during a run the game's "
                               + "UnityEngine.Input reads see only the bridge's input (outside a run they throw, as before).");
@@ -1183,10 +1184,26 @@ namespace Cluewren
             return list;
         }
 
+        // What an action resolves to follows the control scheme and the devices of its PlayerInput. One that switches schemes
+        // drops what is held when another device is used, and one that doesn't ignores that device.
+        static HashSet<int> BindingsInUse(InputAction action)
+        {
+            if (action.controls.Count == 0) return null;
+            var used = new HashSet<int>();
+            foreach (var control in action.controls)
+            {
+                var i = action.GetBindingIndexForControl(control);
+                if (i >= 0 && FromPath(action.bindings[i].effectivePath).Count > 0) used.Add(i);
+            }
+            return used;
+        }
+
         /// <summary>A plan to give an action a value: which controls to set to what.</summary>
-        static List<(Control control, float value)> Plan(InputAction action, Vector3 value, bool preferStick)
+        static List<(Control control, float value)> Plan(InputAction action, Vector3 value, bool preferStick, bool any = false)
         {
             var bindings = action.bindings;
+            var used = any ? null : BindingsInUse(action);
+            bool Takes(int index) => used == null || used.Contains(index);
             var simple = new List<(Control, float)>();
             List<(Control, float)> composite = null, stick = null;
             for (var i = 0; i < bindings.Count; ++i)
@@ -1199,6 +1216,7 @@ namespace Cluewren
                     var ok = true;
                     for (var j = i + 1; j < bindings.Count && bindings[j].isPartOfComposite; ++j)
                     {
+                        if (!Takes(j)) continue;
                         var part = bindings[j];
                         var controls = FromPath(part.effectivePath);
                         if (controls.Count == 0)
@@ -1222,7 +1240,7 @@ namespace Cluewren
                     if (ok && composite == null && parts.Count > 0) composite = parts;
                     continue;
                 }
-                if (b.isPartOfComposite) continue;
+                if (b.isPartOfComposite || !Takes(i)) continue;
                 var found = FromPath(b.effectivePath);
                 if (found.Count == 0) continue;
                 if (found.Count == 2 && found[0].Kind == Kind.LeftX || found.Count == 2 && found[0].Kind == Kind.RightX)
@@ -1295,7 +1313,7 @@ namespace Cluewren
                 client.Respond(id, new Dictionary<string, object>());
                 return;
             }
-            var plan = Plan(action, value, preferStick);
+            var plan = preferStick ? PlanVia("stick", action, value) : Plan(action, value, false);
             if (plan.Count == 0)
             {
                 client.RespondError(id, $"{ActionPath(action)} has no binding the bridge can press (bound to: "
@@ -1392,20 +1410,31 @@ namespace Cluewren
             action = MoveAction();
             if (action == null) return null;
             EnsureDevices();
-            var stick = Plan(action, new Vector3(0, 1, 0), true);
-            var hasStick = stick.Count > 0 && (stick[0].control.Kind == Kind.LeftX || stick[0].control.Kind == Kind.RightX);
-            var keys = Plan(action, new Vector3(0, 1, 0), false);
-            var hasKeys = keys.Count > 0 && keys[0].control.Kind == Kind.Key;
-            if (asked == "stick") return hasStick ? "stick" : null;
-            if (asked == "keys") return hasKeys ? "keys" : null;
-            return hasStick ? "stick" : hasKeys ? "keys" : null;
+            var forward = new Vector3(0, 1, 0);
+            if (asked == "stick" || asked == "keys") return Goes(asked, PlanVia(asked, action, forward)) ? asked : null;
+            return Goes("stick", Plan(action, forward, true)) ? "stick" : Goes("keys", Plan(action, forward, false)) ? "keys" : null;
+        }
+
+        static bool Goes(string via, List<(Control control, float value)> plan)
+        {
+            if (plan.Count == 0) return false;
+            var kind = plan[0].control.Kind;
+            return via == "stick" ? kind == Kind.LeftX || kind == Kind.RightX : kind == Kind.Key;
+        }
+
+        static List<(Control control, float value)> PlanVia(string via, InputAction action, Vector3 value)
+        {
+            var plan = Plan(action, value, via == "stick");
+            if (Goes(via, plan)) return plan;
+            var other = Plan(action, value, via == "stick", any: true);
+            return Goes(via, other) ? other : plan;
         }
 
         /// <summary>Give the move action a value (x right, y forward) this frame, through the way chosen.</summary>
         public static void MoveInput(InputAction action, string via, Vector2 local)
         {
             const string owner = "move";
-            var plan = Plan(action, new Vector3(local.x, local.y, 0), via == "stick");
+            var plan = PlanVia(via, action, new Vector3(local.x, local.y, 0));
             var want = new Dictionary<string, (Control, float)>();
             foreach (var (c, v) in plan)
                 if (v != 0) want[c.Id] = (c, v);

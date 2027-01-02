@@ -7,7 +7,9 @@
   Axes follow the project's Input Manager settings: `GetAxis("Horizontal")` from `D` rises toward 1 over a few frames
   (its sensitivity) and falls back when let go, `MouseX` 20 is `GetAxis("Mouse X")` 2 (its sensitivity 0.1),
   `MouseWheelAxis` is one wheel notch, and the gamepad is joystick 1. `(await game.Context())["input"]["legacy_input_reads"]`
-  counts the reads routed; with `"keys": false` nothing reaches the game: act through its own methods with
+  counts the reads routed. uGUI's Standalone Input Module is not the game's code: while the scene's EventSystem has one,
+  the UI sees neither the pointer nor the keys, so work its buttons, menus and fields with `game.UiAct`.
+  With `"keys": false` nothing reaches the game: act through its own methods with
   `game.Call` (report them as direct changes), click its UI, and move the player with
   `game.Request("move", new Dictionary<string, object> { ["direction"] = ..., ["seconds"] = s })`, which moves its
   CharacterController at the walk speed.

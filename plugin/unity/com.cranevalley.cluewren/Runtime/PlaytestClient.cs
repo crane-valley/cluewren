@@ -230,6 +230,7 @@ namespace Cluewren
             CloseSocket(WebSocketCloseStatus.NormalClosure, "disconnect");
             SetConnected(false);
             Hands.ReleaseAll();
+            Ops.LiftPause();
             Media.Stop();
             SessionEnded?.Invoke();
             Status("Disconnected");
@@ -655,7 +656,7 @@ namespace Cluewren
             Hands.Tick(Connected, RunActive);
             if (!Connected)
             {
-                LogCapture.Drain();
+                if (string.IsNullOrEmpty(resumeSession)) LogCapture.Drain();
                 events.Clear();
                 return;
             }
@@ -772,6 +773,7 @@ namespace Cluewren
             }
             if (was) Status(status > 0 ? $"Connection closed ({status} {why})" : $"Connection closed ({why})");
             Hands.ReleaseAll();
+            Ops.LiftPause();
             Media.Stop();  // (a recording doesn't outlive its connection)
             // An ordinary play session ends with its connection: the next hello asks for no resume. Only the
             // editor's own close for a script reload (CloseForReload, which doesn't come here) is resumed: an answer
@@ -962,6 +964,7 @@ namespace Cluewren
                 heldResponses.Clear();
                 pending.Clear();
                 RunActive = false;
+                LogCapture.Drain();
                 Hands.ReleaseAll();
                 Media.Stop();
                 Player.Choose(null);

@@ -89,9 +89,12 @@ namespace Cluewren
         double? killY;  // native metres; else worked out from the level
         double farAway = 10000.0;
 
+        const double LookAgainEvery = 3.0;
+
         readonly Dictionary<string, int> counts = new Dictionary<string, int>();
+        readonly HashSet<GameObject> below = new HashSet<GameObject>();
         double sessionStart;
-        double nextHud, nextBodies;
+        double nextHud, nextBodies, nextLook;
         double fallingSince = -1;
         double levelBottom = double.NaN;
         int editorPausedAt;
@@ -120,8 +123,9 @@ namespace Cluewren
         public void Reset()
         {
             counts.Clear();
+            below.Clear();
             sessionStart = PlaytestClient.Now;
-            nextHud = nextBodies = 0;
+            nextHud = nextBodies = nextLook = 0;
             fallingSince = -1;
             levelBottom = double.NaN;
         }
@@ -213,7 +217,7 @@ namespace Cluewren
             }
         }
 
-        double Bottom()
+        double Bottom(GameObject player)
         {
             if (killY.HasValue) return killY.Value;
             if (double.IsNaN(levelBottom))
@@ -223,7 +227,8 @@ namespace Cluewren
 #if CLUEWREN_PHYSICS
                 foreach (var c in Loaded.All<Collider>(FindObjectsInactive.Exclude))
                 {
-                    if (c == null || c.isTrigger || c.attachedRigidbody != null && !c.attachedRigidbody.isKinematic) continue;
+                    if (c == null || c.isTrigger || c is CharacterController || c.attachedRigidbody != null && !c.attachedRigidbody.isKinematic
+                        || player != null && c.transform.IsChildOf(player.transform)) continue;
                     lowest = Math.Min(lowest, c.bounds.min.y);
                 }
 #endif
@@ -243,7 +248,8 @@ namespace Cluewren
             foreach (var rb in Loaded.All<Rigidbody>(FindObjectsInactive.Exclude))
                 if (rb != null && !rb.isKinematic && bodies.Count < 2000) bodies.Add(rb.gameObject);
 #endif
-            var bottom = Bottom();
+            var bottom = Bottom(player);
+            var lookedAgain = false;
             foreach (var go in bodies)
             {
                 if (go == null) continue;
@@ -255,8 +261,16 @@ namespace Cluewren
                     continue;
                 }
                 var p = t.position;
+                if (p.y < bottom && !lookedAgain && (!below.Contains(go) || PlaytestClient.Now >= nextLook))
+                {
+                    lookedAgain = true;
+                    nextLook = PlaytestClient.Now + LookAgainEvery;
+                    levelBottom = double.NaN;
+                    bottom = Bottom(player);
+                }
                 if (p.y < bottom)
                 {
+                    below.Add(go);
                     var label = Label(go);
                     Report("out_of_world", "warning", $"{label} is {bottom - p.y:0} m below the level (y {p.y:0.0})", "out_of_world:" + label, go,
                         new Dictionary<string, object> { ["y"] = Json.Round(p.y, 2), ["bottom"] = Json.Round(bottom, 2) });

@@ -26,9 +26,15 @@ velocity into the kit's frame with `game.ToKit(value)` (and back with `game.ToNa
 `game.Loc`, `game.Pose` or `game.View`, which are already in the kit's frame. Rotations read with `game.Get` are
 `eulerAngles` (y turns right; x > 0 looks down) or quaternions `{"x","y","z","w","euler"}`. A list or dictionary is cut at
 1000 entries, or after 100000 values in one answer: it then ends with a text such as `(500 more, 1500 in all)`, in a
-dictionary under the key `...`. A multidimensional array is a list of rows. When a verification's
+dictionary under the key `...`. A dictionary whose keys have no name of their own (a struct without a `ToString`) is a
+list of `{"key", "value"}`. A multidimensional array is a list of rows. When a verification's
 setup must move something out of the way (never the player), `game.Set(path, "position", game.ToNative(v),
-why: ...)`; an object with a CharacterController keeps its own position until it is disabled and enabled again.
+why: ...)`; an object with a CharacterController keeps its own position until it is disabled and enabled again. In the
+editor, what `game.Set` writes into an asset (a ScriptableObject, a shared material, a prefab) is put back when play mode
+ends or the scripts reload. What a method you call changes in an asset stays in the user's project: don't call one that does.
+Only a CharacterController, a Rigidbody, a Rigidbody2D and a NavMeshAgent have a velocity: for anything else, such as a
+platform moved by a script or an animation, `velocity` is null in `transforms` and `game.Velocity` gives zero, so compare
+two `game.Loc`.
 
 The player. The object tagged `Player`, else the one with a `PlayerInput`, else the one with a
 `CharacterController` (the main camera's first). If the game's player is something else, name it once in Setup:
@@ -48,11 +54,17 @@ export's `input/` has the action maps. Mouse look goes through the game's own lo
 then `game.Turn` / `LookAt`.
 - Games that read the legacy Input Manager, games played by pointing and clicking, and moving with `game.Request("move", ...)`:
   KIT-POINTER.md.
+- With a `PlayerInput`, an action is given through the control scheme in use, and `move` goes through its keys or its stick
+  accordingly.
 
 UI. `game.Screen()` keys texts `<Canvas>.<object>` (uGUI Text and TextMeshPro on screen-space canvases) and
 `<UIDocument object>.<element>` (UI Toolkit). `game.Ui()` lists uGUI and UI Toolkit buttons, toggles, sliders,
 dropdowns and text fields with ids `<Canvas>.<object>`; `game.UiAct(new { id = ... })` clicks them as a mouse would (the
-button's `onClick` runs). A click on a uGUI element with something else in front of its middle is answered 400, naming
+button's `onClick` runs). Both tell only what shows: not what is off the screen or cut off by a mask or a scrolled list.
+`game.UiAct` scrolls a list to the row that its id names and clicks it there; an element off the screen that no list
+holds is answered 400: open the menu it is on first. Texts come without their markup, a sprite in a text as `[its name]`.
+What a password field holds is not told.
+A click on a uGUI element with something else in front of its middle is answered 400, naming
 what covers it. A drag (`action = "drag"`, `to = ...`) goes as a quick mouse drag does: a press at the
 source's middle, one move to the target's middle, a release there; the game's drag and drop handlers are given the
 dragged object and the target's position. A source with no `IDragHandler` on it or its parents, a target with no
@@ -63,7 +75,7 @@ clicked. A world-space canvas is a thing in the world: its texts are in `view`'s
 
 Sessions. In the editor, the session is play mode: `game.Restart()` reloads the scenes play mode started with
 (`map:` one scene name or path from the export's build_scenes.txt), `game.Request("session", new { action = "restart",
-fresh = true })` leaves play mode, imports changed files and enters it again (static fields reset too). A player build
+fresh = true }, timeout: 90)` leaves play mode, imports changed files and enters it again (static fields reset too). A player build
 restarts its first scene, or the one it was launched with. Objects kept with `DontDestroyOnLoad` (game managers,
 scores) survive a scene reload, as they do for the game itself: read their state after a restart instead of assuming it
 reset. A game that boots into a menu: set the harness's `StartMap` to the gameplay scene, or click through the menu in

@@ -116,6 +116,94 @@ namespace Cluewren.Tests
             }
         }
 
+        static InputAction OfTwoSchemes(string name, string stick, string key)
+        {
+            var action = new InputAction(name, stick == null ? InputActionType.Button : InputActionType.Value,
+                expectedControlType: stick == null ? "Button" : "Vector2");
+            action.AddBinding(stick ?? "<Gamepad>/buttonSouth", groups: "Gamepad");
+            if (stick == null) action.AddBinding(key, groups: "Keyboard&Mouse");
+            else
+                action.AddCompositeBinding("2DVector").With("Up", "<Keyboard>/w", "Keyboard&Mouse").With("Down", "<Keyboard>/s", "Keyboard&Mouse")
+                    .With("Left", "<Keyboard>/a", "Keyboard&Mouse").With("Right", "<Keyboard>/d", "Keyboard&Mouse");
+            return action;
+        }
+
+        [TestCase("Keyboard&Mouse", "keys")]
+        [TestCase("Gamepad", "stick")]
+        [TestCase(null, "stick")]
+        public void AMoveGoesThroughTheControlSchemeInUse(string scheme, string expected)
+        {
+            var move = OfTwoSchemes("Move", "<Gamepad>/leftStick", null);
+            if (scheme != null) move.bindingMask = InputBinding.MaskByGroup(scheme);
+            move.Enable();
+            var player = new GameObject("SchemePlayer");
+            try
+            {
+                Player.Choose(Paths.Of(player));
+                Ops.Handle(client, 1, "move", Args(("direction", Args(("X", 1.0), ("Y", 0.0), ("Z", 0.0))), ("seconds", 60.0)));
+                NextFrame();
+                Assert.AreEqual(1f, move.ReadValue<Vector2>().magnitude, 0.05f, "what the action reads");
+                Ops.Handle(client, 2, "key", Args(("mode", "release_all")));
+                NextFrame();
+                Assert.AreEqual(expected, Json.Str(Json.Obj(Answer(1), "result"), "via"));
+            }
+            finally
+            {
+                Object.DestroyImmediate(player);
+                move.Disable();
+                move.Dispose();
+            }
+        }
+
+        [Test]
+        public void AnActionIsPressedThroughTheControlSchemeInUse()
+        {
+            var fire = OfTwoSchemes("Fire", null, "<Keyboard>/f");
+            fire.bindingMask = InputBinding.MaskByGroup("Keyboard&Mouse");
+            var presses = 0;
+            fire.performed += _ => ++presses;
+            fire.Enable();
+            try
+            {
+                Ops.Handle(client, 1, "input", Args(("action", "Fire"), ("mode", "hold")));
+                NextFrame();
+                Assert.AreEqual(1, presses, "presses the game saw");
+            }
+            finally
+            {
+                fire.Disable();
+                fire.Dispose();
+            }
+        }
+
+        [Test]
+        public void AnActionInUseThroughWhatTheBridgeCantPressIsNotPressedThroughAnotherScheme()
+        {
+            var pen = InputSystem.AddDevice<Pen>();
+            var fire = new InputAction("Fire", InputActionType.Button);
+            fire.AddBinding("<Pen>/tip", groups: "Pen");
+            fire.AddBinding("<Keyboard>/f", groups: "Keyboard&Mouse");
+            fire.bindingMask = InputBinding.MaskByGroup("Pen");
+            fire.Enable();
+            try
+            {
+                Ops.Handle(client, 1, "input", Args(("action", "Fire"), ("mode", "hold")));
+                NextFrame();
+                StringAssert.Contains("has no binding the bridge can press", Json.Str(Answer(1), "error"));
+                Assert.IsFalse(Bridge().fKey.isPressed, "pressed the key of a scheme that is not in use");
+
+                InputSystem.RemoveDevice(pen);
+                Ops.Handle(client, 2, "input", Args(("action", "Fire"), ("mode", "hold")));
+                NextFrame();
+                Assert.IsTrue(Bridge().fKey.isPressed, "without any control in use: " + Json.Write(Answer(2)));
+            }
+            finally
+            {
+                fire.Disable();
+                fire.Dispose();
+            }
+        }
+
         [TestCase("key", "SpaceBar", "<Keyboard>/space")]
         [TestCase("key", "LeftMouseButton", "<Mouse>/leftButton")]
         [TestCase("input", "Use", "<Keyboard>/e")]
@@ -298,6 +386,63 @@ namespace Cluewren.Tests
             }
             yield return new ExitPlayMode();
             Assert.IsEmpty(problems, string.Join("; ", problems));
+        }
+
+        [UnityTest]
+        public IEnumerator AGamePausedByARunGoesOnWhenItsSessionEnds([Values] bool disconnected)
+        {
+            yield return new EnterPlayMode();
+            var client = new PlaytestClient(new Playing()) { TestWire = _ => { } };
+            var problems = new List<string>();
+            try
+            {
+                client.TestConnected(true);
+                Ops.Handle(client, 1, "pause", AfterAStopTests.Args(("paused", true)));
+                if (disconnected) client.Disconnect();
+                else client.Closed(1000, "the run is over");
+                if (Time.timeScale != 1f) problems.Add("the time scale is " + Time.timeScale);
+                if (AudioListener.pause) problems.Add("the audio is paused");
+            }
+            finally
+            {
+                Time.timeScale = 1f;
+                AudioListener.pause = false;
+                client.Shutdown();
+            }
+            yield return new ExitPlayMode();
+            Assert.IsEmpty(problems, string.Join("; ", problems));
+        }
+
+        [UnityTest]
+        public IEnumerator AnErrorLoggedBeforeASessionGoesOnIsReportedAndOneBeforeANewSessionIsNot([Values] bool goesOn)
+        {
+            yield return new EnterPlayMode();
+            var sent = new List<string>();
+            var client = new PlaytestClient(new Playing()) { TestWire = sent.Add };
+            string told;
+            try
+            {
+                client.TestConnected(true);
+                client.Tick();
+                client.TestConnected(false);
+                client.Connect();
+                if (goesOn) client.Resume("first", false);
+                LogAssert.Expect(LogType.Error, "No settings asset");
+                Debug.LogError("No settings asset");
+                client.Tick();
+                sent.Clear();
+                client.TestOpen(BindingInputTests.Range(0));
+                client.TestReceive(BindingInputTests.Welcome(sent.First(), "first"));
+                client.Tick();
+                told = string.Join("\n", sent);
+            }
+            finally
+            {
+                client.Shutdown();
+                Hands.RemoveDevices();
+            }
+            yield return new ExitPlayMode();
+            Assert.AreEqual(goesOn, told.Contains("No settings asset"), told);
         }
 
         [UnityTest]

@@ -273,7 +273,8 @@ sealed class Runner
         var ct = _stop.Token;
         var written = _game.Writes.Count;
         var playing = false;
-        using var before = restart ? new HeldEvents(_link) : null;
+        var earlier = args.TryGetProperty("before", out var logged) ? logged.EnumerateArray().ToList() : [];
+        using var before = restart || earlier.Count > 0 ? new HeldEvents(_link, earlier) : null;
         _link.Status($"Trying the harness (run {n})");
         try
         {

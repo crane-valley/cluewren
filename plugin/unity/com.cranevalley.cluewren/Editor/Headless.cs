@@ -73,7 +73,8 @@ namespace Cluewren.Editor
             // welcome starts now, across the reload
             state["connect_since"] = System.DateTime.UtcNow.Subtract(System.DateTime.UnixEpoch).TotalSeconds;
             SessionState.SetString("Cluewren.Client", Json.Write(state));
-            EditorApplication.EnterPlaymode();
+            EditorHost.PlayedSinceNow();
+            EditorHost.PlayForARun(path);
         }
     }
 }
