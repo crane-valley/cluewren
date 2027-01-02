@@ -88,6 +88,7 @@ public sealed partial class Game
     // Answers that arrive out of order take the game's time back by a frame or two, and the clock keeps its mark through
     // them; a new level takes it back by as long as the last one ran.
     const double NewLevelBack = 1;
+    const int MaxFound = 20_000;
 
     public Game(IGameLink link, IClock? clock = null, Action<string, Dictionary<string, object?>>? log = null)
     {
@@ -547,18 +548,30 @@ public sealed partial class Game
 
     public string ResolveClass(string name) => name;
 
-    public async ValueTask<List<string>> Actors(string cls, CancellationToken ct = default) =>
-        (await Request("find", json => json.WriteString("class", cls), null, ct).ConfigureAwait(false))["objects"]
-        .Strings();
+    public ValueTask<List<string>> Actors(string cls, CancellationToken ct = default) =>
+        Find(json => json.WriteString("class", cls), ct);
 
-    public async ValueTask<List<string>> AllActors(CancellationToken ct = default) =>
-        (await Request("find", json => json.WriteBoolean("things", true), null, ct).ConfigureAwait(false))["objects"]
-        .Strings();
+    public ValueTask<List<string>> AllActors(CancellationToken ct = default) =>
+        Find(json => json.WriteBoolean("things", true), ct);
 
-    public async ValueTask<List<string>> Named(string part, CancellationToken ct = default)
+    public ValueTask<List<string>> Named(string part, CancellationToken ct = default) =>
+        Find(json =>
+        {
+            json.WriteBoolean("things", true);
+            json.WriteString("name", part);
+        }, ct);
+
+    async ValueTask<List<string>> Find(Action<Utf8JsonWriter> which, CancellationToken ct)
     {
-        var all = await AllActors(ct).ConfigureAwait(false);
-        return all.Where(actor => Engine.NameOf(actor).Contains(part, StringComparison.OrdinalIgnoreCase)).ToList();
+        var answer = await Request("find", json =>
+        {
+            which(json);
+            json.WriteNumber("limit", MaxFound + 1);
+        }, null, ct).ConfigureAwait(false);
+        var found = answer["objects"].Strings();
+        return found.Count <= MaxFound
+            ? found
+            : throw new GameException(400, $"find: more than {MaxFound} objects match. Ask for a narrower class or a name.");
     }
 
     public async ValueTask<bool> Exists(string obj, CancellationToken ct = default)

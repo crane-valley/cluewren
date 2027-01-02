@@ -9,6 +9,7 @@
 #include "EnhancedInputSubsystems.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
+#include "UnrealEngine.h"
 
 namespace PlaytestOps
 {
@@ -121,6 +122,8 @@ namespace PlaytestOps
 
 	void Handle(UPlaytestSubsystem& Bridge, int64 Id, const FString& Op, const TSharedPtr<FJsonObject>& Args)
 	{
+		// On the core ticker GWorld is the editor's, also during play: the game's code would spawn into the user's level.
+		const FScopedConditionalWorldSwitcher Playing(Bridge.GetGameWorld());
 		if (Op == TEXT("key"))
 		{
 			KeyOp(Bridge, Id, Args);

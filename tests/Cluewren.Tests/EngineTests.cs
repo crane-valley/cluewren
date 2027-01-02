@@ -92,6 +92,8 @@ public sealed class OpLink : SimLink
     object? Find(JsonElement args)
     {
         var objects = Str(args, "class") is { } cls ? _classes.GetValueOrDefault(cls, []) : [.. _things.Keys, "Level/Player"];
+        if (Str(args, "name") is { } name)
+            objects = [.. objects.Where(path => path.Contains(name, StringComparison.OrdinalIgnoreCase))];
         return D(("objects", objects));
     }
 
@@ -366,10 +368,12 @@ public class EngineTests : TempTests
     {
         public List<(string Op, string Args)> Asked { get; } = [];
 
+        public int Objects { get; init; } = 1;
+
         protected override object? Answer(string op, JsonElement args)
         {
             Asked.Add((op, args.GetRawText()));
-            return new Dictionary<string, object?> { ["objects"] = new List<string> { "Main:/Door" } };
+            return new Dictionary<string, object?> { ["objects"] = Enumerable.Repeat("Main:/Door", Objects).ToList() };
         }
     }
 
@@ -378,6 +382,15 @@ public class EngineTests : TempTests
     {
         var link = new AskingLink();
         Assert.Equal(["Main:/Door"], await new Game(link).AllActors());
-        Assert.Equal([("find", """{"things":true}""")], link.Asked);
+        Assert.Equal([("find", """{"things":true,"limit":20001}""")], link.Asked);
+    }
+
+    [Test]
+    public async Task A_list_of_actors_is_whole_or_refused()
+    {
+        Assert.Equal(20_000, (await new Game(new AskingLink { Objects = 20_000 }).Actors("Door")).Count);
+        var game = new Game(new AskingLink { Objects = 20_001 });
+        foreach (var ask in new[] { game.Actors("Door"), game.AllActors(), game.Named("door") })
+            Assert.Contains("more than 20000 objects match", (await Assert.ThrowsAsync<GameException>(async () => await ask)).Message);
     }
 }

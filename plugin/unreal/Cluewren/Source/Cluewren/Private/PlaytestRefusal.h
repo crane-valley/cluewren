@@ -24,7 +24,8 @@ namespace PlaytestRefusal
 
 	FString RefusedValue(const FProperty* Property, const void* ValuePtr);
 
-	/** Why a call with these arguments would have the engine make a name of text too long for one, or "". */
+	/** Why a call with these arguments would have the engine make a name that ends the process, or "": of text too long for
+	 *  one, or a level instance's with "//" in it. */
 	FString RefusedNames(const UFunction* Function, const void* Parms);
 
 	bool DataPath(const FString& Path);

@@ -76,7 +76,7 @@ namespace PlaytestUI
 	 * A drag in a game that renders is routed by Slate as the mouse's; everything else, and a drag headless, goes
 	 * straight to the widgets. Returns "" or what went wrong.
 	 */
-	FString Act(UWorld* World, const TSharedPtr<FJsonObject>& Args);
+	FString Act(UWorld* World, const TSharedPtr<FJsonObject>& Args, FJsonObject* Answer = nullptr);
 }
 
 class FPlaytestMediaRender;

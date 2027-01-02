@@ -23,6 +23,7 @@
 #include "PlaytestRefusal.h"
 #include "PlaytestSocket.h"
 #include "UObject/Package.h"
+#include "UnrealEngine.h"
 
 namespace
 {
@@ -742,11 +743,14 @@ bool UPlaytestSubsystem::Tick(float DeltaTime)
 	CheckSessionChange(World);
 	PlaytestScreen::TickUnpainted(World, DeltaTime);
 
-	for (int32 i = PendingOps.Num() - 1; i >= 0; --i)
 	{
-		if (PendingOps[i].Tick(PendingOps[i], T))
+		const FScopedConditionalWorldSwitcher Playing(World);
+		for (int32 i = PendingOps.Num() - 1; i >= 0; --i)
 		{
-			PendingOps.RemoveAt(i);
+			if (PendingOps[i].Tick(PendingOps[i], T))
+			{
+				PendingOps.RemoveAt(i);
+			}
 		}
 	}
 

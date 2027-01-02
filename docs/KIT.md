@@ -17,7 +17,8 @@ Reads (privileged: any object, any property):
   `await game.Context(fresh: true)` re-reads.
 - `await game.Actors(cls)` -> `List<string>`: actor paths of a class (subclasses too); how a class is named: the engine's
   section.
-- `await game.Named("Door")`: actors whose object name contains the text. `await game.AllActors()`.
+- `await game.Named("Door")`: actors whose object name contains the text. `await game.AllActors()`. Like `Actors` they
+  give every match, and throw when there are more than 20000.
 - `await game.Get(path, "Health")` -> `GameValue`: one property. `await game.Num(path, "Health")` -> `double`, 0 when it
   isn't a number; `await game.Text(path, "Name")` -> `string`, "" when it isn't text. `await game.Props(path)`: all of them.
 - `await game.Call(path, "FunctionName", new { Param = value })` -> `GameValue` (`ReturnValue` and out params);

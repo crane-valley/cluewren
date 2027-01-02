@@ -22,7 +22,7 @@ namespace
 
 	UObject* Target(UPlaytestSubsystem& Bridge, int64 Id, const FString& Path, FName Member, EOp Op)
 	{
-		if (PlaytestRefusal::DataPath(Path))
+		if (PlaytestRefusal::DataPath(PlaytestJson::OneSlash(Path)))
 		{
 			Bridge.RespondError(Id, FString::Printf(TEXT("%s is refused: nothing under .cluewren is opened for rc"), *Path), Refusal);
 			return nullptr;

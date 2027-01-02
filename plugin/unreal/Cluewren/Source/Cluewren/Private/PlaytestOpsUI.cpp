@@ -32,12 +32,13 @@ namespace PlaytestOps
 
 	void UiAct(UPlaytestSubsystem& Bridge, int64 Id, const TSharedPtr<FJsonObject>& Args)
 	{
-		const FString Error = PlaytestUI::Act(Bridge.GetGameWorld(), Args.IsValid() ? Args : MakeShared<FJsonObject>());
+		TSharedRef<FJsonObject> Answer = MakeShared<FJsonObject>();
+		const FString Error = PlaytestUI::Act(Bridge.GetGameWorld(), Args.IsValid() ? Args : MakeShared<FJsonObject>(), &Answer.Get());
 		if (!Error.IsEmpty())
 		{
 			Bridge.RespondError(Id, Error);
 			return;
 		}
-		Bridge.Respond(Id, Obj(MakeShared<FJsonObject>()));
+		Bridge.Respond(Id, Obj(Answer));
 	}
 }
