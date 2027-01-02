@@ -264,32 +264,41 @@ static func bounds2d(n: Node) -> Rect2:
 	return Rect2()
 
 
-static func velocity_of(n: Node) -> Vector3:
+static func velocity_of(n: Node):
 	if n is CharacterBody3D:
-		return n.velocity
+		return Frame.kit(n.velocity)
 	if n is RigidBody3D:
-		return n.linear_velocity
-	return Vector3.ZERO
-
-
-static func velocity2d_of(n: Node) -> Vector2:
+		return Frame.kit(n.linear_velocity)
 	if n is CharacterBody2D:
-		return n.velocity
+		return Frame.kit2d(n.velocity)
 	if n is RigidBody2D:
-		return n.linear_velocity
-	return Vector2.ZERO
+		return Frame.kit2d(n.linear_velocity)
+	return null
+
+
+static func on_ground(n: Node):
+	if n is CharacterBody3D and n.motion_mode == CharacterBody3D.MOTION_MODE_GROUNDED:
+		return n.is_on_floor()
+	if n is CharacterBody2D and n.motion_mode == CharacterBody2D.MOTION_MODE_GROUNDED:
+		return n.is_on_floor()
+	return null
+
+
+static func falling(n: Node):
+	var grounded = on_ground(n)
+	return null if grounded == null else not grounded
 
 
 static func transform_of(n: Node):
 	if n is Node3D:
 		var b := bounds3d(n)
 		return {"location": Frame.kit(n.global_position), "rotation": Frame.kit_rot(n.global_basis),
-			"velocity": Frame.kit(velocity_of(n)), "center": Frame.kit(b.get_center()), "extent": Frame.kit_extent(b.size)}
+			"velocity": velocity_of(n), "center": Frame.kit(b.get_center()), "extent": Frame.kit_extent(b.size)}
 	if n is Node2D or n is Control:
 		var r := bounds2d(n)
 		var at: Vector2 = n.global_position
 		var rot: float = n.global_rotation if n is Node2D else n.rotation
-		return {"location": Frame.kit2d(at), "rotation": Frame.kit_rot2d(rot), "velocity": Frame.kit2d(velocity2d_of(n)),
+		return {"location": Frame.kit2d(at), "rotation": Frame.kit_rot2d(rot), "velocity": velocity_of(n),
 			"center": Frame.kit2d(r.get_center()), "extent": {"X": Frame.r2(r.size.x / 2), "Y": 0.0, "Z": Frame.r2(r.size.y / 2)}}
 	return null
 
@@ -354,14 +363,14 @@ func pose(_args := {}) -> Array:
 		var eye: Vector3 = cam.global_position if cam else center
 		return [true, {"path": str(p.get_path()), "at": Frame.kit(center), "feet": Frame.kit(center - Vector3(0, hh, 0)),
 			"eye": Frame.kit(eye), "yaw": Frame.r2(Frame.yaw_of(basis)), "pitch": Frame.r2(Frame.pitch_of(basis)),
-			"velocity": Frame.kit(velocity_of(p)), "on_ground": p.is_on_floor() if p is CharacterBody3D else null}]
+			"velocity": velocity_of(p), "on_ground": on_ground(p)}]
 	var bc2 := body_center(p)
 	var c2: Vector2 = bc2[0]
 	var cam2 := camera2d()
 	var eye2: Vector2 = cam2.get_screen_center_position() if cam2 else c2
 	return [true, {"path": str(p.get_path()), "at": Frame.kit2d(c2), "feet": Frame.kit2d(c2 + Vector2(0, bc2[1])),
-		"eye": Frame.kit2d(eye2), "yaw": 0.0, "pitch": 0.0, "velocity": Frame.kit2d(velocity2d_of(p)),
-		"on_ground": p.is_on_floor() if p is CharacterBody2D else null}]
+		"eye": Frame.kit2d(eye2), "yaw": 0.0, "pitch": 0.0, "velocity": velocity_of(p),
+		"on_ground": on_ground(p)}]
 
 
 const SPEED_RE := "^(walk_?|move_?|movement_?|max_?|run_?|player_?|base_?)?speed$"

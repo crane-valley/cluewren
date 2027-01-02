@@ -52,6 +52,11 @@ static func run(test) -> void:
 	test.root.add_child(scene)
 	test.current_scene = scene
 	numbers(test, body)
+	falls(test, body)
+	unknown_velocity(test, scene)
+	pauses(test)
+	editor_sleep(test)
+	big_answer(test)
 	stop(test)
 	wheel(test)
 	key_names(test)
@@ -78,6 +83,7 @@ static func run(test) -> void:
 	test.current_scene = null
 	scene.free()
 	view_without_a_scene(test)
+	panels_in_view(test)
 	Engine.max_fps = max_fps
 
 
@@ -145,6 +151,98 @@ static func numbers(test, body: CharacterBody3D) -> void:
 	var nested := _answers(game)
 	test.expect("numbers", "inside lists and maps too", _ok(nested)
 		and nested[0].result == {"list": [null, [null], 1.5], "map": {"deep": {"x": null, "y": 2.0}}}, game.sent)
+	game.free()
+
+
+static func _fell(game: Game, body: CharacterBody3D, speeds: Array) -> bool:
+	var fell := [false]
+	var emit := func(e: Dictionary) -> void:
+		if e.kind == "finding" and e.finding.detector == "long_fall":
+			fell[0] = true
+	game.detectors.begin_session(false)
+	for speed in speeds:
+		body.velocity = Vector3(0, -speed, 0)
+		game.detectors.tick(emit, 0.0, 3.0, false)
+	return fell[0]
+
+
+static func falls(test, body: CharacterBody3D) -> void:
+	var game := _game(test)
+	_fell(game, body, [0.0])
+	test.expect("falls", "a fall at its terminal speed is a finding", _fell(game, body, [0.2, 50.0, 50.0, 50.0]))
+	test.expect("falls", "a steady walk down the screen is none", not _fell(game, body, [5.0, 5.0, 5.0, 5.0]))
+	var grounded = _ask(game, "pose")[0].result.get("on_ground", "missing")
+	test.expect("falls", "a body in the air is not on the ground", typeof(grounded) == TYPE_BOOL and not grounded, grounded)
+	body.motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
+	test.expect("falls", "a body without gravity never falls", not _fell(game, body, [0.2, 50.0, 50.0, 50.0]))
+	test.expect("falls", "a pose doesn't know whether it is on the ground", _ask(game, "pose")[0].result.get("on_ground", "missing") == null,
+		game.sent)
+	var felt: Dictionary = _ask(game, "view")[0].result.body
+	test.expect("falls", "nor does a view", felt.get("on_ground", "missing") == null and felt.get("falling", "missing") == null, felt)
+	body.motion_mode = CharacterBody3D.MOTION_MODE_GROUNDED
+	body.velocity = Vector3.ZERO
+	game.free()
+
+
+static func unknown_velocity(test, scene: Node) -> void:
+	var game := _game(test)
+	var bullet := Area3D.new()
+	bullet.name = "Bullet"
+	scene.add_child(bullet)
+	var paths := [str(bullet.get_path()), str(scene.get_node("Player").get_path())]
+	var told: Dictionary = _ask(game, "transforms", {"objects": paths})[0].result.objects
+	test.expect("velocity", "one the engine doesn't know is null, not zero", told[paths[0]].get("velocity", "missing") == null, told)
+	test.expect("velocity", "a body's is told", typeof(told[paths[1]].velocity) == TYPE_DICTIONARY, told)
+	bullet.free()
+	game.free()
+
+
+static func pauses(test) -> void:
+	var game := _game(test)
+	_ask(game, "pause", {"paused": true})
+	game._on_editor_message("detach", [])
+	test.expect("pause", "a game the brain paused goes on when the brain is gone", not test.paused)
+	game.link = Link.new()
+	_ask(game, "pause", {"paused": true})
+	game._on_closed(true)
+	test.expect("pause", "a built game too", not test.paused)
+	game.link = null
+	test.paused = true
+	_ask(game, "pause", {"paused": true})
+	game._on_editor_message("detach", [])
+	test.expect("pause", "a pause the game made itself stays", test.paused)
+	test.paused = false
+	game.free()
+
+
+static func editor_sleep(test) -> void:
+	var before := OS.low_processor_usage_mode_sleep_usec
+	var editor := Editor.new()
+	OS.low_processor_usage_mode_sleep_usec = 100000
+	editor._set_busy(true)
+	OS.low_processor_usage_mode_sleep_usec = 6900
+	editor._process(0.0)
+	test.expect("sleep", "the editor stays awake during a run", OS.low_processor_usage_mode_sleep_usec == editor.BUSY_SLEEP_USEC)
+	editor._set_busy(false)
+	test.expect("sleep", "and gets back what it set last, not what it had at the start", OS.low_processor_usage_mode_sleep_usec == 6900,
+		OS.low_processor_usage_mode_sleep_usec)
+	OS.low_processor_usage_mode_sleep_usec = before
+	editor.free()
+
+
+static func big_answer(test) -> void:
+	var game := _game(test)
+	var big := "x".repeat(8 << 20)
+	game.sent.clear()
+	game.relay = true
+	game.respond(1, big)
+	var said := _answers(game)
+	test.expect("big", "an answer too large for the editor's connection is a 413 that says what to do", _status(said) == 413
+		and "8.0 MiB" in _error(said) and "read a part of it" in _error(said), _error(said))
+	game.sent.clear()
+	game.relay = false
+	game.respond(2, big)
+	test.expect("big", "a built game sends it", game.sent.size() == 1 and game.sent[0].length() > big.length())
 	game.free()
 
 
@@ -576,6 +674,35 @@ static func view_without_a_scene(test) -> void:
 		and _error(said).contains("No scene") and test._errors.count() == errors, game.sent)
 	game.free()
 	player.free()
+
+
+static func panels_in_view(test) -> void:
+	var scene := Node2D.new()
+	scene.name = "PanelScene"
+	scene.add_child(Camera2D.new())
+	for name in ["Player", "Enemy"]:
+		var body := CharacterBody2D.new()
+		body.name = name
+		for i in 2:
+			body.add_child(_panel())
+		scene.add_child(body)
+	scene.add_child(_panel())
+	test.root.add_child(scene)
+	test.current_scene = scene
+	var game := _game(test)
+	var seen: Dictionary = _ask(game, "view")[0].result
+	test.expect("view", "a body drawn by panels is listed once, and a panel without a body isn't",
+		seen.visible.map(func(thing): return thing.name) == ["Enemy"], seen.visible)
+	test.expect("view", "what a 2D view doesn't list is named", "tiles" in seen.omitted and "custom_drawing" in seen.omitted, seen.omitted)
+	game.free()
+	test.current_scene = null
+	scene.free()
+
+
+static func _panel() -> ColorRect:
+	var panel := ColorRect.new()
+	panel.size = Vector2(20, 20)
+	return panel
 
 
 # A slot as inventories make one: it gives up its item when a drag takes it, and gets it back when the drag fails.

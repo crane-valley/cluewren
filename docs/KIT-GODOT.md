@@ -41,13 +41,19 @@ won't turn.
 Scenes. `game.Restart()` reopens the scene the game started in; `game.Restart(map: "res://scenes/level.tscn")`, the
 path without res://, or the scene file's name, opens another. Autoloads keep their variables across a restart in a
 running game, as across a game's own scene change: read or reset what the verification needs. In the editor,
-`game.Request("session", new { action = "restart", fresh = true })` starts a new game process, autoloads too; in a
+`game.Request("session", new { action = "restart", fresh = true })` starts a new game process with the files on disk as
+they are then (a plain restart can keep the scripts the running game has loaded), autoloads too; in a
 build it puts the autoloads' script variables back to their first values without running their `_ready` again. Game
 time starts at 0 in each scene.
 
 Physics. A CharacterBody doesn't step up ledges, so `Movement(game)` has no `Step` and `ReachUp` is the jump's peak
 alone; `floor_max_angle` is `MaxSlope`. Walk speed and jump come from the player script's variables or constants
-(`SPEED`, `JUMP_VELOCITY`...); a number it can't find is null: read the script then.
+(`SPEED`, `JUMP_VELOCITY`...); a number it can't find is null: read the script then. `on_ground` and `falling` are null
+for a body whose motion mode is Floating. Only a CharacterBody and a RigidBody have a velocity: for anything else, such
+as an Area its script moves, `velocity` is null in `transforms` and `game.Velocity` gives zero, so compare two `game.Loc`.
+
+Errors. In a C# project played from the editor, exceptions of C# code are not in the game's log: Godot shows them only in
+the editor, under Debugger > Errors.
 
 What the addon leaves out. `game.View()` tells visible things (name, path, class, center, size, distance, screen
 position, crosshair, look: meshes, lights, animation, 3D texts), the camera (horizontal fov) and the body (on_ground,
@@ -62,5 +68,6 @@ clicks with the mouse at the control's middle, after scrolling to it (the id of 
 covered control is refused with what covers it.
 
 2D games. Positions are x right, y down pixels as kit `(X = x, Y = 0, Z = -y)`, one unit a pixel: kit X is right, kit Z is
-up. `game.View` lists drawn sprites. The 3D controllers that turn the view (`WalkTo`, `LookAt`) don't apply: press the
-movement actions and read `game.Loc`.
+up. `game.View` lists drawn sprites and the bodies drawn by a ColorRect or TextureRect; its `omitted` names what it
+leaves out, such as tiles and what a script draws itself. The 3D controllers that turn the view (`WalkTo`, `LookAt`)
+don't apply: press the movement actions and read `game.Loc`.

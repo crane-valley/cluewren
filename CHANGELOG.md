@@ -71,6 +71,17 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - Godot: when an agent is gone for 90 seconds without ending its run, the editor ends the run and the game is no longer filmed.
 - Godot: when PowerShell cannot check who owns an invite, the message says so and gives the exit code. It said the invite was not this user's. The invite is still refused.
 - Godot: `View` in a 2D game without a current scene says there is none. It gave no answer.
+- Godot: a run in a C# project says that exceptions of C# code are not in the game's log and that Godot shows them under Debugger > Errors. It said that no errors were logged.
+- Godot: a run started after the project's scripts, scenes or resources had changed starts the game of the run before again. It played the old code. A game you started yourself is kept, and the agent is told what changed.
+- Godot: the editor imports the files changed on disk before a run starts the game. A new `class_name` or asset was unknown to the game until the editor had been in front.
+- Godot: a game stopped at a script error or a breakpoint goes on when a run begins. Every call waited 30 seconds for it without an answer.
+- Godot: the plugin adds its autoload when `project.godot` lists the plugin without it. When a game does not answer, the message names the likely reason and what to do.
+- Godot: a game goes on when the agent's session ends, when you press Disconnect or when you turn the plugin off. It stayed paused. A pause the game made itself is left alone.
+- Godot: the briefing, the project summary and the levels name the main scene and the autoloads by their `res://` paths instead of `uid://`.
+- Godot: the editor no longer stays at 10 frames a second after a run that began while another window was in front.
+- Godot: a body in the Floating motion mode is no longer reported as falling, and `on_ground` and `falling` are null for it. Walking down the screen at a steady speed is no long fall either.
+- Godot: the velocity of something that is no CharacterBody or RigidBody is null in `transforms` instead of zero. `View` in a 2D game lists bodies drawn by a ColorRect or TextureRect, and names tiles, custom drawing and GridMaps as left out.
+- Godot: an answer too large to send, over 7 MiB from the editor and 16 MiB from a built game, is an error that gives the size and says to read a part of it. It was lost, and the call waited 30 seconds.
 - Godot: `move` no longer presses an action that needs Ctrl, Shift or Alt as well, and presses the key itself when several actions are bound to it.
 - Godot: in a 2D game `game.ToKit`, `game.ToNative` and `Research.Teleport` convert a position with x and y only. They took it for a 3D one, and a teleported player landed elsewhere.
 - A fact that can't be written no longer costs an episode its result and the rest of its trace. It is shown as `(unwritable: ...)` with the reason.

@@ -130,7 +130,8 @@ Rules:
   enough for the plan to reach the goal: a stalled or failed one ends by itself. A one-step request's first episode is as
   long as its step takes to show.
 - Errors in the game's log: each run_harness summary lists the errors the game logged during its episode, or says none
-  were. That is the log to report from (it can't be read once play has stopped).
+  were. That is the log to report from (it can't be read once play has stopped). What the summary names as not in that
+  log may have happened all the same: ask the user to look where it says.
 - The game keeps running during run_harness and probe: enemies attack, timers run. `restart_level` starts over.
 
 ## Your tools here

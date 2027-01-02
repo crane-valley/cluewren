@@ -124,11 +124,9 @@ func view3d(args: Dictionary) -> Array:
 	if p is Node3D:
 		var bc: Array = world.body_center(p)
 		feet_y = bc[0].y - bc[1]
-		var vel := World.velocity_of(p)
-		body = {"velocity": Frame.kit(vel), "feet_z": Frame.r2(feet_y * Frame.SCALE), "crouched": false}
+		body = {"velocity": World.velocity_of(p), "feet_z": Frame.r2(feet_y * Frame.SCALE), "crouched": false,
+			"on_ground": World.on_ground(p), "falling": World.falling(p)}
 		if p is CharacterBody3D:
-			body.on_ground = p.is_on_floor()
-			body.falling = not p.is_on_floor()
 			if p.is_on_floor():
 				body.floor_slope_degrees = Frame.r2(rad_to_deg(p.get_floor_angle()))
 			var seen := {}
@@ -152,9 +150,6 @@ func view3d(args: Dictionary) -> Array:
 				body.standing_on = str(standing_on.name)
 			if touching.size() > 0:
 				body.touching = touching
-		else:
-			body.on_ground = null
-			body.falling = null
 	# Things: drawn parts grouped by thing
 	var things := {}
 	var s: Node = world.scene()
@@ -227,7 +222,7 @@ func view3d(args: Dictionary) -> Array:
 			item.screen_y = Frame.r2(1.0 - sp.y / vp_size.y * 2.0)
 		if not center_in:
 			item.partly_in_view = true
-		var v := World.velocity_of(t)
+		var v: Vector3 = t.velocity if t is CharacterBody3D else t.linear_velocity if t is RigidBody3D else Vector3.ZERO
 		if v.length() > 0.01:
 			item.speed = Frame.r2(v.length() * Frame.SCALE)
 		var look := look_of(t)
@@ -245,7 +240,7 @@ func view3d(args: Dictionary) -> Array:
 	var result := {"visible": out, "camera": {"location": Frame.kit(cam_pos), "yaw": Frame.r2(view_yaw),
 		"pitch": Frame.r2(Frame.pitch_of(cam.global_basis)), "fov": Frame.r2(hfov), "vfov": Frame.r2(cam.fov)},
 		"crosshair_tested": true, "oriented": true, "effects_play": DisplayServer.get_name() != "headless",
-		"body": body, "omitted": OMITTED}
+		"body": body, "omitted": OMITTED + ["grid_maps"]}
 	if typeof(only) == TYPE_ARRAY:
 		result.only = only
 	if args.get("sonar", false) and p is CharacterBody3D:
@@ -395,11 +390,14 @@ func view2d(args: Dictionary) -> Array:
 			continue
 		for i in n.get_child_count():
 			_stack.append(n.get_child(i))
-		if not (n is Node2D) or not n.is_visible_in_tree():
+		var panel: bool = n is ColorRect or n is TextureRect
+		if not (n is Node2D or panel) or not n.is_visible_in_tree():
 			continue
-		if not (n is Sprite2D or n is AnimatedSprite2D or n is Polygon2D or n is MeshInstance2D or n is Line2D):
+		if not (panel or n is Sprite2D or n is AnimatedSprite2D or n is Polygon2D or n is MeshInstance2D or n is Line2D):
 			continue
 		var t := thing_of(n)
+		if panel and not (t is CollisionObject2D):
+			continue
 		if p != null and (t == p or p.is_ancestor_of(t)):
 			continue
 		if not only_set.is_empty() and not (only_set.has(str(t.name)) or only_set.has(str(t.get_path()))):
@@ -426,12 +424,12 @@ func view2d(args: Dictionary) -> Array:
 		out.resize(max_count)
 	var body := {}
 	if p is Node2D:
-		body = {"velocity": Frame.kit2d(World.velocity2d_of(p)), "crouched": false}
+		body = {"velocity": World.velocity_of(p), "crouched": false}
 		if p is CharacterBody2D:
-			body.on_ground = p.is_on_floor()
-			body.falling = not p.is_on_floor()
+			body.on_ground = World.on_ground(p)
+			body.falling = World.falling(p)
 	var result := {"visible": out, "camera": {"location": Frame.kit2d(world_rect.get_center()), "yaw": 0.0, "pitch": 0.0, "fov": null},
-		"effects_play": DisplayServer.get_name() != "headless", "body": body, "omitted": OMITTED + ["sonar"]}
+		"effects_play": DisplayServer.get_name() != "headless", "body": body, "omitted": OMITTED + ["sonar", "tiles", "custom_drawing", "controls_without_a_body"]}
 	if typeof(only) == TYPE_ARRAY:
 		result.only = only
 	return [true, result]

@@ -59,6 +59,7 @@ public sealed class HarnessHost : IAsyncDisposable
     // Apart from _downgrade, which sends every later child to a plain process: a missing CPU ceiling is no reason to.
     string? _uncapped;
     string? _progress;
+    string? _logOmits;
     int _episodes, _played, _mostDecisions, _decisions, _writesAfterPlay;
     bool _pawnSeen;
 
@@ -374,7 +375,9 @@ public sealed class HarnessHost : IAsyncDisposable
                 return new HarnessResult(
                     WithNote(note + unsaved + length
                         + $"Episode {n} (work/trace{n}.jsonl{(unsaved is null ? $"; harness saved as harness{n}.cs" : "")})\n"
-                        + Cut(summary, MaxSummary) + session.RefusedInputs),
+                        + Cut(summary, MaxSummary)
+                        + (string.IsNullOrEmpty(_logOmits) ? "" : $"\nNot in the game's error log: {_logOmits}.")
+                        + session.RefusedInputs),
                     true, n, value.GetProperty("reason").GetString(), state, value.GetProperty("note").GetString(),
                     decisions, summary, Sandbox, [], value.GetProperty("stats"));
             }
@@ -536,6 +539,9 @@ public sealed class HarnessHost : IAsyncDisposable
             seen["level"] = context["world"].Text;
             seen["player"] = context["character"].Truthy ? context["character"].Text
                 : "(no player pawn: a menu, a loading screen, dead?)";
+            _logOmits = context["log_omits"].Text;
+            if (!string.IsNullOrEmpty(_logOmits))
+                seen["not_in_the_game_log"] = _logOmits;
             seen["game_time"] = context["game_time"].Number is { } time ? Fmt.Round(time, 1) : null;
             var controls = new Dictionary<string, object?>();
             foreach (var control in context["controls"].Items)
