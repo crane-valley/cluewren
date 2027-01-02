@@ -1526,12 +1526,13 @@ public class KitRuntimeTests : TempTests
         {
             ["hp"] = 80, ["part"] = 0.5, ["read"] = new Read<GameValue>(Json("12")), ["open"] = Json("true"), ["gate"] = Json("\"Gate\""),
             ["name"] = "Gate", ["none"] = null, ["nothing"] = Json("null"), ["at"] = Json("{\"X\": 1, \"Y\": 2, \"Z\": 3}"),
-            ["box"] = Json("{\"min\": 1}"),
+            ["box"] = Json("{\"min\": 1}"), ["id"] = Json("9007199254740993"),
         };
         Assert.Equal(new Vec(1, 2, 3), obs.Get<Vec>("at"));
         Assert.Equal(80.0, obs.Get<double>("hp"));
         Assert.Equal(80.0, obs.Get<double?>("hp"));
         Assert.Equal(80L, obs.Get<long>("hp"));
+        Assert.Equal(9007199254740993, obs.Get<long>("id"));
         Assert.Equal(12, obs.Get<int>("read"));
         Assert.Equal(12f, obs.Get<float>("read"));
         Assert.True(obs.Get<bool>("open"));

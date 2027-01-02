@@ -100,7 +100,7 @@ namespace Cluewren.Tests
             foreach (var on in new[] { true, false })
             {
                 go.SetActive(on);
-                var active = Reflect.Property(Body(("objectPath", path), ("propertyName", "activeInHierarchy")));
+                var active = Reflect.Property(Body(("objectPath", Paths.Of(go)), ("propertyName", "activeInHierarchy")));
                 Assert.AreEqual(on, active["activeInHierarchy"]);
             }
         }

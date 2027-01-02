@@ -45,6 +45,9 @@ public class Obs : Dictionary<string, object?>
             return type == typeof(bool) ? game.Truthy : game.Text;
         if (value is GameValue vector && type == typeof(Vec))
             return vector.IsObject && (vector["X"].Number ?? vector["x"].Number) is null ? null : vector.Vector;
+        if (value is GameValue { Element.ValueKind: JsonValueKind.Number } whole && type == typeof(long)
+            && whole.Element.TryGetInt64(out var exact))
+            return exact;
         if (Number(value) is not { } number)
             return null;
         if (type == typeof(bool))
