@@ -18,6 +18,7 @@ public sealed class FakeJev : IAsyncDisposable
     public readonly List<string> Bodies = [];
     public readonly List<string?> Authorizations = [];
     public int ModelCalls;
+    public int ModelStatus = 200;
     public int Elsewhere;
     public Func<int, (int Status, string Body, TimeSpan Delay)> Answer = _ => (200, Good, TimeSpan.Zero);
 
@@ -46,7 +47,7 @@ public sealed class FakeJev : IAsyncDisposable
         app.MapGet("/v1/models", () =>
         {
             Interlocked.Increment(ref fake.ModelCalls);
-            return "{}";
+            return Results.Text("{}", statusCode: fake.ModelStatus);
         });
         await app.StartAsync();
         var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
@@ -176,6 +177,31 @@ public class JevClientTests
     }
 
     [Test]
+    [Arguments(401)]
+    [Arguments(403)]
+    public async Task A_refused_key_is_reported_with_where_it_was_read_and_never_shown(int status)
+    {
+        await using var fake = await FakeJev.StartAsync();
+        fake.Answer = _ => (status, "{}", TimeSpan.Zero);
+        await using var client = Client(fake, options => options with { KeyFrom = @"C:\Cluewren\keys.env" });
+        var refused = await Assert.ThrowsExactlyAsync<DecisionException>(() => client.DecideAsync(Request, default));
+        Assert.StartsWith($@"HTTP {status}: the decision service refused the key from C:\Cluewren\keys.env", refused.Message);
+        Assert.DoesNotContainSubstring("test-key", refused.Message);
+    }
+
+    [Test]
+    public async Task A_key_refused_by_the_warm_call_is_known_before_a_decision()
+    {
+        await using var fake = await FakeJev.StartAsync();
+        fake.ModelStatus = 401;
+        await using var client = Client(fake, options => options with { WarmEvery = TimeSpan.Zero });
+        for (var i = 0; i < 300 && client.KeyRefused is null; i++)
+            await Task.Delay(10);
+        Assert.StartsWith("HTTP 401: the decision service refused the key", client.KeyRefused);
+        Assert.Empty(fake.Bodies);
+    }
+
+    [Test]
     [Arguments(301)]
     [Arguments(302)]
     [Arguments(307)]
@@ -279,6 +305,34 @@ public class JevClientTests
         for (var i = 0; i < 300 && Volatile.Read(ref fake.ModelCalls) == 0; i++)
             await Task.Delay(10);
         Assert.True(fake.ModelCalls > 0);
+    }
+
+    [Test]
+    [Arguments("\"abc\"", "abc")]
+    [Arguments("'abc'", "abc")]
+    [Arguments("\"\"abc\"\"", "\"abc\"")]
+    [Arguments("\"abc", "\"abc")]
+    [Arguments("\"abc'", "\"abc'")]
+    [Arguments("\"", "\"")]
+    [Arguments("\"\"", null)]
+    public void One_matching_pair_of_quotes_around_a_key_is_no_part_of_it(string written, string? key)
+    {
+        var name = "PLAYTEST_TEST_KEY_" + Guid.NewGuid().ToString("N");
+        var file = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(file, $"{name} = {written} \n");
+            Assert.Equal(key, ApiKeys.Find(name, file));
+            File.WriteAllText(file, "");
+            Environment.SetEnvironmentVariable(name, $" {written} ");
+            Assert.Equal(key, ApiKeys.Find(name, file));
+            Assert.Equal(key is null ? null : $"the environment variable {name}", ApiKeys.Locate(name, file)?.From);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(name, null);
+            File.Delete(file);
+        }
     }
 
     [Test]

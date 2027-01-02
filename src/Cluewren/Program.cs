@@ -197,8 +197,8 @@ namespace Cluewren
         {
             try
             {
-                var key = ApiKeys.Find(ApiKeys.TypeSafeKey);
-                await using var jev = key is null ? null : new JevClient(JevOptions.FromSettings(key));
+                await using var jev = ApiKeys.Locate(ApiKeys.TypeSafeKey) is var (key, from)
+                    ? new JevClient(JevOptions.FromSettings(key) with { KeyFrom = from }) : null;
                 await using var host = new HarnessHost(new HostOptions(link, runFolder)
                 {
                     Decider = jev, Say = Console.WriteLine, Mode = sandbox,

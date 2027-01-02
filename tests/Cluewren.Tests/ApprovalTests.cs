@@ -140,9 +140,7 @@ public class CodexApprovalTests
     }
 
     [Test]
-    [Arguments("[mcp_servers.\"clue\\u0077ren\"]\ncommand = \"node\"\n")]
-    [Arguments("[mcp_servers.\"cluewren\\u0020\"]\ncommand = \"x\"\n")]
-    [Arguments("[profiles.\"a\\u0062\"]\nmodel = \"x\"\n")]
+    [Arguments("[profiles.\"a\\q\"]\nmodel = \"x\"\n")]
     [Arguments("[mcp_servers.cluewren]\ncommand = \"x\"\n[mcp_servers.\"cluewren\"]\nargs = []\n")]
     [Arguments("[mcp_servers]\ncluewren = { command = \"x\" }\n")]
     [Arguments("[mcp_servers]\nother = { command = \"x\" }\n")]

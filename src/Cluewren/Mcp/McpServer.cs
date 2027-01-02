@@ -667,7 +667,8 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
                 : $"Run {_run.RunId} is going: finish it with report first.", true);
         _ended = null;
         await CloseRunAsync().ConfigureAwait(false);
-        var key = DecisionKey ?? ApiKeys.Find(ApiKeys.TypeSafeKey);
+        var found = DecisionKey is null ? ApiKeys.Locate(ApiKeys.TypeSafeKey) : null;
+        var key = DecisionKey ?? found?.Value;
         if (string.IsNullOrWhiteSpace(key))
             return ToolResult.Say($"The decision model's key is missing. Tell the user to put it in {ApiKeys.KeysFile} as "
                 + $"{ApiKeys.TypeSafeKey}=<key>, and never to paste it here, then call start_run again. (Set in the environment "
@@ -702,13 +703,13 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
             _invite = (invitation.Path, invitation.Invite);
             invited = editor;
             var link = await _bridge.NextLinkAsync(deadline.Token).ConfigureAwait(false);
-            _jev = new JevClient(JevOptions.FromSettings(key));
+            _jev = new JevClient(JevOptions.FromSettings(key) with { KeyFrom = found?.From });
             _run = await PlaytestRun.OpenAsync(link, new RunRequest(request, kind, args["minutes"]?.GetValue<double>(),
                 args["time_limit_minutes"]?.GetValue<double>(), args["level"]?.GetValue<string>()),
                 _jev, modernClient ?? _client, Sandbox, _stopping.Token).ConfigureAwait(false);
             _watch = CloseWhenEndedAsync(_run);
             _relay = FramesRelay.Serve(WorkingFolder, _run.FrameRun, frames => CallAsync("frames", frames));
-            var started = ToolResult.Say(_run.Opening);
+            var started = ToolResult.Say((_jev.KeyRefused is { } refused ? $"Note: {refused}.\n\n" : "") + _run.Opening);
             if (modernClient is null)
                 return started;
             _runHandle = Guid.NewGuid().ToString("N");

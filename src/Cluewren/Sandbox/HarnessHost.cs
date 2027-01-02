@@ -167,6 +167,19 @@ public sealed class HarnessHost : IAsyncDisposable
         text.Length <= length ? text
             : text[..(length / 2)] + $"\n... ({text.Length - length} characters cut) ...\n" + text[^(length / 2)..];
 
+    static string? Save(string path, string source)
+    {
+        try
+        {
+            File.WriteAllText(path, source);
+            return null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return $"Note: {Path.GetFileName(path)} couldn't be saved: {e.Message}\n";
+        }
+    }
+
     void Keep(JsonElement value)
     {
         if (!value.TryGetProperty("writes", out var writes))
@@ -202,7 +215,7 @@ public sealed class HarnessHost : IAsyncDisposable
             var args = new Dictionary<string, object?>
             {
                 ["assembly"] = compiled.Assembly, ["type"] = compiled.Type, ["method"] = compiled.Method, ["seconds"] = limit,
-                ["keep_running"] = keepRunning,
+                ["keep_running"] = keepRunning, ["max_output"] = MaxOutput,
             };
             if (code.Contains("CheckHarness", StringComparison.Ordinal))
             {
@@ -299,8 +312,6 @@ public sealed class HarnessHost : IAsyncDisposable
             seconds = Math.Clamp(asked, MinEpisode, MaxEpisode);
             var length = seconds == asked ? ""
                 : LengthNote(seconds, asked, string.Create(CultureInfo.InvariantCulture, $"an episode is {MinEpisode} to {MaxEpisode} s"));
-            var n = ++_episodes;
-            _played++;
             if (!restart)
             {
                 foreach (var write in Writes.Skip(_writesAfterPlay))
@@ -314,6 +325,8 @@ public sealed class HarnessHost : IAsyncDisposable
                 progress = saved.RootElement.Clone();
             }
             var session = await StartChild(ct).ConfigureAwait(false);
+            var n = ++_episodes;
+            _played++;
             session.Episode = n;
             var stopAsked = Running(session);
             var numberTakenBack = false;
@@ -349,7 +362,7 @@ public sealed class HarnessHost : IAsyncDisposable
                     }
                     return NoEpisode(note + session.RefusedInputs);
                 }
-                File.Copy(_harness, Path.Combine(_runFolder, $"harness{n}.cs"), overwrite: true);
+                var unsaved = Save(Path.Combine(_runFolder, $"harness{n}.cs"), compiled.Source!);
                 // The report's gate rests on this number, so it is no more than the decisions this process saw answered.
                 var decisions = Math.Min(value.GetProperty("decisions").GetInt32(), session.DecisionsServed);
                 _mostDecisions = Math.Max(_mostDecisions, decisions);
@@ -359,7 +372,8 @@ public sealed class HarnessHost : IAsyncDisposable
                 var summary = value.GetProperty("summary").GetString() ?? "";
                 var state = value.GetProperty("state").GetString();
                 return new HarnessResult(
-                    WithNote(note + length + $"Episode {n} (work/trace{n}.jsonl; harness saved as harness{n}.cs)\n"
+                    WithNote(note + unsaved + length
+                        + $"Episode {n} (work/trace{n}.jsonl{(unsaved is null ? $"; harness saved as harness{n}.cs" : "")})\n"
                         + Cut(summary, MaxSummary) + session.RefusedInputs),
                     true, n, value.GetProperty("reason").GetString(), state, value.GetProperty("note").GetString(),
                     decisions, summary, Sandbox, [], value.GetProperty("stats"));

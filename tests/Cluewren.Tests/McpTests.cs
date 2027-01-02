@@ -722,6 +722,27 @@ public class ConnectTests
     }
 
     [Test]
+    [Arguments("[projects.\"C:\\\\Games\\\\Sample\"]")]
+    [Arguments("[profiles.\"a\\u0062\"]")]
+    [Arguments("[mcp_servers.\"cluewren\\u0020\"]")]
+    public void Codex_config_passes_over_a_table_with_an_escaped_name(string header)
+    {
+        var mine = $"model = \"gpt\"\n\n{header}\ncommand = \"x\"\n";
+        var added = Connect.CodexConfig(mine, Command);
+        Assert.Contains("[mcp_servers.\"cluewren\"]", added);
+        Assert.Contains($"{header}\ncommand = \"x\"\n", added);
+        Assert.Equal(mine, Connect.CodexConfig(added, null));
+    }
+
+    [Test]
+    public void Cluewrens_table_is_known_by_an_escaped_spelling_of_its_name_too()
+    {
+        const string mine = "[mcp_servers.\"cl\\u0075ewren\"]\ncommand = \"C:/old/cluewren.exe\"\nargs = [\"mcp\"]\n";
+        Assert.Equal(mine.Replace("C:/old", "C:/tools"), Connect.CodexConfig(mine, Command));
+        Assert.ThrowsExactly<Connect.NotCluewrensException>(() => Connect.CodexConfig(mine.Replace("C:/old/cluewren.exe", "node"), Command));
+    }
+
+    [Test]
     public void A_server_set_up_by_a_dotted_key_is_left_to_the_user()
     {
         Assert.ThrowsExactly<FormatException>(() => Connect.CodexConfig("mcp_servers.cluewren.command = \"x\"\n", Command));

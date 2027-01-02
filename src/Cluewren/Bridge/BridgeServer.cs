@@ -9,7 +9,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
 
 namespace Cluewren.Bridge;
@@ -76,9 +75,11 @@ public sealed class BridgeServer : IAsyncDisposable
         WebApplication? app = null;
         try
         {
-            var builder = WebApplication.CreateSlimBuilder();
-            builder.Logging.ClearProviders();
-            builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+            // The other builders read appsettings.json in the agent's working folder and the environment: either could
+            // add an address, change the protocol or refuse 127.0.0.1 as a host.
+            var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
+            builder.Services.AddRoutingCore();
+            builder.WebHost.UseKestrelCore().ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
             app = builder.Build();
             var server = new BridgeServer(secret, scope, resumeWindow ?? TimeSpan.FromSeconds(90), app, requiredHost);
             app.UseWebSockets();

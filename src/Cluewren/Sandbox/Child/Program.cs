@@ -5,15 +5,80 @@ using Cluewren.Kit;
 
 namespace Cluewren.Sandbox.Child;
 
+sealed class Printed(int most)
+{
+    const int Note = 40;
+
+    readonly Lock _lock = new();
+    readonly StringBuilder _start = new(), _end = new();
+    long _dropped;
+
+    int Half => (most - Note) / 2;
+
+    public bool EndsLine
+    {
+        get
+        {
+            lock (_lock)
+                return (_end.Length > 0 ? _end : _start) is var last && (last.Length == 0 || last[^1] == '\n');
+        }
+    }
+
+    public static string Cut(string text, int most)
+    {
+        var printed = new Printed(most);
+        printed.Append(text);
+        return printed.ToString();
+    }
+
+    public void Append(ReadOnlySpan<char> text)
+    {
+        lock (_lock)
+        {
+            var first = Math.Min(Half - _start.Length, text.Length);
+            _start.Append(text[..first]);
+            text = text[first..];
+            if (text.Length > most)
+            {
+                _dropped += _end.Length + text.Length - most;
+                _end.Clear();
+                text = text[^most..];
+            }
+            _end.Append(text);
+            if (_end.Length <= 2 * most)
+                return;
+            _dropped += _end.Length - most;
+            _end.Remove(0, _end.Length - most);
+        }
+    }
+
+    public override string ToString()
+    {
+        lock (_lock)
+        {
+            var length = _start.Length + _dropped + _end.Length;
+            if (length <= most)
+                return $"{_start}{_end}";
+            var (head, tail) = (Half, Half);
+            if (char.IsHighSurrogate(_start[head - 1]))
+                head--;
+            if (char.IsLowSurrogate(_end[_end.Length - tail]))
+                tail--;
+            return $"{_start.ToString(0, head)}\n... ({length - head - tail} characters cut) ...\n"
+                   + _end.ToString(_end.Length - tail, tail);
+        }
+    }
+}
+
 // Whatever harness code prints goes to the probe that is listening, else to stderr: stdout is the protocol.
 sealed class ConsoleRouter(TextWriter fallback) : TextWriter
 {
     readonly Lock _lock = new();
-    StringBuilder? _capture;
+    Printed? _capture;
 
     public override Encoding Encoding => Encoding.UTF8;
 
-    public void Listen(StringBuilder? capture)
+    public void Listen(Printed? capture)
     {
         lock (_lock)
             _capture = capture;
@@ -24,7 +89,7 @@ sealed class ConsoleRouter(TextWriter fallback) : TextWriter
         lock (_lock)
         {
             if (_capture is not null)
-                _capture.Append(value);
+                _capture.Append([value]);
             else
                 fallback.Write(value);
         }

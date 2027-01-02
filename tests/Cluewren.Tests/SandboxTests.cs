@@ -205,6 +205,72 @@ public sealed class SandboxTests : IDisposable
     }
 
     [Test]
+    public async Task A_probe_that_prints_more_than_a_line_holds_gives_both_ends_of_it_and_its_writes()
+    {
+        await using var host = Host();
+        var text = await Probe(host, """
+            await game.Set("Main:/Door", "locked", false, "to get through");
+            Console.Write("first");
+            var line = new string('x', 1000);
+            for (var i = 0; i < 6000; i++)
+                Console.Write(line);
+            "last"
+            """);
+        Assert.Single(host.Writes);
+        var cut = System.Text.RegularExpressions.Regex.Match(text, @"\n\.\.\. \((\d+) characters cut\) \.\.\.\n");
+        Assert.True(cut.Success, text[..Math.Min(text.Length, 300)]);
+        Assert.StartsWith("firstxxx", text);
+        Assert.EndsWith("xxx\nlast", text);
+        Assert.InRange(text.Length, 11_900, 12_000);
+        Assert.Equal(5 + 6_000_000 + 5, text.Length - cut.Length + int.Parse(cut.Groups[1].Value));
+    }
+
+    [Test]
+    public async Task A_probe_that_prints_without_end_is_cut_off_with_what_it_printed_and_its_writes()
+    {
+        await using var host = Host();
+        var text = await Probe(host, """
+            await game.Set("Main:/Door", "locked", false, "to get through");
+            Console.Write("first");
+            while (true)
+                Console.Write("\U0001F600");
+            """, seconds: 3);
+        Assert.Single(host.Writes);
+        Assert.StartsWith("first\U0001F600", text);
+        Assert.DoesNotContainSubstring("\uFFFD", text);
+        Assert.Contains("characters cut) ...", text);
+        Assert.Contains("CUT OFF", text);
+    }
+
+    const string LongWinded = """
+        class LongWinded : Harness
+        {
+            public override string Goal => "talk";
+
+            public override Task<Obs> Observe(Game game) => Task.FromResult(new Obs { ["said"] = new string('f', 600_000) });
+
+            public override List<Option> Options(Obs obs) => [new("wait", "Stand still", (g, o) => Wait(g, 1))];
+
+            public override Status Status(Obs obs) => new Status("done", new string('n', 5_000_000));
+        }
+        """;
+
+    [Test]
+    public async Task A_harness_that_says_more_than_a_line_holds_is_cut_in_a_check_and_in_an_episode()
+    {
+        await using var host = Host(new CannedJev("wait"));
+        await File.WriteAllTextAsync(Path.Combine(_root, "run", "harness.cs"), LongWinded);
+        var checkedText = await host.CheckHarnessAsync(3, restart: false);
+        Assert.Contains("setup() ran.", checkedText);
+        Assert.Contains("characters cut) ...", checkedText);
+        var result = await host.RunHarnessAsync(5);
+        Assert.True(result.Played, result.Text[..Math.Min(result.Text.Length, 300)]);
+        Assert.Equal("done", result.State);
+        Assert.Contains("characters cut) ...", result.Note);
+        Assert.Contains("LastFacts", result.Text);
+    }
+
+    [Test]
     public async Task A_probe_that_will_not_compile_says_where()
     {
         await using var host = Host();
@@ -296,6 +362,36 @@ public sealed class SandboxTests : IDisposable
             Directory.GetFileSystemEntries(run).Select(Path.GetFileName).Order(StringComparer.Ordinal));
         Assert.True(host.DecisionsSpent >= 1);
         Assert.InRange(result.Decisions, 1, jev.Calls);
+        Assert.Equal(result.Decisions, host.MostDecisions);
+    }
+
+    [Test]
+    public async Task The_harness_saved_is_the_one_that_played_whatever_is_written_meanwhile()
+    {
+        var link = new StopOnRequest(_game, "session");
+        await using var host = Host(new CannedJev("walk"), link: link);
+        var harness = Path.Combine(_root, "run", "harness.cs");
+        await File.WriteAllTextAsync(harness, TwoChoices);
+        link.Stopping = () => File.WriteAllText(harness, "class Next : Harness { }");
+        var result = await host.RunHarnessAsync(10);
+        Assert.True(result.Played, result.Text);
+        Assert.Equal(TwoChoices, await File.ReadAllTextAsync(Path.Combine(_root, "run", "harness1.cs")));
+    }
+
+    [Test]
+    [Arguments("harness1.cs")]
+    [Arguments("work/trace1_summary.txt")]
+    public async Task An_episode_whose_files_cannot_be_saved_gives_its_result_and_says_which(string file)
+    {
+        await using var host = Host(new CannedJev("walk"));
+        Directory.CreateDirectory(Path.Combine(_root, "run", file));
+        await File.WriteAllTextAsync(Path.Combine(_root, "run", "harness.cs"), TwoChoices);
+        var result = await host.RunHarnessAsync(10);
+        Assert.True(result.Played, result.Text);
+        Assert.Equal("done", result.State);
+        Assert.Contains("walk", result.Summary);
+        Assert.Contains($"Note: {file} couldn't be saved: ", result.Text);
+        Assert.Equal(file != "harness1.cs", result.Text.Contains("harness saved as harness1.cs", StringComparison.Ordinal));
         Assert.Equal(result.Decisions, host.MostDecisions);
     }
 
@@ -415,6 +511,7 @@ public sealed class SandboxTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(_root, "run", "harness.cs"), TwoChoices);
         var stopped = await host.RunHarnessAsync(10);
         Assert.Equal(("Stopped before it began.", false, 0), (stopped.Text, stopped.Played, host.Episodes));
+        Assert.False(File.Exists(Path.Combine(_root, "run", "harness1.cs")));
     }
 
     [Test]
@@ -802,6 +899,19 @@ public sealed class SandboxTests : IDisposable
         var refused = await Assert.ThrowsExactlyAsync<SandboxException>(() => host.ProbeAsync("Console.WriteLine(\"RAN\");"));
         Assert.Contains("container couldn't be created", refused.Message);
         Assert.False(File.Exists(Path.Combine(run, "sandbox.log")));
+    }
+
+    [Test]
+    public async Task An_episode_whose_child_never_started_is_not_counted()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        await using var host = Host(new CannedJev("walk"));
+        var run = Path.Combine(_root, "run");
+        await File.WriteAllTextAsync(Path.Combine(run, "harness.cs"), TwoChoices);
+        NoContainerGrant(run);
+        await Assert.ThrowsExactlyAsync<SandboxException>(() => host.RunHarnessAsync(10));
+        Assert.Equal(0, host.Episodes);
     }
 
     // Owner Rights takes away the owner's implicit right to change the folder's ACL, which the container's grant needs.

@@ -19,6 +19,8 @@ public sealed record CompileProblem(string File, int Line, string Message)
 
 public sealed record Compiled(string? Assembly, string? Type, string? Method, IReadOnlyList<CompileProblem> Problems)
 {
+    public string? Source { get; init; }
+
     public bool Ok => Problems.Count == 0;
 
     public string ProblemText => string.Join("\n", Problems);
@@ -174,7 +176,7 @@ public sealed class HarnessCompiler(string runFolder)
                 return new Compiled(null, null, null, problems);
             return type is null
                 ? new Compiled(null, null, null, [new CompileProblem("harness.cs", 0, "defines no Harness subclass")])
-                : new Compiled(path, type, null, []);
+                : new Compiled(path, type, null, []) { Source = text };
         });
     }
 

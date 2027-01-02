@@ -20,6 +20,7 @@ public sealed record JevOptions(string ApiKey)
     // By exact id, as upstream: play only changes when this does, and jev-latest moves when TypeSafe ships one.
     public const string DefaultModel = "jev-1.13.0";
 
+    public string? KeyFrom { get; init; }
     public Uri BaseUrl { get; init; } = new("https://api.typesafe.ai");
     public string Model { get; init; } = DefaultModel;
     public TimeSpan AttemptTimeout { get; init; } = TimeSpan.FromSeconds(1);
@@ -56,6 +57,7 @@ public sealed class JevClient : IDecider, IDecisionRelay, IAsyncDisposable
     readonly HttpClient _http;
     readonly CancellationTokenSource _closing = new();
     readonly Task _warm;
+    volatile string? _keyRefused;
     long _lastUsed;
 
     public JevClient(JevOptions options)
@@ -79,6 +81,14 @@ public sealed class JevClient : IDecider, IDecisionRelay, IAsyncDisposable
         _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
         _warm = KeepWarmAsync();
     }
+
+    public string? KeyRefused => _keyRefused;
+
+    string Failure(HttpStatusCode status) => $"HTTP {(int)status}"
+        + (status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
+            ? $": the decision service refused the key{(_options.KeyFrom is { } from ? $" from {from}" : "")}. The user has to "
+                + "correct it there, then start a new run (a new agent session after a change in the environment)"
+            : "");
 
     public async Task<Decision> DecideAsync(DecisionRequest request, CancellationToken ct)
     {
@@ -131,7 +141,7 @@ public sealed class JevClient : IDecider, IDecisionRelay, IAsyncDisposable
                 var answer = await response.Content.ReadAsByteArrayAsync(limit.Token).ConfigureAwait(false);
                 if (response.IsSuccessStatusCode)
                     return (answer, Stopwatch.GetTimestamp() - started);
-                failure = $"HTTP {(int)response.StatusCode}";
+                failure = Failure(response.StatusCode);
                 if (!Retryable(response.StatusCode))
                     throw new DecisionException(failure);
             }
@@ -223,6 +233,9 @@ public sealed class JevClient : IDecider, IDecisionRelay, IAsyncDisposable
                 try
                 {
                     using var response = await _http.GetAsync("/v1/models", limit.Token).ConfigureAwait(false);
+                    // Not 403: a key may be good for decisions and not for this list.
+                    if (response.StatusCode == HttpStatusCode.Unauthorized)
+                        _keyRefused = Failure(response.StatusCode);
                 }
                 catch (Exception e) when (e is HttpRequestException or OperationCanceledException)
                 {

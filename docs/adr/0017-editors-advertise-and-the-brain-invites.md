@@ -32,8 +32,9 @@ is this machine's brain" for every such frame, so "update the plugin" and "anoth
 - If there is no editor of the project, start_run waits up to its 60 s for one to appear, then answers with the reason
   and the editors that are open. Editors of more than one project inside the agent's folder produce an error that
   lists them and asks for `project`. With several editors or built games of one project, the newest compatible advert
-  is chosen. An explicit host choice restricts this to adverts and subsequent hellos of that kind. The choice cannot
-  settle which project to play. If only incompatible plugins advertise that kind, the run asks for matching releases.
+  that is not in a run of another session is chosen. An explicit host choice restricts this to adverts and subsequent
+  hellos of that kind. The choice cannot settle which project to play. If only incompatible plugins advertise that
+  kind, the run asks for matching releases.
 - The brain then binds the run to the chosen folder: the handle and identity taken when the advert was matched become
   the bridge's scope. A hello from any other folder is refused, also one inside the folder the agent works in.
 - It writes %LOCALAPPDATA%\Cluewren\invites\<editor pid>.json, owner-only as brain.json was: url, secret, pid, born
@@ -41,7 +42,8 @@ is this machine's brain" for every such frame, so "update the plugin" and "anoth
   removing a dead brain's, writing and withdrawing happen under a lock file beside the invite, opened without sharing,
   so two brains cannot both take one editor. The brain gives an invite that replaces one still there a modified time in
   a later whole second, so a plugin that reads times in whole seconds tells them apart without reading them. An invite
-  whose brain is alive (same pid and same start time) makes start_run answer that the editor is already in a run.
+  whose brain is alive (same pid and same start time) takes its editor out of the choice; with no other one left,
+  start_run answers that it is already in a run.
 - A plugin reads only invites\<its own pid>.json, checks owner and reparse points as it did for brain.json, ignores an
   invite whose editor_id is not its own, and connects. It has no project filter.
 - The handshake is ADR 0003's and 0015's: the hello's mac over project_dir is checked before anything the peer sent

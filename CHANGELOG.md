@@ -106,6 +106,13 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - Unreal: `UiAct` with `click` and an option the menu does not have is refused, as with `set`. It answered as if it had worked.
 - Unreal: the answer to `find` says when it left out matches because of its limit.
 - Unreal: a true or false value is refused, with the value received, unless it is true/false, yes/no, on/off or 1/0 in any case. Other text, such as "locked", counted as false.
+- A file named `appsettings.json` in the folder the agent works in, and environment variables such as `ASPNETCORE_URLS`, no longer reach the connection to the editor. They could keep every run from starting or make Cluewren listen on another address.
+- `harness1.cs` and the files after it hold the harness that played. If the agent wrote the next one during the episode, that one was saved instead. An episode also keeps its result when this file or its summary cannot be saved, and the answer says which file is missing. The result used to be lost.
+- When the decision service refuses the key (HTTP 401 or 403), the message says so and where the key was read from. `start_run` says it already if the service has answered by then. Quotes around a value in `keys.env` or in the environment variable are taken off.
+- A probe, a check or an episode that prints or reports millions of characters is cut in the middle, and the answer says how many were left out. Past 4 MiB the whole answer was lost, with the list of what the probe had changed in the game.
+- When the editor and a built game of a project are both open and another agent session plays one of them, a run takes the other. If both are taken, the message names each.
+- An episode whose sandbox could not be started is not counted.
+- `cluewren connect codex` reads a table name with escaped characters, such as `[projects."C:\\Games\\Sample"]`. It left such a `config.toml` alone and asked you to add Cluewren by hand.
 
 ## [0.3.4] - 2026-12-31
 
