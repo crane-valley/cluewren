@@ -22,7 +22,7 @@ public abstract class Engine
 
     public abstract Vec ToKit(Vec native);
 
-    public Vec? ToKit(GameValue value) => value.Vector is { } native ? ToKit(native) : null;
+    public virtual Vec? ToKit(GameValue value) => value.Vector is { } native ? ToKit(native) : null;
 
     public abstract Dictionary<string, object?> ToNative(Vec kit);
 
@@ -68,10 +68,16 @@ public sealed class Godot : Engine
 
     public override Vec ToKit(Vec native) => new(-100.0 * native.Z, 100.0 * native.X, 100.0 * native.Y);
 
+    public override Vec? ToKit(GameValue value) => value.Has("x") && value.Has("y") && !value.Has("z")
+        ? new Vec(value["x"].Number ?? 0, 0, -(value["y"].Number ?? 0))
+        : base.ToKit(value);
+
     public override Dictionary<string, object?> ToNative(Vec kit) => new()
     {
         ["x"] = kit.Y / 100.0, ["y"] = kit.Z / 100.0, ["z"] = -kit.X / 100.0,
     };
+
+    internal static Dictionary<string, object?> ToNative2D(Vec kit) => new() { ["x"] = kit.X, ["y"] = -kit.Z };
 
     public override (double Yaw, double Pitch) RotationToKit(GameValue rotation) =>
         (Geom.Wrap(-double.RadiansToDegrees(rotation["y"].Number ?? 0)),

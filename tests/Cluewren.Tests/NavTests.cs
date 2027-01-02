@@ -388,6 +388,37 @@ public class NavTests
         Assert.True(seconds < 4.0);
     }
 
+    static WorldSetup Platform(double half, double yaw) => new()
+    {
+        Yaw = yaw,
+        Pits =
+        [
+            new Box(half, -5000, 5000, 5000), new Box(-5000, -5000, -half, 5000), new Box(-half, half, half, 5000),
+            new Box(-half, -5000, half, -half),
+        ],
+    };
+
+    [Test]
+    [Arguments(400, 0)]
+    [Arguments(400, 180)]
+    [Arguments(220, 90)]
+    [Arguments(100, 0)]
+    public void Keep_away_stays_on_a_platform(double half, double yaw)
+    {
+        foreach (var threat in new[] { new Vec(-150, 0, Z), new Vec(90, 120, Z) })
+        {
+            var world = new World(Platform(half, yaw));
+            var game = world.Game();
+            var (res, _) = world.Run(game, ct => Control.KeepAway(game, threat, timeout: 6, ct: ct), 10);
+            Assert.False(world.Fell, $"threat {threat}: {res?.Why} at {world.Pos}");
+            Assert.False(res!.Ok);
+            if (half > 200)
+                Assert.True(world.Travelled > 50, $"threat {threat}: {world.Travelled}");
+            else
+                Assert.Equal("no way out: drops or walls all round", res.Why);
+        }
+    }
+
     [Test]
     public void Python_random_gives_upstreams_numbers()
     {

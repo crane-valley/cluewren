@@ -24,6 +24,12 @@ public sealed class WolfLink(int wolfHealth = 30, int playerHealth = 100) : Fake
 
     public bool OnCrosshair { get; set; }
 
+    public bool NoCamera { get; set; }
+
+    public bool NoPlayer { get; set; }
+
+    public bool NoTransforms { get; set; }
+
     protected override void Advance()
     {
         var before = GameTime ?? 0;
@@ -52,6 +58,11 @@ public sealed class WolfLink(int wolfHealth = 30, int playerHealth = 100) : Fake
 
     protected override object? Read(string op, JsonElement args)
     {
+        if ((op == "view" && NoCamera) || (op == "pose" && NoPlayer) || (op == "transforms" && NoTransforms))
+            throw new GameException(400, $"no {op} now");
+        if (op == "view" && Flag(args, "sonar"))
+            return D(("body", D(("sonar", D(("ways", args.GetProperty("sonar_turns").EnumerateArray()
+                .Select(turn => D(("turn", turn.GetDouble()), ("clear", Num(args, "sonar_reach")), ("by", "reach"))).ToList()))))));
         if (op == "view")
             return InSight
                 ? D(("visible", new List<object> { D(("name", "Wolf_C_0"), ("distance", Pos.Dist(WolfAt)), ("screen_x", 0.0), ("screen_y", 0.0), ("crosshair_on", OnCrosshair)) }))
@@ -282,6 +293,78 @@ public class TacticsTests
             alive: () => new ValueTask<bool>(_link.Pos.Dist2d(_link.WolfAt) > 550), ct: ct), 10);
         Assert.True(r.Ok, r.ToString());
         Assert.Equal(0, _link.Strikes);
+    }
+
+    [Test]
+    public async Task Shoot_gives_up_as_fast_on_a_flying_target_it_cannot_see()
+    {
+        _link.WolfAt = new Vec(300, 0, 700);
+        var t0 = _game.Clock.Monotonic();
+        var r = await Control.Run(_game, ct => Control.Shoot(_game, Wolf, timeout: 8, ct: ct), 12);
+        Assert.Equal("no line of sight", r.Why);
+        Assert.True(_game.Clock.Monotonic() - t0 < 7, $"{_game.Clock.Monotonic() - t0}");
+    }
+
+    [Test]
+    public async Task Hit_and_run_closes_in_on_a_flying_target()
+    {
+        _link.WolfAt = new Vec(600, 0, 600);
+        var r = await Control.Run(_game, ct => Control.StrikeAndRetreat(_game, Wolf, Key, timeout: 30, ct: ct), 40);
+        Assert.Equal("target down", r.Why);
+    }
+
+    [Test]
+    public async Task A_check_of_the_callers_that_fails_is_its_own_error()
+    {
+        (_link.InSight, _link.OnCrosshair) = (true, true);
+        async ValueTask<bool> Alive() => await _game.Get(Wolf, "Helth") > 0;
+        var error = await Assert.ThrowsExactlyAsync<GameException>(() =>
+            Control.Run(_game, ct => Control.Shoot(_game, Wolf, alive: Alive, ct: ct), 5));
+        Assert.Contains("no property", error.Message);
+    }
+
+    [Test]
+    [Arguments("camera", "can't read: view: no view now")]
+    [Arguments("player", "can't read the player: pose: no pose now")]
+    public async Task Shoot_fails_when_it_cant_read_the_camera_or_the_player(string missing, string why)
+    {
+        (_link.InSight, _link.NoCamera, _link.NoPlayer) = (true, missing == "camera", missing == "player");
+        var r = await Control.Run(_game, ct => Control.Shoot(_game, Wolf, ct: ct), 5);
+        Assert.False(r.Ok);
+        Assert.Equal(why, r.Why);
+    }
+
+    [Test]
+    public async Task A_target_that_was_never_there_is_no_success()
+    {
+        const string typo = "Main:/Level/Wof_C_0";
+        foreach (var r in new[]
+        {
+            await Control.Run(_game, ct => Control.Shoot(_game, typo, ct: ct), 5),
+            await Control.Run(_game, ct => Control.Melee(_game, typo, Key, ct: ct), 5),
+        })
+        {
+            Assert.False(r.Ok);
+            Assert.Equal($"no such actor: {typo}", r.Why);
+        }
+    }
+
+    [Test]
+    public async Task Melee_takes_only_a_missing_target_for_a_gone_one()
+    {
+        _link.NoTransforms = true;
+        var r = await Control.Run(_game, ct => Control.Melee(_game, Wolf, Key, alive: () => new ValueTask<bool>(true), ct: ct), 5);
+        Assert.False(r.Ok);
+        Assert.StartsWith("can't read", r.Why);
+        var (link, game) = Make(new WolfLink(wolfHealth: 10));
+        (link.WolfAt, link.NoTransforms) = (new Vec(100, 0, 100), false);
+        r = await Control.Run(game, ct => Control.Melee(game, Wolf, Key, alive: () =>
+        {
+            link.NoTransforms = link.WolfHealth <= 0;
+            return new ValueTask<bool>(true);
+        }, ct: ct), 5);
+        Assert.True(r.Ok, r.ToString());
+        Assert.Equal("target gone", r.Why);
     }
 
     [Test]

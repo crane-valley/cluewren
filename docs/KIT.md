@@ -65,7 +65,8 @@ Reads (privileged: any object, any property):
   frame. Up to seven reads of different types give a tuple of `Read<T>`; a list of `Func<ValueTask<T>>` gives a `Read<T>[]`.
   A failed read comes back as a `Read<T>` with `.Ok` false and `.Error` set; `.Value`, or using it as a `T`, throws that
   GameException. `await game.Map(items, item => read)`: read for each item, at once. Use these in Observe: every read is
-  a round trip.
+  a round trip. An observation may hold a `Read<T>` as it is: `obs.Bool`, `Num`, `Text` and `Get` give its value or throw
+  its error, and a failed one is traced as `(unreadable: <the error>)`.
 - `game.T`: game time of the latest answer.
 
 `GameValue` is a read value of any JSON shape: `.Number` (double?), `.Text`, `.Truthy`, `.IsNull`, `.Vector`, `["field"]`,
@@ -101,18 +102,21 @@ or switched ends at its next await, then all held input is released.
   out of dead ends, through doorways). Jumps when stuck on something it can't feel; won't walk off a drop deeper than
   `maxDrop` (300). No waypoints needed. A goal higher than a step up (a platform, an upper floor) it reaches by a way
   up it sees (a ramp, stairs: the view's `ways_up`, where the engine's plugin tells them), else it looks round for one:
-  don't write routes of the level's ramps for it. `climb: false`: no ways up. It lets go of forward early by how far
-  the body slides (measured in this game) and returns stopped, about `within` from the target. Fails with "stuck" or
-  "walk timed out" (`.Data`: distance left, the `way` it last planned) when it finds no way: the target likely needs
-  a jump (JumpTo) or isn't reachable. Fails within about 2 s with "the view doesn't turn" when the mouse has no
-  effect (a menu or an interaction holding the mouse): end that first.
+  don't write routes of the level's ramps for it. Standing beneath a goal out of reach (its bottom more than a body's
+  height and 50 above the feet) without a way up, it fails with "below the target" (`.Data`: distance, and `height`, how
+  far the goal is above the player). `climb: false`: no ways up, and standing beneath the goal is "arrived". It lets go
+  of forward early by how far the body slides (measured in this game) and returns stopped, about `within` from the
+  target. Fails with "stuck" or "walk timed out" (`.Data`: distance left, the `way` it last planned) when it finds no way:
+  the target likely needs a jump (JumpTo) or isn't reachable. Fails within about 2 s with "the view doesn't turn" when
+  the mouse has no effect (a menu or an interaction holding the mouse): end that first.
 - `LookAt(game, target, tolerance: null, timeout: 1.5)`: turn the view onto a target: by default until the crosshair
   is well inside an actor's box (2.5 degrees for a point), measuring each turn's effect (third-person cameras too). Pass
   a tolerance only to be looser on purpose (a big enemy). Fails fast when the thing is right below the player or past
   the camera's pitch limit: step back from it.
 - `Track(game, target, seconds)`: keep the view on a moving target (e.g. while holding fire).
 - `FaceAndPress(game, target, key)`, `GoAndPress(game, target, key, within: 150)`: the "use X" macros.
-- `KeepAway(game, threat, distance: 800, timeout: 6)`: move away from a threat along the most open way.
+- `KeepAway(game, threat, distance: 800, timeout: 6)`: move away from a threat along an open way, or the one with the
+  most room, and never over a deep drop. Fails with "no way out" between drops and walls, or where the sonar gives no answer.
 - `await Movement(game)` -> the character's `MovementInfo`: `WalkSpeed`, `JumpZ`, `Gravity`, `HalfHeight`, `Peak` (how
   high a jump lifts the feet), `Step` (the highest step it walks up), `ReachUp` (Peak + Step: about the highest ledge a
   jump gets onto), `ReachUpMax` (ReachUp + 10: a ledge between the two is borderline, reached by perching on the edge: try
@@ -224,7 +228,8 @@ Option:
 - `Interruptible`: whether a different pick may stop it midway (false for things that must finish, e.g. a jump).
 - `Urgent`: switch to it without the margin when Jev picks it (e.g. defending when hit).
 - `Effect`: `(before, after) => true/false/null`: did it work (null: can't tell).
-- `MaxSeconds`: the runtime stops it after this long (it then counts as failed).
+- `MaxSeconds`: the runtime stops it after this long. `Effect` then tells whether it worked; without one, or when it
+  can't tell, it counts as failed.
 
 Status: state is "running", "done" (the goal is reached / the question is settled), or "failed" (it can't be reached any
 more, e.g. the player died in a run that must not die). note: why, in words. evidence: values that support it (for
@@ -249,8 +254,12 @@ Harness:
   work; inputs and the game clock don't) and runs again just before the first option's first step: a Setup that must press
   inputs or wait for the game then calls `await game.Pause(false)` first.
 - `Observe`: read the game: return the observation. Every tick, so keep it to a few reads; use `game.Batch` to read many
-  things in one frame. Keys starting with "_" are kept from Jev (paths, raw vectors).
-- `Facts`: what Jev is told about the situation (default: obs without "_" keys).
+  things in one frame. Keys starting with "_" are kept from Jev (paths, raw vectors). When it throws because there is no
+  player, the episode waits 5 s of game time for one (15 s where the game stands still) and then ends with "the player is
+  gone". In a game that takes longer to bring the player back, return without the player's reads while `await game.Pawn()`
+  is empty.
+- `Facts`: what Jev is told about the situation (default: obs without "_" keys). A value that can't be written is told as
+  `(unwritable: <the error>)`.
 - `Options`: the legal options now.
 - `Questions`: extra questions for Jev, asked with each decision: id to `YesNo`, `Score` or `Choice`; their answers go to
   OnAnswers (e.g. a YesNo "is the player in danger" that code uses to gate options).

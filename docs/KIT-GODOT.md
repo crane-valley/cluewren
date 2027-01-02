@@ -23,7 +23,9 @@ project's files with your own tools. Values are
 Godot's own: metres, x right, y up, -z forward, vectors `{"x","y","z"}`, a node as its path, a resource as its `res://`
 path, an enum as its name, a `rotation` in radians. Turn a position or velocity into the kit's frame with
 `game.ToKit(value)` (and back with `game.ToNative(vec)`) before mixing it with `game.Loc`, `game.Pose` or `game.View`,
-which are already in the kit's frame.
+which are already in the kit's frame. In a 2D game a value with x and y becomes kit `(x, 0, -y)`, and `ToNative` gives
+`{"x","y"}` back. The kit learns that the game is 2D when it first reads the player: call `await game.Pawn()` before the
+first `ToNative`.
 
 The player. The physics body the current camera hangs from, else the first node in group `player`. `await game.Pawn()` is
 its path. `(await game.Pose()).At` is the middle of its body (its collision shape's centre), the feet `HalfHeight` below.
@@ -52,7 +54,7 @@ position, crosshair, look: meshes, lights, animation, 3D texts), the camera (hor
 falling, standing_on, touching, floor slope), with `game.View(new { sonar = true })` for the sonar ways. It has no
 `held`, `openings`, `ways_up`, slope ends, lanes, `under`, `overhead`, highlights or effects (its `omitted` lists them):
 use the project's files and `game.Locs` or `game.Bounds`. Without `ways_up`, `WalkTo` finds no way up to a raised goal by
-itself: walk it to the foot and the top of the ramp or stairs.
+itself and fails with "below the target" beneath it: walk it to the foot and the top of the ramp or stairs.
 
 UI. `game.Screen()` keys are `<UI>.<Node name>`, `<UI>` being the CanvasLayer or the scene the control belongs to
 (`HUD.ScoreLabel`). `game.Ui()` lists Buttons, CheckBoxes, OptionButtons, Sliders, SpinBoxes, LineEdits and TextEdits; `game.UiAct`

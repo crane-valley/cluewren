@@ -76,6 +76,8 @@ public sealed partial class Runtime
     public const double MinAskGap = 0.08;
     public const double DecisionTimeout = 1.5;
     public const int MaxConsecutiveErrors = 25;
+    public const double MissingPlayerSeconds = 5.0;
+    public const double MissingPlayerHeldSeconds = 15.0;
     public const double ObsTraceEvery = 1.0;
     public const int StepSamples = 4000;
     public const double SlowWaits = 3.0;
@@ -377,10 +379,8 @@ public sealed partial class Runtime
         return reports;
     }
 
-    public async ValueTask StopRunning(string why)
+    async ValueTask Halt(Running r)
     {
-        if (_running is not { } r)
-            return;
         try
         {
             if (!await r.Stepper.Stop().ConfigureAwait(false))
@@ -394,6 +394,13 @@ public sealed partial class Runtime
         }
         _game.ReleaseAll();
         _running = null;
+    }
+
+    public async ValueTask StopRunning(string why)
+    {
+        if (_running is not { } r)
+            return;
+        await Halt(r).ConfigureAwait(false);
         Stats(r.Option.Name).Add("interrupted");
         Tried(r.Option.Name).Add("interrupted");
         var seconds = _game.Played - r.T0;
@@ -446,8 +453,9 @@ public sealed partial class Runtime
     {
         if (_game.Played - r.T0 > r.Option.MaxSeconds)
         {
-            await StopRunning($"took longer than {Fmt.F(r.Option.MaxSeconds, 0)}s").ConfigureAwait(false);
+            await Halt(r).ConfigureAwait(false);
             Stats(r.Option.Name).Add("timed_out");
+            Ended(r, false, $"took longer than {Fmt.F(r.Option.MaxSeconds, 0)}s", null);
             return;
         }
         await r.Stepper.Step();
@@ -475,8 +483,11 @@ public sealed partial class Runtime
         }
         _running = null;
         _game.ReleaseAll();
-        _ending.Add(new Ending(r.Option, r.Before, r.T0, ok, why, data, _game.Clock.Monotonic(), _game.T, _game.Played));
+        Ended(r, ok, why, data);
     }
+
+    void Ended(Running r, bool ok, string why, Dictionary<string, object?>? data) =>
+        _ending.Add(new Ending(r.Option, r.Before, r.T0, ok, why, data, _game.Clock.Monotonic(), _game.T, _game.Played));
 
     void SettleEndings(Obs? obs, double? begun = null)
     {
@@ -774,6 +785,11 @@ public sealed partial class Runtime
             _trace.Log("continued", F(("t", g.T), ("progress", _progress)));
         }
         _plan = h.Plan?.ToList() ?? [];
+        if (SameName(_plan) is { } same)
+        {
+            Error("plan", new ArgumentException(same));
+            return await Finish(same, null, null, allocatedBefore).ConfigureAwait(false);
+        }
         if (_plan.Count > 0)
         {
             var names = _plan.Select(s => s.Name).ToHashSet();
@@ -791,6 +807,7 @@ public sealed partial class Runtime
         double? firstObs = null;
         var tick = 1.0 / Math.Max(1.0, h.TickHz);
         var consecutive = 0;
+        (double Played, double Wall)? missingSince = null;
         var lastObsTrace = -1e9;
         Obs? obs = null;
         List<Option> opts = [];
@@ -827,22 +844,27 @@ public sealed partial class Runtime
                             break;
                         }
                         var e = _seen.Exception?.InnerException ?? new OperationCanceledException();
-                        consecutive++;
                         Error("observe/status/options", e);
                         _seen = null;
+                        var missing = false;
                         try
                         {
-                            if (!(await g.Context(fresh: true, ct).ConfigureAwait(false))["character"].Truthy)
-                            {
-                                status = new Status(Status.Failed, "the player is gone (died or despawned)");
-                                reason = "the player is gone";
-                                break;
-                            }
+                            missing = !(await g.Context(fresh: true, ct).ConfigureAwait(false))["character"].Truthy;
+                            missingSince = missing ? missingSince ?? (g.Played, clock.Monotonic()) : null;
                         }
                         catch (Exception other) when (other is not OperationCanceledException)
                         {
                         }
-                        if (consecutive >= MaxConsecutiveErrors)
+                        if (missing && missingSince is { } since && (g.Played - since.Played >= MissingPlayerSeconds
+                            || clock.Monotonic() - since.Wall >= MissingPlayerHeldSeconds))
+                        {
+                            status = new Status(Status.Failed, "the player is gone (died or despawned) and did not come back in "
+                                + "time. If the game brings the player back later, let Observe return without the player's "
+                                + "reads while game.Pawn() is empty");
+                            reason = "the player is gone";
+                            break;
+                        }
+                        if (!missing && ++consecutive >= MaxConsecutiveErrors)
                         {
                             reason = $"observe kept failing: {e.GetType().Name}: {e.Message}";
                             break;
@@ -852,7 +874,7 @@ public sealed partial class Runtime
                     }
                     var looked = _seen.Result;
                     (obs, status, opts) = (looked.Obs, looked.Status, looked.Options);
-                    consecutive = 0;
+                    (consecutive, missingSince) = (0, null);
                     SettleEndings(obs, looked.Begun);
                     _seen = null;
                     if (_progressT is null)
@@ -1139,7 +1161,7 @@ public sealed partial class Runtime
         JsonElement? facts = null;
         if (lastFacts is not null)
         {
-            using var document = JsonDocument.Parse(Jsonable.Encode(lastFacts));
+            using var document = JsonDocument.Parse(Jsonable.EncodeSafe(lastFacts));
             facts = document.RootElement.Clone();
         }
         var progress = new Progress
@@ -1178,7 +1200,14 @@ public sealed partial class Runtime
             })),
             ("ticks", new Dictionary<string, object?> { ["asked_hz"] = _h.TickHz, ["ran_hz"] = result.Ticks.RanHz }),
             ("writes", result.Writes), ("last_facts", lastFacts), ("progress", progress)));
-        await _trace.CloseAsync().ConfigureAwait(false);
+        try
+        {
+            await _trace.CloseAsync().ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            result.Errors[$"trace: {e.GetType().Name}: {Fmt.Cut(e.Message, 120)}"] = 1;
+        }
         _game.Log = _logBefore;
         return result;
     }
@@ -1198,6 +1227,11 @@ public sealed partial class Runtime
             _ => null,
         };
     }
+
+    static string? SameName(List<Step> plan) =>
+        plan.GroupBy(step => step.Name).FirstOrDefault(steps => steps.Count() > 1) is { } same
+            ? $"{same.Count()} plan steps are named {same.Key}: give each its own name"
+            : null;
 
     public static Step? PlanAdvance(IReadOnlyList<Step> plan, Obs obs, Dictionary<string, double?> done, double t,
         Action<Step, Exception>? onError = null)

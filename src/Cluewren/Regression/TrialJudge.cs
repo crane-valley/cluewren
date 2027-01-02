@@ -47,10 +47,12 @@ public sealed class TrialJudge
     public ApplyInput Begin(TestInput input)
     {
         Require(Phase == TestPhase.Playing && _pinned == null && _applying == null && !Waiting, Reason.ForbiddenOperation);
-        Require(_scene.ChecksTargets, Reason.ForbiddenOperation);
+        Require(_scene.ChecksTargets, Reason.ForbiddenOperation,
+            $"Item '{Current.Id}' offers an input, and its scene has no target checks: it can only be observed.");
         Definitions.Input(input);
         if (input.InteractionKey is { } key)
-            Require(Current.InteractionKey == key && !_applied.ContainsKey(key));
+            Require(Current.InteractionKey == key && !_applied.ContainsKey(key), Reason.InvalidResult,
+                $"An input for item '{Current.Id}' takes the interaction key {Current.InteractionKey ?? "none"}, and each key once.");
         return _applying = new(_id, checked((_last?.OperationId ?? 0) + 1), NextFrame, input);
     }
 

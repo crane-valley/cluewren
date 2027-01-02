@@ -90,6 +90,11 @@ public sealed partial class Runtime
         }
         text.Add("setup() ran.");
         plan = harness.Plan?.ToList() ?? [];
+        if (SameName(plan) is { } same)
+        {
+            text.Add($"THE EPISODE WOULD NOT START: {same}");
+            return;
+        }
         Obs obs;
         Status status;
         List<Option> opts;

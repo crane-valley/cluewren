@@ -23,9 +23,12 @@ public class Obs : Dictionary<string, object?>
 {
     internal double Begun { get; set; }
 
-    public T? Get<T>(string key) => TryGetValue(key, out var value) && value is T typed ? typed : default;
+    public T? Get<T>(string key) => TryGetValue(key, out var value) && (value is T ? value : Plain(value)) is T typed
+        ? typed : default;
 
-    public bool Bool(string key) => TryGetValue(key, out var value) && value switch
+    static object? Plain(object? value) => value is IRead read ? read.Value : value;
+
+    public bool Bool(string key) => TryGetValue(key, out var value) && Plain(value) switch
     {
         null => false,
         bool flag => flag,
@@ -38,7 +41,7 @@ public class Obs : Dictionary<string, object?>
         _ => true,
     };
 
-    public double Num(string key) => TryGetValue(key, out var value) ? value switch
+    public double Num(string key) => TryGetValue(key, out var value) ? Plain(value) switch
     {
         double number => number,
         int number => number,
@@ -48,11 +51,11 @@ public class Obs : Dictionary<string, object?>
         _ => 0,
     } : 0;
 
-    public string? Text(string key) => TryGetValue(key, out var value) ? value switch
+    public string? Text(string key) => TryGetValue(key, out var value) ? Plain(value) switch
     {
         string text => text,
         GameValue game => game.Text,
-        _ => value?.ToString(),
+        var other => other?.ToString(),
     } : null;
 }
 

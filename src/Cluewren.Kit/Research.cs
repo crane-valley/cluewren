@@ -65,11 +65,17 @@ public static partial class Research
     public static async ValueTask<List<Foe>> Foes(Game game, string cls, string health = "Health", CancellationToken ct = default)
     {
         var actors = await game.Actors(cls, ct);
-        var healths = await game.Map(actors, actor => game.Num(actor, health, ct));
+        var healths = await game.Map(actors, actor => game.Get(actor, health, ct));
+        if (actors.Count > 0 && !healths.Any(read => read.Ok && read.Value.IsNumber))
+        {
+            var usual = await HealthProp(game, actors[0], null, ct);
+            throw new GameException(400, $"foes: none of the {actors.Count} {cls} has a number in \"{health}\": name the "
+                                         + $"property that holds it with health:{(usual is null ? "" : $" (\"{usual}\" holds one)")}");
+        }
         var living = new Dictionary<string, double>();
         for (var i = 0; i < actors.Count; i++)
-            if (healths[i].Ok && healths[i].Value > 0)
-                living[actors[i]] = healths[i].Value;
+            if (healths[i].Ok && healths[i].Value.Number is > 0 and var hp)
+                living[actors[i]] = hp;
         if (living.Count == 0)
             return [];
         var pose = await game.Pose(ct);
@@ -139,6 +145,8 @@ public static partial class Research
                 (point, yaw) = await Landing(game, actor, near, distance, ct);
             else
                 point = to.Point ?? default;
+            if (game.Engine is Godot)
+                await game.Context(ct: ct);
             if (game.Engine is Unreal)
                 await TeleportActor(game, actor, point, yaw, why, ct);
             else
@@ -344,7 +352,7 @@ public static partial class Research
 
             async Task<Result> Trial(CancellationToken c)
             {
-                var walked = await Control.WalkTo(game, target, within: within, timeout: WalkTimeout, ct: c);
+                var walked = await Control.Approach(game, target, within, WalkTimeout, c);
                 walkedWhy = walked.Why;
                 aim = await Control.LookAt(game, target, timeout: 1.5, ct: c);
                 stance = await Stance(game, pawn, target, c);
@@ -363,7 +371,7 @@ public static partial class Research
                     {
                         stepped = true;
                         var paused = clock.Monotonic();
-                        await Control.WalkTo(game, target, within: 0.6 * within, timeout: Math.Min(5.0, WalkTimeout), ct: c);
+                        await Control.Approach(game, target, 0.6 * within, Math.Min(5.0, WalkTimeout), c);
                         await Control.LookAt(game, target, timeout: 1.5, ct: c);
                         closer = await Stance(game, pawn, target, c);
                         end += clock.Monotonic() - paused;

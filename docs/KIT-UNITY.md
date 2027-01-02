@@ -74,7 +74,7 @@ screen position, crosshair, `look.parts` mesh names, texts, animation clip) and 
 falling, standing_on, touching), with world-aligned boxes, and `game.View(new { sonar = true })` (`Sonar`, which `WalkTo`
 steers by) feels each way with the player's own capsule (a step above the floor) and rays down for drops: `by` wall,
 drop, steep or reach. It has no `held`, `openings`, `ways_up`, `point_blank` or `lane` (listed in its `omitted`), so `WalkTo`
-finds no way up to a raised goal by itself: walk it to the ramp's or stairs' foot and top first (from the export,
-`game.Locs`). `WalkTo` finds its way round obstacles on the map it feels out with the sonar. `watch` sees objects move, turn
-and change size, not meshes appearing or effects. Detectors: errors and exceptions in the log, NaN transforms, falling out
-of the level, long falls, hitches, on-screen counts above their maximum.
+finds no way up to a raised goal by itself and fails with "below the target" beneath it: walk it to the ramp's or stairs'
+foot and top first (from the export, `game.Locs`). `WalkTo` finds its way round obstacles on the map it feels out with the
+sonar. `watch` sees objects move, turn and change size, not meshes appearing or effects. Detectors: errors and exceptions
+in the log, NaN transforms, falling out of the level, long falls, hitches, on-screen counts above their maximum.
