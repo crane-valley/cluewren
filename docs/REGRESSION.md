@@ -4,7 +4,7 @@ Use `cluewren test` when a change must preserve a specific outcome in a scene. E
 
 This is a preview for Windows 11 x64 and Unity 6. Use the CLI and the Unity package of the same release. Use a trusted, disposable copy of the game on a dedicated standard Windows account. Run Unity and the CLI as the same user without elevation. The harness runs inside an AppContainer. Unity and the game's editor code run with your permissions. Keep cloud sync, persistence, purchases, analytics and third-party writes disabled from startup.
 
-This page describes the source in this revision of the repository. If you use the 0.3.4 download, read [the 0.3.4 version of this page](https://github.com/crane-valley/cluewren/blob/v0.3.4/docs/REGRESSION.md), which covers the options that release accepts.
+This page describes the source in this revision of the repository. If you use the 0.4.0 download, read [the 0.4.0 version of this page](https://github.com/crane-valley/cluewren/blob/v0.4.0/docs/REGRESSION.md), which covers the options that release accepts.
 
 ## Try the chest and exit
 
@@ -108,7 +108,7 @@ Use UTF-8 without a byte order mark, at most 1 MiB per file and 16 MiB total. Pr
 ```json
 {
   "schemaVersion": 1,
-  "kitVersion": "0.3.4",
+  "kitVersion": "0.4.0",
   "profile": "stateless",
   "cases": [
     {
@@ -247,7 +247,7 @@ $job = Join-Path 'D:\Jobs' ([guid]::NewGuid().ToString('N'))
 & "$install\worker\test-regression.ps1" -Project $game -Results $job -Unity $unity -Cli "$install\cluewren.exe" -Case @('local-copy', 'chest-exit') -Repeat 2
 ```
 
-Use `worker\compare-regression-check.ps1` from the same ZIP for the comparison. With the 0.3.4 download, use the scripts from the 0.3.4 tag.
+Use `worker\compare-regression-check.ps1` from the same ZIP for the comparison.
 
 Use a prepared project with `Assets`, `ProjectSettings/ProjectVersion.txt` and `Packages/manifest.json`. The script checks the editor version, project paths and case selection before starting Unity in windowed mode.
 

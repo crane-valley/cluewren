@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "kitVersion": "0.3.4",
+  "kitVersion": "0.4.0",
   "profile": "stateless",
   "cases": [
     {
