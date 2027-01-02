@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -140,6 +141,42 @@ public sealed class BridgeServerTests : IDisposable
     {
         await using var server = await StartAsync();
         Assert.True(IPAddress.IsLoopback(IPAddress.Parse(new Uri(server.Url).Host)));
+    }
+
+    [Test, NotInParallel]
+    [Arguments(true, "Kestrel:Endpoints:Other:Url=http://127.0.0.1:{taken}")]
+    [Arguments(false, "Kestrel:Endpoints:Other:Url=http://127.0.0.1:{taken}")]
+    [Arguments(true, "Kestrel:EndpointDefaults:Protocols=Http2")]
+    [Arguments(false, "Kestrel:EndpointDefaults:Protocols=Http2")]
+    [Arguments(true, "AllowedHosts=example.com")]
+    [Arguments(false, "AllowedHosts=example.com")]
+    [Arguments(false, "ASPNETCORE_URLS=http://127.0.0.1:{taken} ASPNETCORE_PREFERHOSTINGURLS=true")]
+    public async Task Settings_of_the_working_folder_and_the_environment_do_not_reach_the_bridge(bool file, string given)
+    {
+        using var taken = new TcpListener(IPAddress.Loopback, 0);
+        taken.Start();
+        var settings = given.Replace("{taken}", ((IPEndPoint)taken.LocalEndpoint).Port.ToString()).Split(' ')
+            .Select(setting => setting.Split('=')).ToDictionary(pair => pair[0], pair => pair[1]);
+        var before = Environment.CurrentDirectory;
+        try
+        {
+            if (file)
+                await File.WriteAllTextAsync(Path.Combine(_project, "appsettings.json"), JsonSerializer.Serialize(settings));
+            else
+                foreach (var (name, value) in settings)
+                    Environment.SetEnvironmentVariable(name.Replace(":", "__"), value);
+            Environment.CurrentDirectory = _project;
+            await using var server = await StartAsync();
+            await using var plugin = await FakePlugin.ConnectAsync(server.Url, Secret, _project);
+            using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            Assert.Null((await server.NextLinkAsync(wait.Token)).Closed);
+        }
+        finally
+        {
+            Environment.CurrentDirectory = before;
+            foreach (var name in settings.Keys)
+                Environment.SetEnvironmentVariable(name.Replace(":", "__"), null);
+        }
     }
 
     [Test]

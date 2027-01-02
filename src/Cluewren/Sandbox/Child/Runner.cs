@@ -1,6 +1,5 @@
 using System.Reflection;
 using System.Runtime.Loader;
-using System.Text;
 using System.Text.Json;
 using Cluewren.Kit;
 
@@ -10,6 +9,9 @@ namespace Cluewren.Sandbox.Child;
 sealed class Runner
 {
     const int MinDecisions = 3;
+    // The brain ends a child whose line passes 4 MiB, and a character can take six bytes there.
+    const int MaxText = 50_000;
+    const int MaxFacts = 100_000;
 
     static readonly JsonSerializerOptions Snake = new()
     {
@@ -78,6 +80,10 @@ sealed class Runner
                 "start_map" => StartMap(args),
                 _ => throw new InvalidOperationException($"unknown call {method}"),
             };
+            if (value is Dictionary<string, object?> reply)
+                foreach (var (name, part) in reply.ToList())
+                    if (part is string { Length: > MaxText } text)
+                        reply[name] = Printed.Cut(text, MaxText);
             if (method is not ("ping" or "start_map"))
             {
                 try
@@ -140,7 +146,7 @@ sealed class Runner
     {
         var seconds = args.GetProperty("seconds").GetDouble();
         var keepRunning = args.TryGetProperty("keep_running", out var keep) && keep.GetBoolean();
-        var capture = new StringBuilder();
+        var capture = new Printed(args.GetProperty("max_output").GetInt32());
         _console.Listen(capture);
         var written = _game.Writes.Count;
         object? value = null;
@@ -174,8 +180,7 @@ sealed class Runner
             }
             catch (Exception e)
             {
-                capture.Append((e is TargetInvocationException { InnerException: { } inner } ? inner : e).ToString());
-                capture.Append('\n');
+                capture.Append($"{(e is TargetInvocationException { InnerException: { } inner } ? inner : e)}\n");
             }
         });
         const string stopped = "\nTHE PROBE WAS STOPPED HERE: the keys were let go and the game paused; what it printed "
@@ -209,13 +214,12 @@ sealed class Runner
             }
         }
         Mark(written, "probe");
-        var output = capture.ToString();
         if (value is not null)
-            output += (output.Length == 0 || output.EndsWith('\n') ? "" : "\n")
-                      + (value is string text ? text : Fmt.Cut(Fmt.Json(value), 8000));
+            capture.Append((capture.EndsLine ? "" : "\n") + (value is string text ? text : Fmt.Cut(Fmt.Json(value), 8000)));
+        capture.Append(late);
         return new Dictionary<string, object?>
         {
-            ["text"] = output + late, ["writes"] = _game.Writes.Skip(written).ToList(), ["cut_off"] = late.Length > 0,
+            ["text"] = capture.ToString(), ["writes"] = _game.Writes.Skip(written).ToList(), ["cut_off"] = late.Length > 0,
         };
     }
 
@@ -338,8 +342,21 @@ sealed class Runner
             _link.Status("Looking at the results");
         }
         var summary = Runtime.Summarize(trace, errorLog: true);
-        await File.WriteAllTextAsync(Path.Combine(_workFolder, $"trace{n}_summary.txt"), summary).ConfigureAwait(false);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(_workFolder, $"trace{n}_summary.txt"), summary).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            note += $"Note: work/trace{n}_summary.txt couldn't be saved: {e.Message}\n";
+        }
         result.Progress.Episode = n;
+        if (result.Progress.LastFacts?.GetRawText().Length > MaxFacts)
+        {
+            result.Progress.LastFacts = null;
+            note += $"Note: the facts at the end are more than {MaxFacts} characters and aren't kept: an episode that goes on from "
+                    + "here gets no LastFacts.\n";
+        }
         mostDecisions = Math.Max(mostDecisions, result.Decisions);
         try
         {

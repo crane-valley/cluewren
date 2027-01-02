@@ -167,6 +167,31 @@ public sealed class HarnessHost : IAsyncDisposable
         text.Length <= length ? text
             : text[..(length / 2)] + $"\n... ({text.Length - length} characters cut) ...\n" + text[^(length / 2)..];
 
+    static string? Save(string path, string source)
+    {
+        try
+        {
+            File.WriteAllText(path, source);
+            return null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Delete(path);
+            return $"Note: {Path.GetFileName(path)} couldn't be saved: {e.Message}\n";
+        }
+    }
+
+    static void Delete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
     void Keep(JsonElement value)
     {
         if (!value.TryGetProperty("writes", out var writes))
@@ -202,7 +227,7 @@ public sealed class HarnessHost : IAsyncDisposable
             var args = new Dictionary<string, object?>
             {
                 ["assembly"] = compiled.Assembly, ["type"] = compiled.Type, ["method"] = compiled.Method, ["seconds"] = limit,
-                ["keep_running"] = keepRunning,
+                ["keep_running"] = keepRunning, ["max_output"] = MaxOutput,
             };
             if (code.Contains("CheckHarness", StringComparison.Ordinal))
             {
@@ -299,8 +324,6 @@ public sealed class HarnessHost : IAsyncDisposable
             seconds = Math.Clamp(asked, MinEpisode, MaxEpisode);
             var length = seconds == asked ? ""
                 : LengthNote(seconds, asked, string.Create(CultureInfo.InvariantCulture, $"an episode is {MinEpisode} to {MaxEpisode} s"));
-            var n = ++_episodes;
-            _played++;
             if (!restart)
             {
                 foreach (var write in Writes.Skip(_writesAfterPlay))
@@ -314,7 +337,10 @@ public sealed class HarnessHost : IAsyncDisposable
                 progress = saved.RootElement.Clone();
             }
             var session = await StartChild(ct).ConfigureAwait(false);
+            var n = ++_episodes;
+            _played++;
             session.Episode = n;
+            string? copy = null;
             var stopAsked = Running(session);
             var numberTakenBack = false;
             using var stop = ct.Register(() => session.StopWithin(StopGrace));
@@ -327,6 +353,8 @@ public sealed class HarnessHost : IAsyncDisposable
                     numberTakenBack = true;
                     return NoEpisode(StoppedEarly);
                 }
+                copy = Path.Combine(_runFolder, $"harness{n}.cs");
+                var unsaved = Save(copy, compiled.Source!);
                 // Play that goes on from where it is begins here, before any harness code runs; one that starts the level
                 // over begins when the session sees the restart answered.
                 if (!restart)
@@ -349,7 +377,6 @@ public sealed class HarnessHost : IAsyncDisposable
                     }
                     return NoEpisode(note + session.RefusedInputs);
                 }
-                File.Copy(_harness, Path.Combine(_runFolder, $"harness{n}.cs"), overwrite: true);
                 // The report's gate rests on this number, so it is no more than the decisions this process saw answered.
                 var decisions = Math.Min(value.GetProperty("decisions").GetInt32(), session.DecisionsServed);
                 _mostDecisions = Math.Max(_mostDecisions, decisions);
@@ -359,7 +386,8 @@ public sealed class HarnessHost : IAsyncDisposable
                 var summary = value.GetProperty("summary").GetString() ?? "";
                 var state = value.GetProperty("state").GetString();
                 return new HarnessResult(
-                    WithNote(note + length + $"Episode {n} (work/trace{n}.jsonl; harness saved as harness{n}.cs)\n"
+                    WithNote(note + unsaved + length
+                        + $"Episode {n} (work/trace{n}.jsonl{(unsaved is null ? $"; harness saved as harness{n}.cs" : "")})\n"
                         + Cut(summary, MaxSummary) + session.RefusedInputs),
                     true, n, value.GetProperty("reason").GetString(), state, value.GetProperty("note").GetString(),
                     decisions, summary, Sandbox, [], value.GetProperty("stats"));
@@ -376,7 +404,11 @@ public sealed class HarnessHost : IAsyncDisposable
                 await Abandon(session).ConfigureAwait(false);
                 // After the session is gone: nothing it still had under way can mark this number again.
                 if (numberTakenBack)
+                {
                     _options.Recorder?.Forget(n);
+                    if (copy is not null)
+                        Delete(copy);
+                }
             }
         }
         finally

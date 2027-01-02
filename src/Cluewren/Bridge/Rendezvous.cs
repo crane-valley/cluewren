@@ -309,12 +309,19 @@ public static class Rendezvous
                     + $"protocol {old.ProtocolMin}-{old.ProtocolMax} and this cluewren speaks {protocol}: tell the user to install the "
                     + "plugin and the cluewren command of the same release", true), "incompatible");
             }
-            var chosen = speaking.OrderByDescending(m => m.Editor.Written).First();
-            if (ReadInvite(InvitePath(folder, chosen.Editor.Pid)) is { } held && held.Pid != Environment.ProcessId && Alive(held))
-                return (new Choice(null, $"The editor of {chosen.Editor.ProjectDir} is already in a run of another agent session "
-                    + $"(cluewren process {held.Pid})", true), "busy");
-            kept = chosen;
-            return (new Choice(chosen, null, true), "advertised");
+            var busy = new List<string>();
+            foreach (var match in speaking.OrderByDescending(m => m.Editor.Written))
+            {
+                if (ReadInvite(InvitePath(folder, match.Editor.Pid)) is { } held && held.Pid != Environment.ProcessId && Alive(held))
+                {
+                    busy.Add($"The {match.Editor.Kind} of {match.Editor.ProjectDir} is already in a run of another agent session "
+                        + $"(cluewren process {held.Pid})");
+                    continue;
+                }
+                kept = match;
+                return (new Choice(match, null, true), "advertised");
+            }
+            return (new Choice(null, string.Join(". ", busy), true), "busy");
         }
         finally
         {

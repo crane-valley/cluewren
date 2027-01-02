@@ -110,7 +110,7 @@ This section describes the source in this revision of the repository. If you use
 
 ### Choose the editor or a built game
 
-If you have both open for the same project, Cluewren takes the one that announced itself last. To play only the built game, ask your agent to set `host` to `game` in `start_run`, or pass `--host game` to `cluewren run`. Use `editor` for the editor. Cluewren waits for the kind you select and never falls back to the other one.
+If you have both open for the same project, Cluewren takes the one that announced itself last, or the other one if that is in a run of another agent session. To play only the built game, ask your agent to set `host` to `game` in `start_run`, or pass `--host game` to `cluewren run`. Use `editor` for the editor. Cluewren waits for the kind you select and never falls back to the other one.
 
 If more than one project matches, select the project too. Set `project` in `start_run` or pass `--project` with the full path to its folder.
 

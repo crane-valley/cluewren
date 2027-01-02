@@ -426,6 +426,30 @@ public sealed class RendezvousTests : IDisposable
     }
 
     [Test]
+    public void Of_an_editor_and_a_game_of_one_project_the_free_one_is_chosen_and_only_both_busy_is_a_refusal()
+    {
+        var foo = Project("Foo");
+        var brain = Other();
+        var now = DateTime.UtcNow;
+        EditorAdvert[] open =
+        [
+            Editor(4, foo) with { Host = "editor", Written = now.AddSeconds(-30) },
+            Editor(8, foo) with { Host = EditorAdvert.GameHost, Written = now },
+        ];
+        Rendezvous.WriteInvite(_folder, 8, By(brain.Pid));
+        using var scope = ProjectScope.Related(foo);
+        var free = Rendezvous.Choose(scope, open, _folder, Protocol);
+        using var folder = free.Chosen?.Folder;
+        Assert.Equal((4, null), (free.Chosen?.Editor.Pid, free.Problem));
+
+        Rendezvous.WriteInvite(_folder, 4, By(brain.Pid));
+        Assert.Equal(new Rendezvous.Choice(null,
+                $"The game of {foo} is already in a run of another agent session (cluewren process {brain.Pid}). "
+                + $"The editor of {foo} is already in a run of another agent session (cluewren process {brain.Pid})", true),
+            Rendezvous.Choose(scope, open, _folder, Protocol));
+    }
+
+    [Test]
     public void This_brains_own_invite_does_not_make_the_editor_busy()
     {
         var foo = Project("Foo");

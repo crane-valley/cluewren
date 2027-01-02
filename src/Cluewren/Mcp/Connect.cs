@@ -209,11 +209,9 @@ public sealed partial class Connect(Action<string> say, Func<string[], (int? Cod
                 return null;
             if (line[at] is '"' or '\'')
             {
-                var end = line.IndexOf(line[at], at + 1);
-                if (end < 0 || line[at] == '"' && line.AsSpan(at, end - at).Contains('\\'))
+                if (BasicOrLiteral(line, ref at) is not { } quoted)
                     return null;
-                parts.Add(line[(at + 1)..end]);
-                at = end + 1;
+                parts.Add(quoted);
             }
             else
             {

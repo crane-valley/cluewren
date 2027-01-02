@@ -79,8 +79,6 @@ public static class ChildOps
 public sealed class SandboxSession : IDisposable
 {
     const long MaxLog = 16 << 20;
-    // The kit's own messages stay under 4 KB; what a probe prints is the open-ended part, and the host keeps 12000
-    // characters of it.
     const int MaxLine = 4 << 20;
     const int MaxHeldItems = 512;
     const int MaxRefused = 12;

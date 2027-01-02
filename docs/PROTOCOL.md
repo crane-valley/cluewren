@@ -131,10 +131,12 @@ The brain reads adverts (Rendezvous.Editors, Rendezvous.Choose; polled every 500
   the run asks for `project` even when only one of them advertises the requested host.
 - Within a project, `start_run` accepts `host` and `cluewren run` accepts `--host`. When set, the advert must say
   exactly `editor` or `game`, as requested. The brain waits if none advertise that kind. If the requested kind is
-  present but incompatible, the run asks for matching releases. The newest compatible matching advert wins.
+  present but incompatible, the run asks for matching releases. The newest compatible matching advert that is not
+  already invited wins.
   Omitting the option keeps both kinds eligible, including adverts without a host.
-- Already invited: if its invite file holds an invite from another alive brain, the run fails with "The editor of
-  <project_dir> is already in a run of another agent session (cluewren process <pid>)".
+- Already invited: its invite file holds an invite from another alive brain. If that is so for every one that could be
+  chosen, the run fails with "The <editor or game> of <project_dir> is already in a run of another agent session
+  (cluewren process <pid>)", said for each.
 - The brain retries deleting an invite file that an editor has open for a moment (up to 20 tries 10 ms apart).
 - Once chosen, the brain's server accepts only that project's folder (by identity) in a hello.
 

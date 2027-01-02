@@ -5,15 +5,66 @@ using Cluewren.Kit;
 
 namespace Cluewren.Sandbox.Child;
 
+sealed class Printed(int most)
+{
+    const int Note = 40;
+
+    readonly Lock _lock = new();
+    readonly StringBuilder _start = new(), _end = new();
+    long _dropped;
+
+    int Half => (most - Note) / 2;
+
+    public bool EndsLine
+    {
+        get
+        {
+            lock (_lock)
+                return (_end.Length > 0 ? _end : _start) is var last && (last.Length == 0 || last[^1] == '\n');
+        }
+    }
+
+    public static string Cut(string text, int most)
+    {
+        var printed = new Printed(most);
+        printed.Append(text);
+        return printed.ToString();
+    }
+
+    public void Append(ReadOnlySpan<char> text)
+    {
+        lock (_lock)
+        {
+            var first = Math.Min(Half - _start.Length, text.Length);
+            _start.Append(text[..first]);
+            _end.Append(text[first..]);
+            if (_end.Length <= 2 * most)
+                return;
+            _dropped += _end.Length - most;
+            _end.Remove(0, _end.Length - most);
+        }
+    }
+
+    public override string ToString()
+    {
+        lock (_lock)
+        {
+            var length = _start.Length + _dropped + _end.Length;
+            return length <= most ? $"{_start}{_end}"
+                : $"{_start}\n... ({length - 2 * Half} characters cut) ...\n{_end.ToString(_end.Length - Half, Half)}";
+        }
+    }
+}
+
 // Whatever harness code prints goes to the probe that is listening, else to stderr: stdout is the protocol.
 sealed class ConsoleRouter(TextWriter fallback) : TextWriter
 {
     readonly Lock _lock = new();
-    StringBuilder? _capture;
+    Printed? _capture;
 
     public override Encoding Encoding => Encoding.UTF8;
 
-    public void Listen(StringBuilder? capture)
+    public void Listen(Printed? capture)
     {
         lock (_lock)
             _capture = capture;
@@ -24,7 +75,7 @@ sealed class ConsoleRouter(TextWriter fallback) : TextWriter
         lock (_lock)
         {
             if (_capture is not null)
-                _capture.Append(value);
+                _capture.Append([value]);
             else
                 fallback.Write(value);
         }
