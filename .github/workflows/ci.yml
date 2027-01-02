@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   test:
-    needs: [tests, checks, godot]
+    needs: [tests, checks, godot, taktvale]
     # The ruleset requires this job, and a skipped one would pass.
     if: always()
     runs-on: ubuntu-latest
@@ -18,7 +18,7 @@ jobs:
     steps:
       - name: Require every part
         env:
-          PASSED: ${{ needs.tests.result == 'success' && needs.checks.result == 'success' && needs.godot.result == 'success' }}
+          PASSED: ${{ needs.tests.result == 'success' && needs.checks.result == 'success' && needs.godot.result == 'success' && needs.taktvale.result == 'success' }}
         run: test "$PASSED" = true
 
   tests:
@@ -85,3 +85,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/godot-test
+
+  # The sample is built and not played: the runner has no graphics card. eng/test-plugins.ps1 plays it.
+  taktvale:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo test --manifest-path plugin/taktvale/cluewren/Cargo.toml
+      - run: cargo build --locked --manifest-path plugin/taktvale/first/Cargo.toml --features playtest
+      - run: cargo build --locked --manifest-path plugin/taktvale/first/Cargo.toml

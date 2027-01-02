@@ -28,6 +28,7 @@
     <EmbeddedResource Include="..\..\docs\KIT-UNITY.md" LogicalName="KIT-UNITY.md" />
     <EmbeddedResource Include="..\..\docs\KIT-GODOT.md" LogicalName="KIT-GODOT.md" />
     <EmbeddedResource Include="..\..\docs\KIT-UNREAL.md" LogicalName="KIT-UNREAL.md" />
+    <EmbeddedResource Include="..\..\docs\KIT-TAKTVALE.md" LogicalName="KIT-TAKTVALE.md" />
     <EmbeddedResource Include="..\..\docs\KIT-PLAN.md" LogicalName="KIT-PLAN.md" />
     <EmbeddedResource Include="..\..\docs\KIT-FIGHT.md" LogicalName="KIT-FIGHT.md" />
     <EmbeddedResource Include="..\..\docs\KIT-POINTER.md" LogicalName="KIT-POINTER.md" />

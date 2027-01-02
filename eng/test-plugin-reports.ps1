@@ -28,6 +28,15 @@ Test-Report Godot '' -ErrorText 'one summary'
 Test-Report Godot "SCRIPT ERROR: stopped`r`n1 passed, 0 failed" 1 -Problem '1 error lines'
 Test-Report Godot "1 passed, 0 failed`r`n2 passed, 0 failed" -ErrorText 'one summary'
 
+$cargo = 'test result: ok. 34 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out'
+$played = 'Ended: status done at t=4.2s  status=done note="17 passed, 0 failed" evidence={}'
+Test-Report Taktvale "$cargo`r`n$played" 51 0 1
+Test-Report Taktvale "$cargo`n$($played.Replace('done', 'failed').Replace('17 passed, 0', '16 passed, 1'))" 50 1 1 `
+    -Problem 'the played check ended as failed'
+Test-Report Taktvale $cargo -ErrorText 'one played check'
+Test-Report Taktvale "$cargo`n$($played -replace ' note=.*')" -ErrorText 'did not end'
+Test-Report Taktvale $played -ErrorText 'one summary'
+
 $unity = '<test-run result="Skipped:Ignored" total="2" passed="1" failed="0" skipped="1" inconclusive="0">' +
     '<test-suite><test-case id="1" fullname="A" result="Passed"/><test-case id="2" fullname="B" result="Skipped"/></test-suite></test-run>'
 Test-Report Unity $unity 1 0 1

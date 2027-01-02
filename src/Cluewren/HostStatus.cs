@@ -53,7 +53,7 @@ public static class HostStatus
         });
         if (choice.Chosen?.Editor is { } editor)
         {
-            result["engine"] = editor.Engine is "unity" or "unreal" or "godot" ? editor.Engine : "unknown";
+            result["engine"] = editor.Engine is "unity" or "unreal" or "godot" or "taktvale" ? editor.Engine : "unknown";
             result["host"] = EditorAdvert.IsHost(editor.Host) ? editor.Host : "unknown";
         }
         return (result.ToJsonString(), choice.Chosen is not null);

@@ -1,7 +1,7 @@
 #Requires -Version 7.3
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)] [ValidateSet('Godot', 'Unity', 'Unreal')] [string] $Engine,
+    [Parameter(Mandatory)] [ValidateSet('Godot', 'Unity', 'Unreal', 'Taktvale')] [string] $Engine,
     [Parameter(Mandatory)] [AllowEmptyString()] [string] $Report
 )
 
@@ -32,6 +32,19 @@ switch ($Engine) {
             $passed = [int] $Matches[1]
             $failed = [int] $Matches[2]
         }
+    }
+    'Taktvale' {
+        $lines = $Report -split '\r?\n'
+        $summary = @($lines -match '^test result: ')
+        if ($summary.Count -ne 1) { throw "Expected one summary of cargo test, found $($summary.Count)." }
+        if ($summary[0] -cnotmatch '^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored;') { throw 'Unknown summary of cargo test.' }
+        $passed, $failed, $skipped = [int] $Matches[1], [int] $Matches[2], [int] $Matches[3]
+        $played = @($lines -match '^Ended: ')
+        if ($played.Count -ne 1) { throw "Expected one played check, found $($played.Count)." }
+        if ($played[0] -cnotmatch '^Ended: status (\w+) at .* note="(\d+) passed, (\d+) failed"') { throw 'The played check did not end.' }
+        if ($Matches[1] -cne 'done' -or [int] $Matches[2] -eq 0) { $problems.Add("the played check ended as $($Matches[1])") }
+        $passed += [int] $Matches[2]
+        $failed += [int] $Matches[3]
     }
     'Unity' {
         [xml] $xml = $Report

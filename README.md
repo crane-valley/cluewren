@@ -1,6 +1,6 @@
 # Cluewren
 
-Cluewren plays the game open in your Unity, Godot or Unreal editor for your coding agent (Claude Code or Codex). Ask your agent to explore the game for bugs, test it and report every problem found, verify a claim about how it works or looks, or reach a goal in play.
+Cluewren plays the game open in your Unity, Godot or Unreal editor, or a running game built on Taktvale, for your coding agent (Claude Code or Codex). Ask your agent to explore the game for bugs, test it and report every problem found, verify a claim about how it works or looks, or reach a goal in play.
 
 ## How it works
 
@@ -20,6 +20,7 @@ The plugin connects out to the Cluewren process (the brain) on the same machine 
   - Unity 6000.0 or later
   - Godot 4.6 or later (tested with 4.7.2)
   - Unreal Engine 5.8 and 5.9 (Win64 only, needs a C++ toolchain to build the plugin, plugin marked beta)
+  - [Taktvale](https://github.com/crane-valley/taktvale) (preview, needs the Rust toolchain; the 0.3.4 download does not include it, so [build from source](#build-from-source))
 - No administrator rights are needed
 
 The [Unity regression preview](docs/REGRESSION.md#try-the-chest-and-exit) runs checked-in tests locally without a coding agent or decision service. Use the command and the Unity package of the same release. The guide's example runs from a checkout of this repository.
@@ -85,6 +86,61 @@ A run can play a built Unity or Godot game in place of the editor. This is teste
 4. Ask your agent as in step 6 above, in the project's folder, or use `cluewren run` (see [Commands](#commands)).
 
 The project folder has to be on the same machine: the agent reads the game's code there, and the run keeps its files in the project's `.cluewren` folder. A built game does not write the project as text (`.cluewren\export`); the run uses what the editor last wrote there, if anything.
+
+### Play a Taktvale game
+
+A Taktvale game has no editor, so a run always plays the game's own program. The plugin is a Rust crate that the game includes under a Cargo feature of its own. The game tells the plugin what is on the screen and where things are; the plugin takes the pictures and presses the keys.
+
+1. Copy the folder `plugin/taktvale/cluewren` of this repository into the game's package and name it in `Cargo.toml` as an optional dependency:
+   ```toml
+   [features]
+   playtest = ["dep:cluewren"]
+
+   [dependencies]
+   cluewren = { path = "cluewren", optional = true }
+   ```
+   Leave `playtest` out of `default`. A build without it contains none of the plugin.
+2. Start the connection once, when the window is open:
+   ```rust
+   #[cfg(feature = "playtest")]
+   let mut playtest = cluewren::Cluewren::start(
+       &window,
+       cluewren::Config { name: "My Game", project: env!("CARGO_MANIFEST_DIR") },
+   );
+   ```
+3. Call it in each frame. Tell it what the player sees, hold the game still while it says `paused`, and start the level it names in `restart`:
+   ```rust
+   #[cfg(feature = "playtest")]
+   if let Some(playtest) = &mut playtest {
+       let wanted = playtest.frame(|scene| {
+           scene.levels(["Harbour", "Garden"]);
+           scene.level(game.level());
+           scene.text("Hint", game.hint());
+           scene.player("Hero", "Hero").at(game.hero()).size([0.6, 1.8, 0.6]);
+           for bat in game.bats() {
+               scene.thing(format!("Bat{}", bat.id), "Bat").at(bat.place).label("a bat").set("health", bat.health);
+           }
+       });
+       if let Some(level) = wanted.restart {
+           game.start(&level);
+       }
+       paused = wanted.paused;
+   }
+   ```
+   Places are in metres with y up. What you `label` is what a player would call the thing. What you `set` can be read by the harness, and a playtest about what a player understands leaves it out.
+4. Save to `cluewren::saves()` where it returns a folder. Each start for a playtest gets an empty folder of its own, and the player's saves stay as they are.
+5. Build and start the game:
+   ```powershell
+   cargo build --release --features playtest
+   .\target\release\my-game.exe --cluewren-connect --cluewren-connect-timeout=600
+   ```
+   - `--cluewren-connect` lets a run take the game. Without it the game never connects.
+   - `--cluewren-connect-timeout=<seconds>` is how long the game waits for a run before it exits, from 1 to 86400 (default 120).
+   - `--cluewren-level=<level>` starts the game in that level.
+   - `--cluewren-project=<folder>` is the full path of the game's project folder. Pass it when the project is not where it was when the game was built.
+6. Ask your agent as in step 6 of the quick start, in the game's folder, or use `cluewren run` (see [Commands](#commands)).
+
+`plugin/taktvale/first` is a small complete game with the plugin. Gamepads are not played, and a harness cannot set values or call functions in the game: to let a playtest begin at a certain moment, offer a level for it.
 
 ### Build from source
 
@@ -162,6 +218,7 @@ Use the `cluewren` command and engine plugin from the same release (0.3.4 with 0
 - Unity 6000.0+: `cluewren-unity-0.3.4.zip` (package `com.cranevalley.cluewren` 0.3.4); source `plugin/unity/com.cranevalley.cluewren` - [install](https://docs.cluewren.dev/engines/unity/)
 - Godot 4.6 or later (tested with 4.7.2): `cluewren-godot-0.3.4.zip` (unzips to `addons/cluewren` in the project root); source `plugin/godot/addons/cluewren` - [install](https://docs.cluewren.dev/engines/godot/)
 - Unreal Engine (Win64 only, beta): 5.8 and 5.9, `cluewren-unreal-0.3.4.zip` (source, requires a C++ toolchain) - [install](https://docs.cluewren.dev/engines/unreal/)
+- Taktvale (preview): source `plugin/taktvale/cluewren`, with the command built from the same checkout - [install](#play-a-taktvale-game)
 
 ## Privacy
 
@@ -193,7 +250,7 @@ If the container cannot be created, the default (`auto`) runs harness code in a 
 
 Cluewren supports only Windows 11 x64. On other systems without a container, `run` and MCP use a plain child process when `CLUEWREN_SANDBOX` is unset or `auto`. This process can read your files and reach the network without CPU or memory limits. Set `CLUEWREN_SANDBOX=required` to refuse this fallback.
 
-Through the engine plugin's remote calls (rc), harness code acts inside the editor with the editor's rights. The container does not limit that. The plugins refuse nine categories of remote calls on all three engines as defense in depth, not as a boundary. Game code remains reachable and may do anything. Treat harness code as running with the editor's rights.
+Through the engine plugin's remote calls (rc), harness code acts inside the editor with the editor's rights. The container does not limit that. The Unity, Godot and Unreal plugins refuse nine categories of remote calls as defense in depth, not as a boundary. The Taktvale plugin only reads what the game told it and refuses every call and write. Game code remains reachable and may do anything. Treat harness code as running with the editor's rights.
 
 ## Files and uninstall
 
@@ -201,6 +258,7 @@ Files written outside the game project:
 - `%LOCALAPPDATA%\Cluewren\`: `keys.env` if created (plain text, protected by the folder's access list giving the current user only); `editors\` (adverts, present while an editor with the plugin, or a game started with its connect flag, is open); `invites\` (present while a run is active).
 - `%LOCALAPPDATA%\Cluewren-child\v2\<version>\`: a copy of the child runtime per version.
 - Regression tests keep separate editor adverts and invitations under `%LOCALAPPDATA%\Cluewren\regression-v1\` and the test compiler and child runtime under `%LOCALAPPDATA%\Cluewren-child\tests-v1\`.
+- `%TEMP%\cluewren-saves-<id>\`: what a Taktvale game saved in a playtest, one folder for each start of the game.
 - The files `connect` writes (see Quick start step 3).
 
 Files written in the game project:

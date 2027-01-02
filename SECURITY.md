@@ -31,7 +31,7 @@ There is no service level agreement. The report is acknowledged and handled thro
 ### Network and data handling
 
 - The cluewren process connects out only to https://api.typesafe.ai (port 443), or to the TYPESAFE_BASE_URL address the user set (which must be an https address of a host alone: no user, password, path, query or fragment), using the user's TypeSafe key. Requests carry text about the game state (the goal, the situation, the options and recent actions), never pictures. While a run is active, and only then, it sends a keep-warm request about every 15 seconds when idle.
-- The bridge listens on 127.0.0.1 on an OS-assigned port. No settings file or environment variable changes its address, protocol or accepted hosts. It refuses non-loopback connections and connections carrying an Origin header. No plugin's WebSocket client follows an HTTP redirect; Unreal's socket also sends no credentials or cookies.
+- The bridge listens on 127.0.0.1 on an OS-assigned port. No settings file or environment variable changes its address, protocol or accepted hosts. It refuses non-loopback connections and connections carrying an Origin header. No plugin's WebSocket client follows an HTTP redirect; the sockets of Unreal and Taktvale also send no credentials or cookies.
 - The coding agent talks to its own provider directly. Game frames reach the agent's model through the frame-describer subagent when checking visual appearance.
 - Cluewren contains no upload, telemetry, account, sign-in, or billing code.
 - Cluewren keeps frames only in process memory and never writes them to disk. It drops the oldest frames to stay within both limits of 160 MiB of JPEG data and 72,000 frames.
@@ -128,7 +128,7 @@ Windows 11 x64 is the only supported system. Linux and macOS are unsupported. On
 
 Through the engine plugin's remote calls (rc), harness code acts inside the editor with the editor's rights. The container does not limit that. Treat harness code as running with the editor's rights.
 
-As defense in depth, rather than a security boundary, the engine plugins refuse nine categories of remote calls on all three engines (status 403):
+As defense in depth, rather than a security boundary, the Unity, Godot and Unreal plugins refuse nine categories of remote calls (status 403). The Taktvale plugin has no remote calls to refuse one by one: it answers reads from the values the game gave it, by exact name, and refuses every call and every write. The categories are:
 
 1. Processes and the shell: Process execution, shell launches, and URL opening.
 2. Files by path: File and directory access, resource loading and saving by path, preferences, and file-based captures. On Godot this includes setting a scene path that the engine opens later: the path of the scene a node was made from, and the list of scenes a multiplayer spawner may make. It also includes setting the text of a label that can show formatted text, as a tag in it can name a file to load, and any access to a translation, which can hold such text. Adding plain text to such a label and looking up a translated text are allowed.
@@ -146,10 +146,11 @@ The refusals cost a few microseconds per remote call on Godot and are within noi
 
 The following routes are not refused:
 
-- All engines: The game's own code, scripts, and Blueprints, which stay reachable and may perform any action; engine members that take no path-, URL-, or command-like string; and the game's own scenes and levels opened by restarts.
+- Unity, Godot and Unreal: The game's own code, scripts, and Blueprints, which stay reachable and may perform any action; engine members that take no path-, URL-, or command-like string; and the game's own scenes and levels opened by restarts.
 - Unity: `Resources` loading and the build's scenes; `UnityEvent.Invoke` reaching the game's registered listeners.
 - Godot: Members of allowed singletons (`AudioServer`, `RenderingServer`, `Engine`), and `emit_signal` reaching the game's connections.
 - Unreal: Native functions in plugins that were not reviewed, outside the refused packages.
+- Taktvale: Keys and mouse buttons pressed in the game's window, with whatever they do in that game, and the levels the game offers.
 
 Additional residual risks:
 
@@ -164,7 +165,8 @@ Additional residual risks:
   - Unity: the plugin's runtime is compiled into a player build only when the project sets the scripting define `CLUEWREN_PLAYTEST` (Development build or not); a build without it has none of the runtime. A player build of a project with `CLUEWREN_PLAYTEST` has a hidden object added to its first scene holding the project's productGUID and the project's local folder path (the built game advertises that path, or the folder given with `-CluewrenProject` on its command line, so the brain can match it to a run's project).
   - Unreal: Shipping builds do not contain the plugin's runtime; Development and Test builds contain it.
   - Godot: exports, debug or release, carry the addon; in a release export it does nothing. A debug export started with the connect flag advertises the project folder given with `--cluewren-project` on its command line, and exits when none is given or the folder holds no `project.godot`.
-  - A built game that has the bridge does nothing with it unless started with `-CluewrenConnect` (Unity, Unreal) or `-- --cluewren-connect` (Godot): without the flag it writes no advert, opens no socket and connects nowhere.
+  - Taktvale: a game contains the plugin only when it is built with the Cargo feature its author made for it. Such a build holds the local path of the game's project folder.
+  - A built game that has the bridge does nothing with it unless started with `-CluewrenConnect` (Unity, Unreal), `-- --cluewren-connect` (Godot) or `--cluewren-connect` (Taktvale): without the flag it writes no advert, opens no socket and connects nowhere.
 - Unity: when Unity compiles the game's own assemblies in the editor, or in a player build of a project that defines `CLUEWREN_PLAYTEST`, the plugin rewrites their calls to the legacy Input Manager (UnityEngine.Input key, button, axis and mouse reads) so that they go through the plugin, which answers as UnityEngine.Input would plus the keys a run holds. Unity's own assemblies and the plugin's are not rewritten. The scripting define `CLUEWREN_NO_LEGACY_INPUT` turns this rewriting off. If the rewrite fails, the assembly is left as the compiler made it, with a warning.
 - Godot starts `powershell.exe` once per invite file to check ownership.
 
@@ -211,3 +213,4 @@ For deployments in managed environments:
 - [ADR 0023](docs/adr/0023-the-data-folder-is-refused-by-its-name.md): the data folder is refused by its name
 - [ADR 0024](docs/adr/0024-an-exported-godot-game-is-told-its-project.md): an exported Godot game is told its project
 - [ADR 0025](docs/adr/0025-repeatable-tests-belong-to-the-game.md) describes how the game owns its regression cases.
+- [ADR 0029](docs/adr/0029-taktvale-games-describe-themselves.md): a Taktvale game describes itself to the plugin

@@ -1,6 +1,6 @@
 # 0009 Unreal and Godot support are required for release, and nothing past them is planned
 
-Status: accepted
+Status: accepted, amended by 0029
 Date: 2026-11-01
 
 ## Context

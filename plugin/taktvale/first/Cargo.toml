@@ -1,0 +1,19 @@
+[package]
+name = "first"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[features]
+playtest = ["dep:cluewren"]
+
+[dependencies]
+cluewren = { path = "../cluewren", optional = true }
+taktvale-client = { git = "https://github.com/crane-valley/taktvale", rev = "a72c4d88e7f9948274f4ee640dc7d7f9807b9b7a" }
+
+[build-dependencies]
+taktvale-shaders = { git = "https://github.com/crane-valley/taktvale", rev = "a72c4d88e7f9948274f4ee640dc7d7f9807b9b7a" }
+
+[lints.rust]
+unsafe_code = "forbid"

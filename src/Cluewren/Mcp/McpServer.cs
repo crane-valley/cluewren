@@ -15,7 +15,7 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
     public static string Version { get; } =
         typeof(McpServer).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
 
-    const string Instructions = "Cluewren playtests the game open in the user's Unity, Unreal or Godot editor: call start_run with the user's "
+    const string Instructions = "Cluewren playtests the game open in the user's Unity, Unreal or Godot editor, or a running Taktvale game: call start_run with the user's "
         + "request (explore it, test it, verify a claim, reach a goal), then follow the INSTRUCTIONS.md it names. A long call answers "
         + "\"still going\": call wait for its result.";
 
@@ -739,7 +739,8 @@ public sealed partial class McpServer(TextWriter output, double waitSeconds = 40
         const string editor = "open the game's project in its editor with the Cluewren plugin";
         const string game = "start a built game: a Unity build made with the scripting define CLUEWREN_PLAYTEST with the flag "
             + "-CluewrenConnect (and -CluewrenProject=<project folder> if the project has moved since the build), or a debug "
-            + "export of a Godot game with the flags -- --cluewren-connect --cluewren-project=<project folder>";
+            + "export of a Godot game with the flags -- --cluewren-connect --cluewren-project=<project folder>, or a Taktvale game "
+            + "that uses the cluewren crate with the flag --cluewren-connect";
         var action = host switch { "editor" => editor, "game" => game, _ => $"{editor}, or to {game}" };
         return $"The run didn't start: {why.TrimEnd('.')}. This run takes {EditorAdvert.Target(host)} whose project is {scope.Described}"
             + (scope.Exact ? ". " : " (start_run's project names one exactly). ")

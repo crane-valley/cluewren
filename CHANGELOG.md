@@ -11,6 +11,7 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 
 ### Added
 
+- Games built on Taktvale can be played, filmed and reported on (preview). The plugin is a Rust crate, `cluewren-taktvale-<version>.zip`, that a game includes under a Cargo feature of its own. The game describes its screen, its things and its levels; the plugin presses keys and takes pictures through the game's window, without the focus and behind other windows. It reads and never changes the game, and gives each playtest a folder of its own for saves.
 - `cluewren mcp` supports the 2026-07-28 stdio protocol alongside clients that use `initialize`. Clients can discover the server, identify a playtest with `run_handle` and wait for or stop a specific call with `call_handle`. Cancelling a call before it returns a handle stops it and lets the next call start. Frame describers still use only `frame_run`.
 
 - `cluewren status` prints a JSON snapshot of the matching editor or built game without connecting to it. Use `--project` and `--host` to check the same selection as `run`. Agents can check with the `host_status` MCP tool using `project` and `host`. A result other than `advertised` says what to do in `next`.
