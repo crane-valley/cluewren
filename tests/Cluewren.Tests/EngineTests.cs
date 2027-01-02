@@ -295,6 +295,14 @@ public class EngineTests : TempTests
     }
 
     [Test]
+    public void Taktvales_world_is_in_metres_with_y_up()
+    {
+        var taktvale = Cluewren.Kit.Engine.For("taktvale");
+        Assert.Equal(new Vec(100, 200, 300), taktvale.ToKit(new Vec(2, 3, -1)));
+        Assert.Equal("Bat#2", taktvale.NameOf("Enemies/Bat#2"));
+    }
+
+    [Test]
     public void Unreals_frame_is_the_kits()
     {
         var unreal = Cluewren.Kit.Engine.For("unreal");

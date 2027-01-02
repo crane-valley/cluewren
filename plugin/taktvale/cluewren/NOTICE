@@ -1,0 +1,5 @@
+Cluewren plugin for Taktvale
+Copyright 2027 Crane Valley
+
+The bridge protocol that this crate speaks is derived from Autopilot (https://github.com/ramenvr/autopilot) at commit
+48966d1, licensed under the Apache License, Version 2.0. See the LICENSE file in this directory.

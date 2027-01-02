@@ -5,3 +5,5 @@ obj/
 TestResults/
 /artifacts/
 /plugin/godot/.godot/
+/plugin/taktvale/**/target/
+/plugin/taktvale/cluewren/Cargo.lock

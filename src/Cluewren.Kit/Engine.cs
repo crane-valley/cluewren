@@ -13,6 +13,7 @@ public abstract class Engine
         Unity.Id => new Unity(),
         Godot.Id => new Godot(),
         Unreal.Id => new Unreal(),
+        Taktvale.Id => new Taktvale(),
         _ => throw new NotSupportedException($"no engine named {name}"),
     };
 
@@ -52,20 +53,8 @@ public sealed class Unreal : Engine
     };
 }
 
-public sealed class Godot : Engine
+public abstract class MetresYUp : Engine
 {
-    public const string Id = "godot";
-
-    public override string Name => Id;
-
-    public override string NameOf(string path)
-    {
-        var last = path.TrimEnd('/');
-        last = last[(last.LastIndexOf('/') + 1)..];
-        var property = last.IndexOf(':');
-        return property < 0 ? last : last[..property];
-    }
-
     public override Vec ToKit(Vec native) => new(-100.0 * native.Z, 100.0 * native.X, 100.0 * native.Y);
 
     public override Vec? ToKit(GameValue value) =>
@@ -86,4 +75,28 @@ public sealed class Godot : Engine
     {
         ["x"] = double.DegreesToRadians(pitch), ["y"] = -double.DegreesToRadians(Geom.Wrap(yaw)), ["z"] = 0.0,
     };
+}
+
+public sealed class Godot : MetresYUp
+{
+    public const string Id = "godot";
+
+    public override string Name => Id;
+
+    public override string NameOf(string path)
+    {
+        var last = path.TrimEnd('/');
+        last = last[(last.LastIndexOf('/') + 1)..];
+        var property = last.IndexOf(':');
+        return property < 0 ? last : last[..property];
+    }
+}
+
+public sealed class Taktvale : MetresYUp
+{
+    public const string Id = "taktvale";
+
+    public override string Name => Id;
+
+    public override string NameOf(string path) => path[(path.LastIndexOf('/') + 1)..];
 }

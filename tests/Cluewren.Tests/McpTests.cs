@@ -120,7 +120,8 @@ public class McpServerTests
                     + "Tell the user to open the game's project in its editor with the Cluewren plugin, or to start a built game: a "
                     + "Unity build made with the scripting define CLUEWREN_PLAYTEST with the flag -CluewrenConnect (and "
                     + "-CluewrenProject=<project folder> if the project has moved since the build), or a debug export of a Godot game "
-                    + "with the flags -- --cluewren-connect --cluewren-project=<project folder>. Then call start_run again.",
+                    + "with the flags -- --cluewren-connect --cluewren-project=<project folder>, or a Taktvale game that uses the "
+                    + "cluewren crate with the flag --cluewren-connect. Then call start_run again.",
                     McpServer.NoEditorText(related, "No editor with the Cluewren plugin is open"));
             using var exact = ProjectScope.ExactlyAt(folder);
             Assert.StartsWith($"The run didn't start: Pass `project`. This run takes an editor or a built game whose project is {folder} exactly. Tell ",
@@ -410,6 +411,7 @@ public class WordHitsTests
     [Arguments("unity", "Assets", ".cs")]
     [Arguments("unreal", "Source", ".cpp")]
     [Arguments("godot", "scripts", ".gd")]
+    [Arguments("taktvale", "src", ".rs")]
     public void A_folder_that_cannot_be_listed_is_left_out_and_the_rest_is_searched(string engine, string searched, string extension)
     {
         if (!OperatingSystem.IsWindows())
@@ -436,6 +438,29 @@ public class WordHitsTests
             var security = locked.GetAccessControl();
             security.RemoveAccessRule(deny);
             locked.SetAccessControl(security);
+            Directory.Delete(project, true);
+        }
+    }
+
+    [Test]
+    public void A_Taktvale_game_is_searched_without_its_engine_and_build_folders()
+    {
+        var project = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            foreach (var file in new[]
+                     {
+                         "src/main.rs", "docs/plan.md", "assets/text.tsv", "assets/picture.png", ".git/config.txt", ".cluewren/runs/notes.md",
+                         "engine/.git", "engine/src/lib.rs", "other/.git/HEAD", "other/lib.rs", "target/CACHEDIR.TAG", "target/debug/out.rs",
+                     })
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(project, file))!);
+                File.WriteAllText(Path.Combine(project, file), "");
+            }
+            Assert.Equal(["assets/text.tsv", "docs/plan.md", "src/main.rs"], Searched(project, "taktvale"));
+        }
+        finally
+        {
             Directory.Delete(project, true);
         }
     }

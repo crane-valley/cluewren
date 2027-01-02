@@ -29,6 +29,7 @@ function Get-Version {
         'plugin/unity/com.cranevalley.cluewren/Runtime/PlaytestClient.cs' = Find-Text 'plugin/unity/com.cranevalley.cluewren/Runtime/PlaytestClient.cs' 'PluginVersion\s*=\s*"([^"]*)"'
         'plugin/godot/addons/cluewren/plugin.cfg'                         = Find-Text 'plugin/godot/addons/cluewren/plugin.cfg' '(?m)^version\s*=\s*"([^"]*)"'
         'plugin/godot/addons/cluewren/lib/discovery.gd'                   = Find-Text 'plugin/godot/addons/cluewren/lib/discovery.gd' 'var version := "([^"]*)"'
+        'plugin/taktvale/cluewren/Cargo.toml'                             = Find-Text 'plugin/taktvale/cluewren/Cargo.toml' '(?m)^version\s*=\s*"([^"]*)"'
         'plugin/unreal/Cluewren/Cluewren.uplugin'                         = Find-Text 'plugin/unreal/Cluewren/Cluewren.uplugin' '"VersionName"\s*:\s*"([^"]*)"'
     }
     $wrong = @($plugins.GetEnumerator() | Where-Object { $_.Value -ne $version } | ForEach-Object { "$($_.Key) says '$($_.Value)'" })
@@ -127,7 +128,8 @@ try {
     $plugins = @(
         @{ Zip = "cluewren-unity-$version.zip"; Folder = 'plugin/unity/com.cranevalley.cluewren'; Prefix = 'com.cranevalley.cluewren/'; Forbidden = @() },
         @{ Zip = "cluewren-godot-$version.zip"; Folder = 'plugin/godot/addons/cluewren'; Prefix = 'addons/cluewren/'; Forbidden = @() },
-        @{ Zip = "cluewren-unreal-$version.zip"; Folder = 'plugin/unreal/Cluewren'; Prefix = 'Cluewren/'; Forbidden = @('Binaries', 'Intermediate') }
+        @{ Zip = "cluewren-unreal-$version.zip"; Folder = 'plugin/unreal/Cluewren'; Prefix = 'Cluewren/'; Forbidden = @('Binaries', 'Intermediate') },
+        @{ Zip = "cluewren-taktvale-$version.zip"; Folder = 'plugin/taktvale/cluewren'; Prefix = 'cluewren/'; Forbidden = @('target') }
     )
     foreach ($plugin in $plugins) {
         $files = & (Join-Path $PSScriptRoot 'get-plugin-files.ps1') -Folder $plugin.Folder `

@@ -53,6 +53,9 @@ public sealed partial class PlaytestRun : IAsyncDisposable
 
     static readonly HashSet<string> GodotText = new([".gd", ".cs", ".tscn", ".tres", ".gdshader"], StringComparer.OrdinalIgnoreCase);
 
+    static readonly HashSet<string> TaktvaleText =
+        new([".rs", ".toml", ".md", ".txt", ".json", ".ron", ".tsv", ".csv"], StringComparer.OrdinalIgnoreCase);
+
     readonly BridgeLink _link;
     readonly RunRequest _request;
     readonly HarnessHost _host;
@@ -310,6 +313,7 @@ public sealed partial class PlaytestRun : IAsyncDisposable
             "summary.txt: the main scene, autoloads, input actions, classes and each scene's nodes", "KIT-GODOT.md"),
         [Unreal.Id] = ("C++ is under Source/ and settings under Config/",
             "the project as text: summary.txt first, then blueprints/, input/, data/, assets.txt, maps.txt", "KIT-UNREAL.md"),
+        [Taktvale.Id] = ("a Cargo package: Rust code is under src/, documents and data beside it", "", "KIT-TAKTVALE.md"),
     };
 
     string InstructionsText(string engine, bool exportReady) => Resource("Instructions.md")
@@ -488,6 +492,7 @@ public sealed partial class PlaytestRun : IAsyncDisposable
     static IEnumerable<string> SearchedFiles(string project, string engine, bool includeExport, Action leftOut) =>
         engine == Godot.Id ? GodotFiles(project, leftOut)
         : engine == Unreal.Id ? UnrealFiles(project, includeExport, leftOut)
+        : engine == Taktvale.Id ? TaktvaleFiles(project, leftOut)
         : UnityFiles(project, includeExport, leftOut);
 
     static IEnumerable<string> UnrealFiles(string project, bool includeExport, Action leftOut)
@@ -505,6 +510,16 @@ public sealed partial class PlaytestRun : IAsyncDisposable
         foreach (var file in FilesUnder(project, leftOut, inner =>
                      !Path.GetFileName(inner).StartsWith('.') && !inner.EndsWith(own, StringComparison.OrdinalIgnoreCase)))
             if (GodotText.Contains(Path.GetExtension(file)))
+                yield return file;
+    }
+
+    // The engine is often a checkout inside the game's own: it is not the game.
+    static IEnumerable<string> TaktvaleFiles(string project, Action leftOut)
+    {
+        foreach (var file in FilesUnder(project, leftOut, inner =>
+                     !Path.GetFileName(inner).StartsWith('.') && !Path.Exists(Path.Combine(inner, ".git"))
+                     && !File.Exists(Path.Combine(inner, "CACHEDIR.TAG"))))
+            if (TaktvaleText.Contains(Path.GetExtension(file)))
                 yield return file;
     }
 

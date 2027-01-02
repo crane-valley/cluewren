@@ -4,7 +4,9 @@ param(
     [string] $Godot = $env:CLUEWREN_GODOT,
     [string] $Unity = $env:CLUEWREN_UNITY,
     [string] $Unreal = $env:CLUEWREN_UNREAL,
-    [ValidateSet('Godot', 'Unity', 'Unreal')] [string[]] $Engine = @('Godot', 'Unity', 'Unreal'),
+    # cargo.exe: the sample's manifest names the engine. Its window opens on this desktop, without the focus.
+    [string] $Taktvale = $env:CLUEWREN_TAKTVALE,
+    [ValidateSet('Godot', 'Unity', 'Unreal', 'Taktvale')] [string[]] $Engine = @('Godot', 'Unity', 'Unreal', 'Taktvale'),
     [string] $WorkDirectory = (Join-Path $env:TEMP 'cluewren-plugin-tests'),
     [ValidateRange(1, 1440)] [int] $TimeoutMinutes = 60,
     [switch] $AllowSkip,
@@ -235,6 +237,38 @@ IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl, CluewrenTests, "CluewrenTe
     Read-EngineReport Unreal $index $code @($index, $log, $buildLog)
 }
 
+function Test-Taktvale([string] $folder) {
+    if (-not (Test-Path -LiteralPath $Taktvale -PathType Leaf)) {
+        throw "no cargo at $Taktvale"
+    }
+    $project = Join-Path $folder 'project'
+    Copy-Source 'plugin/taktvale' $project @('target')
+    $brain = Join-Path $folder 'brain'
+    dotnet build (Join-Path $root 'src/Cluewren/Cluewren.csproj') -c Release -o $brain --nologo -v quiet | Out-Host
+
+    $log = Join-Path $folder 'taktvale.log'
+    $target = Join-Path $project 'target'
+    $first = Join-Path $project 'first'
+    & $Taktvale test --manifest-path (Join-Path $project 'cluewren/Cargo.toml') --target-dir $target > $log
+    foreach ($features in @(), @('--features', 'playtest')) {
+        & $Taktvale build --locked --manifest-path (Join-Path $first 'Cargo.toml') --target-dir $target @features | Out-Host
+    }
+
+    $said = Join-Path $folder 'game.log'
+    $game = Start-Process (Join-Path $target 'debug/first.exe') '--cluewren-connect', '--cluewren-connect-timeout=60' `
+        -PassThru -RedirectStandardError $said
+    try {
+        & (Join-Path $brain 'cluewren.exe') run (Join-Path $project 'check') 60 --project $first --host game `
+            --connect-timeout-seconds 60 >> $log
+    }
+    finally {
+        if (-not $game.HasExited) { $game.Kill() }
+        $game.WaitForExit()
+        $game.Dispose()
+    }
+    Read-EngineReport Taktvale $log 0 @($log, $said)
+}
+
 function Remove-PassedProject {
     param([string] $project)
     for ($delay = 100; ; $delay *= 2) {
@@ -262,10 +296,13 @@ if (($work + '\').StartsWith($root.TrimEnd('\') + '\', [System.StringComparison]
 $run = Join-Path $work (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
 New-Item -ItemType Directory -Path $run | Out-Null
 
-$paths = @{ Godot = $Godot; Unity = $Unity; Unreal = $Unreal }
-$tests = @{ Godot = ${function:Test-Godot}; Unity = ${function:Test-Unity}; Unreal = ${function:Test-Unreal} }
-$hints = @{ Godot = '-Godot or CLUEWREN_GODOT'; Unity = '-Unity or CLUEWREN_UNITY'; Unreal = '-Unreal or CLUEWREN_UNREAL' }
-$lines = foreach ($name in 'Godot', 'Unity', 'Unreal') {
+$paths = @{ Godot = $Godot; Unity = $Unity; Unreal = $Unreal; Taktvale = $Taktvale }
+$tests = @{ Godot = ${function:Test-Godot}; Unity = ${function:Test-Unity}; Unreal = ${function:Test-Unreal}; Taktvale = ${function:Test-Taktvale} }
+$hints = @{
+    Godot = '-Godot or CLUEWREN_GODOT'; Unity = '-Unity or CLUEWREN_UNITY'; Unreal = '-Unreal or CLUEWREN_UNREAL'
+    Taktvale = '-Taktvale or CLUEWREN_TAKTVALE'
+}
+$lines = foreach ($name in 'Godot', 'Unity', 'Unreal', 'Taktvale') {
     if ($Engine -notcontains $name) {
         continue
     }

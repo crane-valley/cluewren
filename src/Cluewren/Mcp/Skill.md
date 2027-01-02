@@ -1,6 +1,6 @@
 ---
 name: cluewren
-description: Playtest the game open in the user's Unity, Unreal or Godot editor with Cluewren (its `cluewren` MCP server) - explore the game for bugs, test it (go over it and report every problem), verify a claim about how it works or looks, or reach a goal in play. Use when the user asks to playtest, test, verify, check or explore their game, or to use Cluewren.
+description: Playtest the game open in the user's Unity, Unreal or Godot editor, or a running game built on Taktvale, with Cluewren (its `cluewren` MCP server) - explore the game for bugs, test it (go over it and report every problem), verify a claim about how it works or looks, or reach a goal in play. Use when the user asks to playtest, test, verify, check or explore their game, or to use Cluewren.
 ---
 
 # Playtesting with Cluewren

@@ -84,7 +84,7 @@ jobs:
           }
           $version = $env:TAG.Substring(1)
           [string[]] $payloads = "cluewren-$version-win-x64.zip", "cluewren-unity-$version.zip", "cluewren-godot-$version.zip",
-            "cluewren-unreal-$version.zip", "cluewren-$version.cdx.json"
+            "cluewren-unreal-$version.zip", "cluewren-taktvale-$version.zip", "cluewren-$version.cdx.json"
           $expected = $payloads + 'SHA256SUMS.txt'
           $items = @(Get-ChildItem -LiteralPath $assets -Force)
           $files = @($items | Where-Object { -not $_.PSIsContainer } | ForEach-Object Name)

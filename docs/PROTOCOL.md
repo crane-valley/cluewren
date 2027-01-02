@@ -250,6 +250,7 @@ All frames are WebSocket text frames holding one JSON object each. The brain rea
 oversized frame or invalid JSON ends the session. Unreal answers a request whose answer would be larger with status 500
 ("The answer is larger than 16 MiB: read a part of it"). Godot answers it with status 413 and the answer's size; for a
 game played from the editor its limit is 7 MiB, as a message over the editor's debugger connection holds at most 8 MiB.
+Taktvale answers it with status 413, without the size.
 
 Brain to plugin:
 - request: `{ "type": "request", "id": 1, "op": "<op>", "args": {} }`. args is always an object.
@@ -362,7 +363,8 @@ editor: the engine gives an exception of C# code to the editor's debugger alone.
 
 `velocity` in `transforms`, `pose` and the body of `view` is null when the engine knows none (Godot, for anything but a
 CharacterBody or a RigidBody; Unity, in `transforms`, for anything but a CharacterController, a Rigidbody, a Rigidbody2D or
-a NavMeshAgent, and for a kinematic body that reads zero), and `on_ground` is null for a body that can't tell.
+a NavMeshAgent, and for a kinematic body that reads zero; Taktvale, for anything whose velocity the game did not give),
+and `on_ground` is null for a body that can't tell (Taktvale: always).
 
 A `key` is an Unreal FKey name on every engine, or a name the engine or an input action of the game has (Unity, Godot).
 One that is none of these is looked up without the spaces around it, in any case, and by other common names: Space,
@@ -495,6 +497,9 @@ Before a start, or a restart that enters play mode, the Unity editor imports the
 scripts compile. Scripts that don't compile are answered 409 with the first errors. A start not done after 110 s, or a
 restart after 50 s, is answered 500 with what Unity is still doing, and can be sent again.
 
+A Taktvale game starts a level between two frames and says so. A restart that it has not reported after 50 s is answered
+500, and one whose place another restart takes is answered 409.
+
 A start that finds a game a run had started, with a file under Assets or Packages changed since, starts that game again in
 the Unity editor: it leaves play mode, imports and enters it again. A game the user started is kept, as a start never ends
 the user's own play. Either is said in `notes`.
@@ -505,7 +510,7 @@ that game again. A game the user started is kept, as a start never ends the user
 
 Unreal reports `export_state` on session start and status. The brain polls while the state is `pending`. It uses the
 export when the editor reports `ready` and the summary exists. On `unavailable` or timeout it proceeds without the
-export. A standalone Unreal game reports `unavailable`. An exported Godot game reports it too and writes no export, as
+export. A standalone Unreal game and a Taktvale game report `unavailable`. An exported Godot game reports it too and writes no export, as
 its scenes are compiled: `ready` when the project's folder holds a summary, which the editor wrote, else `unavailable`.
 
 `notes` in the answer to a session start is a list of short sentences on how the game that plays differs from what is on
@@ -531,13 +536,13 @@ waits for a Godot game run from its project's folder, which writes the summary i
 Failure statuses:
 
 ```text
-400  unknown op
+400  unknown op, or one this plugin does not have
 403  a refusal (rc's refusal categories, a map or path under .cluewren), error text "<what> is refused: <why>"
 404  something that is not there
-409  no picture to record or capture, a conflicting play session, scripts that don't compile (Unity), a key while the
-     game ignores them (Unreal), or an op that needs a running game sent to an editor that runs none (on Unreal: find,
-     transforms, watch, pause, and rc on an object of a level)
-413  an answer, or a still picture, too large to send (Godot)
+409  no picture to record or capture, a conflicting play session or restart, scripts that don't compile (Unity), a key
+     while the game ignores them (Unreal), or an op that needs a running game sent to an editor that runs none (on
+     Unreal: find, transforms, watch, pause, and rc on an object of a level)
+413  an answer, or a still picture, too large to send (Godot, Taktvale)
 500  a failure inside the plugin
 ```
 
@@ -548,13 +553,13 @@ The hello's features array lists strings. The brain acts on two of them; the oth
 ```text
 timed_hold  key holds accept `seconds` (the plugin lets go in-game); without it the kit times the hold itself
 media       record and capture are available; without it the brain films nothing
-pointer     the pointer op is available (Unity and Unreal send it; the brain does not read it)
+pointer     the pointer op is available (Unity, Unreal and Taktvale send it; the brain does not read it)
 levels      the levels op is available (the brain does not read it: it sends the op and takes a failure as none)
 ```
 
 ## Folders in the project and command-line flags
 
-Everything Cluewren keeps in a game project is under `<project>\.cluewren`, for all three engines:
+Everything Cluewren keeps in a game project is under `<project>\.cluewren`, for every engine:
 
 ```text
 .cluewren\memory\     the agent's notes.md and lib.cs (brain and agent write)
@@ -601,6 +606,9 @@ engine's asset registry (levels under /Game and the project's plugins); the engi
 there, never the string as sent (keeping out URL options such as "Arena?listen" or hosts to travel to); an unknown
 level answers 404 in the editor as in a built game; -CluewrenMap on a built game's command line goes through the same
 check.
+In Taktvale, a map is one of the names the game itself lists, compared in memory: no map becomes a path, and
+--cluewren-level goes through the same check. Its rc reads the values the game gave, by exact name; a call or a write
+is answered 403, so no string of it reaches the file system either.
 
 Command-line flags that make a game or batch process advertise and connect:
 
@@ -610,6 +618,7 @@ Unity           -CluewrenEditMode (with -CluewrenConnect: stay in edit mode, do 
 Unity           -CluewrenProject=<folder> (a built game, with -CluewrenConnect: the folder of its project)
 Godot           --cluewren-connect, --cluewren-connect-timeout=<s>, --cluewren-map=<level> (after "--")
 Godot           --cluewren-project=<folder> (an exported game, with --cluewren-connect: the folder of its project)
+Taktvale        --cluewren-connect, --cluewren-connect-timeout=<s>, --cluewren-level=<level>, --cluewren-project=<folder>
 ```
 
 A built Unity game advertises the folder its project was in when it was built. When that folder is not on this machine
@@ -617,5 +626,8 @@ it advertises none, and no run takes it. -CluewrenProject gives the folder in it
 folder, so --cluewren-project is required: without it, or when the folder holds no project.godot, the game says so and
 exits with code 1. A Godot game run from its project's folder ignores the flag. The flag only says which project the
 game is of: the brain admits the game when that folder is the run's project, as it does any other (see The handshake).
+
+A Taktvale game advertises the folder it was compiled in, or the one of --cluewren-project. When that is no folder of
+this machine it says so and exits with code 1.
 
 The URL never comes from a flag: only from the invite.

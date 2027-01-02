@@ -1,0 +1,8 @@
+This sample is made from client/first of Taktvale
+(https://github.com/crane-valley/taktvale, commit a72c4d88), licensed under the Apache License 2.0:
+
+Taktvale
+Copyright 2026 Crane Valley
+
+Changed from it: src/main.rs, which makes a small game of it and tells Cluewren of it, and src/picture.rs, which draws
+more than one shape.
