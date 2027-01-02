@@ -191,7 +191,7 @@ public sealed class BridgeServer : IAsyncDisposable
         }
         lock (_sessions)
             if (link.Generation == generation && link.Suspended)
-                End(link, "the plugin didn't come back after reloading");
+                End(link, "the connection was lost and didn't come back: the game or the editor may have crashed or been closed");
     }
 
     // Called under the session lock, never during socket I/O.

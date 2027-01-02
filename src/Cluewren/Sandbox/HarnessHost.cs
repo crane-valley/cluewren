@@ -301,6 +301,19 @@ public sealed class HarnessHost : IAsyncDisposable
         }
     }
 
+    async Task ReadLogOmitsAsync(CancellationToken ct)
+    {
+        if (_logOmits is not null)
+            return;
+        try
+        {
+            _logOmits = (await _game.Context(ct: ct).ConfigureAwait(false))["log_omits"].Text ?? "";
+        }
+        catch (Exception e) when (e is GameException or GameDisconnectedException)
+        {
+        }
+    }
+
     HarnessResult NoEpisode(string text, IReadOnlyList<CompileProblem>? problems = null) =>
         new(WithNote(text), false, _episodes, null, null, null, 0, "", Sandbox, problems ?? [], null);
 
@@ -331,6 +344,7 @@ public sealed class HarnessHost : IAsyncDisposable
                 using var saved = JsonDocument.Parse(_progress);
                 progress = saved.RootElement.Clone();
             }
+            await ReadLogOmitsAsync(ct).ConfigureAwait(false);
             var session = await StartChild(ct).ConfigureAwait(false);
             var n = ++_episodes;
             _played++;
@@ -547,8 +561,8 @@ public sealed class HarnessHost : IAsyncDisposable
             seen["level"] = context["world"].Text;
             seen["player"] = context["character"].Truthy ? context["character"].Text
                 : "(no player pawn: a menu, a loading screen, dead?)";
-            _logOmits = context["log_omits"].Text;
-            if (!string.IsNullOrEmpty(_logOmits))
+            _logOmits = context["log_omits"].Text ?? "";
+            if (_logOmits.Length > 0)
                 seen["not_in_the_game_log"] = _logOmits;
             seen["game_time"] = context["game_time"].Number is { } time ? Fmt.Round(time, 1) : null;
             var controls = new Dictionary<string, object?>();

@@ -513,7 +513,7 @@ disk. It is left out when there is nothing to say. Unreal names the assets and l
 "and N more") and the C++ modules with source files newer than the code in the editor. Unity names the scenes and the assets
 that are not saved, each up to 10 and with which version plays, says when the open scene was never saved and so can't start
 over, and says what changed since the game was started. The brain puts the notes in the
-run's briefing: up to 10, each on one line and cut after 1000 characters.
+run's briefing: up to 10, each on one line and cut after 1000 characters. `cluewren run` prints them before the episode.
 
 An Unreal editor keeps the errors logged between the request for play and the first frame of the game, and sends them as
 log events with that frame. The Unity editor keeps them from entering play mode until the session goes on after the script

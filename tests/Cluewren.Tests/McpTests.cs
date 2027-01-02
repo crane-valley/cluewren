@@ -1235,6 +1235,162 @@ public sealed class McpRunTests : IDisposable
         }
     }
 
+    async Task EndedAsync()
+    {
+        var deadline = DateTime.UtcNow + Patience;
+        while (File.Exists(InvitePath))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "the run never ended");
+            await Task.Delay(20);
+        }
+        File.Delete(Path.Combine(Rendezvous.EditorsFolder(_rendezvous), $"{Me}.json"));
+    }
+
+    static JsonObject Verdict(string summary) =>
+        new() { ["outcome"] = "INCONCLUSIVE", ["summary"] = summary, ["evidence"] = new JsonArray() };
+
+    [Test]
+    public async Task A_report_after_the_editor_closed_is_kept_and_later_runs_are_told_it()
+    {
+        await using var server = Server();
+        var starting = server.CallAsync("start_run", Request);
+        await using var editor = await FakeEditor.InvitedAsync(_rendezvous, _project);
+        Assert.False((await starting).Error);
+        var file = Path.Combine(Assert.Single(Directory.GetDirectories(PlaytestRun.RunsFolder(_project))), "report.json");
+        await editor.LeaveAsync();
+        await EndedAsync();
+        Assert.Equal("not_achieved", (string?)JsonNode.Parse(await File.ReadAllTextAsync(file))!["outcome"]);
+
+        Assert.Contains("start_run needs request and kind", (await server.CallAsync("start_run", new JsonObject { ["request"] = "x" })).Text);
+        foreach (var tool in (string[])["snapshot", "probe", "run_harness"])
+            Assert.Contains("has ended (the game went away", (await server.CallAsync(tool, [])).Text);
+        var late = await server.CallAsync("report", Verdict("The gate never showed."));
+        Assert.False(late.Error, late.Text);
+        Assert.StartsWith("Reported. The run had already ended (the game went away", late.Text);
+        var again = await server.CallAsync("report", Verdict("Another."));
+        Assert.True(again.Error);
+        Assert.Contains(file, again.Text);
+        Assert.Equal("The gate never showed.", (string?)JsonNode.Parse(await File.ReadAllTextAsync(file))!["summary"]);
+
+        var restarting = server.CallAsync("start_run", Request);
+        await using var next = await FakeEditor.InvitedAsync(_rendezvous, _project);
+        Assert.Contains("Open the gate -> INCONCLUSIVE: The gate never showed.", (await restarting).Text);
+        Assert.StartsWith("Reported. You can stop now.", (await server.CallAsync("report", Verdict("The next one."))).Text);
+        Assert.Equal("The gate never showed.", (string?)JsonNode.Parse(await File.ReadAllTextAsync(file))!["summary"]);
+    }
+
+    [Test]
+    public async Task A_report_with_the_handle_of_an_ended_run_is_that_runs_while_the_next_one_goes_on()
+    {
+        var output = new LineOutput();
+        await using var server = Server(output);
+        var calls = new Modern(server, output);
+        var starting = calls.Invoke("start_run", Request);
+        await using var editor = await FakeEditor.InvitedAsync(_rendezvous, _project);
+        var first = Handle(await starting, "run_handle");
+        var folder = Assert.Single(Directory.GetDirectories(PlaytestRun.RunsFolder(_project)));
+        await editor.LeaveAsync();
+        await EndedAsync();
+
+        var restarting = calls.Invoke("start_run", Request);
+        await using var next = await FakeEditor.InvitedAsync(_rendezvous, _project);
+        var second = Handle(await restarting, "run_handle");
+        var later = Assert.Single(Directory.GetDirectories(PlaytestRun.RunsFolder(_project)).Except([folder]));
+        Task<JsonObject> Say(string? handle, string summary)
+        {
+            var report = Verdict(summary);
+            report["run_handle"] = handle;
+            return calls.Invoke("report", report);
+        }
+
+        Assert.Contains("does not match", Text(await Say("wrong", "Nobody's.")));
+        Assert.StartsWith("Reported. The run had already ended (the game went away", Text(await Say(first, "The gate never showed.")));
+        Assert.Equal("The gate never showed.",
+            (string?)JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(folder, "report.json")))!["summary"]);
+        Assert.Contains("has ended", Text(await Say(first, "Another.")));
+        Assert.Contains("does not match", Text(await calls.Invoke("snapshot", new JsonObject { ["run_handle"] = first })));
+        Assert.False(File.Exists(Path.Combine(later, "report.json")));
+        Assert.StartsWith("Reported. You can stop now.", Text(await Say(second, "The next one.")));
+    }
+
+    [Test]
+    public async Task Start_run_says_what_to_do_about_the_editor_it_could_not_take()
+    {
+        await using var server = Server(connectSeconds: 30);
+        using var other = new OtherProcess();
+        async Task<string> Refused()
+        {
+            var result = await server.CallAsync("start_run", Request);
+            Assert.True(result.Error);
+            Assert.StartsWith("The run didn't start: ", result.Text);
+            Assert.DoesNotContainSubstring("open the game's project", result.Text);
+            return result.Text;
+        }
+
+        Advert.Write(_rendezvous, Me, _project);
+        var theirs = new Invite("ws://127.0.0.1:1/v1/bridge", "c2VjcmV0", other.Pid, Rendezvous.Born(other.Pid), DateTimeOffset.UnixEpoch,
+            BridgeServer.Protocol, "editor-1");
+        Rendezvous.WriteInvite(_rendezvous, Me, theirs);
+        Assert.EndsWith($"is already in a run of another agent session (cluewren process {other.Pid}). "
+            + "Wait for it to finish, then call start_run again.", await Refused());
+
+        Advert.Write(_rendezvous, Me, _project, min: 1, max: 1);
+        Assert.EndsWith("tell the user to install the plugin and the cluewren command of the same release. Then call start_run again.",
+            await Refused());
+
+        Advert.Write(_rendezvous, Me, Directory.CreateDirectory(Path.Combine(_project, "Foo")).FullName);
+        Advert.Write(_rendezvous, other.Pid, Directory.CreateDirectory(Path.Combine(_project, "Bar")).FullName);
+        Assert.EndsWith("Pass `project` with the folder of the one to play. Then call start_run again.", await Refused());
+    }
+
+    [Test, NotInParallel]
+    public async Task Cluewren_run_tells_how_the_game_differs_and_what_its_error_log_leaves_out()
+    {
+        var played = "";
+        await using var editor = await FakeEditor.StartAsync(project => played = project, respond: (op, args) => op switch
+        {
+            "session" when args?["action"]?.GetValue<string>() == "start" => new JsonObject
+            {
+                ["ok"] = true, ["result"] = new JsonObject { ["running"] = true, ["notes"] = new JsonArray("Not saved: /Game/Door") },
+            },
+            "context" => new JsonObject
+            {
+                ["ok"] = true, ["result"] = new JsonObject
+                {
+                    ["project_dir"] = played, ["world"] = "Main", ["character"] = "Main:/Player", ["log_omits"] = "exceptions of C# code",
+                },
+            },
+            _ => null,
+        });
+        var folder = Directory.CreateDirectory(Path.Combine(_project, "run")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(folder, "harness.cs"), """
+            class Still : Harness
+            {
+                public override string Goal => "stand";
+                public override Task<Obs> Observe(Game game) => Task.FromResult(new Obs());
+                public override List<Option> Options(Obs obs) => [new("wait", "Stand still", (g, o) => Wait(g, 0.2))];
+                public override Status Status(Obs obs) => new("done", "stood");
+            }
+            """);
+        var (said, output, key) = (new StringWriter(), Console.Out, Environment.GetEnvironmentVariable(ApiKeys.TypeSafeKey));
+        Environment.SetEnvironmentVariable(ApiKeys.TypeSafeKey, "test-key");
+        Console.SetOut(said);
+        try
+        {
+            using var limit = new CancellationTokenSource(Patience);
+            Assert.Equal(0, await RunCommand.PlayAsync(editor.Link, folder, 5, SandboxMode.Auto, limit.Token));
+        }
+        finally
+        {
+            Console.SetOut(output);
+            Environment.SetEnvironmentVariable(ApiKeys.TypeSafeKey, key);
+        }
+        var text = said.ToString();
+        Assert.Contains("- Not saved: /Game/Door", text);
+        Assert.True(text.IndexOf("Not saved: /Game/Door", StringComparison.Ordinal) < text.IndexOf("sandbox: ", StringComparison.Ordinal), text);
+        Assert.Contains("Not in the game's error log: exceptions of C# code.", text);
+    }
+
     [Test]
     public async Task Closing_the_server_withdraws_the_invite_of_a_run_still_going()
     {

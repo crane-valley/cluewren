@@ -156,6 +156,11 @@ After upgrading from any 0.3.x release, run `cluewren connect claude` or `cluewr
 - A stall report says where the player stood when the observation holds the pose as `game.Batch` gives it.
 - `obs.Get` converts a number or a `GameValue` to the type asked for, and throws with the key and both types when it can't. `obs.Get<double>` of a whole number gave 0, as if the player were dead.
 - `cluewren test` and `cluewren run` name the option they refuse, and `test` says whether it is unknown, repeated or without its value.
+- `start_run` ends with the step that fits when another agent session plays the game, when several projects are open, or when the plugin and the command are of different releases. It said to open the project, which was open already.
+- `cluewren run` prints how the game that plays differs from the files on disk, such as assets that are not saved, and says after the episode which errors the game's log leaves out. It said neither, so a result could pass for one of the edited files.
+- A `report` sent after the run ended by itself, such as when the game was closed or the time was up, is kept once, with the same checks. It was refused, and the saved report and the briefings of later runs said that there was none.
+- `cluewren test` names what is wrong with its input: the property in `suite.json`, the rule that a case breaks or the file that is too large. It gave a position in the file or a list of things to check.
+- When the game or the editor crashes during a playtest, the reason says that the connection was lost and that it may have crashed or been closed. It said that the plugin did not come back after reloading.
 
 ## [0.3.4] - 2026-12-31
 

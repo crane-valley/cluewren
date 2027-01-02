@@ -725,6 +725,22 @@ public sealed class BridgeServerTests : IDisposable
         Assert.Contains("no longer kept", link.Closed);
     }
 
+    [Test]
+    public async Task A_lost_connection_that_does_not_come_back_says_the_game_or_editor_may_have_crashed()
+    {
+        await using var server = await StartAsync(TimeSpan.FromMilliseconds(50));
+        await using var plugin = await FakePlugin.ConnectAsync(server.Url, Secret, _project);
+        var link = await server.NextLinkAsync();
+        plugin.Socket.Abort();
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (link.Closed is null)
+        {
+            Assert.True(DateTime.UtcNow < deadline, "the link never closed");
+            await Task.Delay(20);
+        }
+        Assert.Equal("the connection was lost and didn't come back: the game or the editor may have crashed or been closed", link.Closed);
+    }
+
     static async Task<long> NextIdAsync(FakePlugin plugin)
     {
         using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(20));

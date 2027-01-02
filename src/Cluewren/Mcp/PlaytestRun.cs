@@ -68,6 +68,7 @@ public sealed partial class PlaytestRun : IAsyncDisposable
     DateTimeOffset? _harnessWritten;
     DateTimeOffset? _playStarted;
     JsonObject? _report;
+    JsonObject? _saved;
     int _described;
     string? _lookFailed;
     string? _unsaved;
@@ -162,8 +163,8 @@ public sealed partial class PlaytestRun : IAsyncDisposable
 
     // Godot answers context from the editor until its game runs, so the project is asked again once the game is up.
     // Nothing is written, filmed or announced before both answers name the folder the editor connected for.
-    public static async Task<string> StartGameAsync(BridgeLink link, string? level, CancellationToken ct) =>
-        (await StartSessionAsync(link, level, ct).ConfigureAwait(false)).Project;
+    public static async Task<IReadOnlyList<string>> StartGameAsync(BridgeLink link, string? level, CancellationToken ct) =>
+        (await StartSessionAsync(link, level, ct).ConfigureAwait(false)).Differences;
 
     static async Task<(string Project, string? ExportState, DateTime? PreviousSummary, List<string> Differences)> StartSessionAsync(
         BridgeLink link, string? level, CancellationToken ct)
@@ -733,7 +734,7 @@ public sealed partial class PlaytestRun : IAsyncDisposable
         try
         {
             if (Ended is not null)
-                return ToolResult.Say($"This run has ended ({Ended}). Tell the user its outcome; start_run starts another.", true);
+                return AfterEnd(tool, args);
             _busy = true;
             _lastCall = DateTimeOffset.UtcNow;
             var result = await DispatchAsync(tool, args, ct).ConfigureAwait(false);
@@ -751,6 +752,25 @@ public sealed partial class PlaytestRun : IAsyncDisposable
             _lastCall = DateTimeOffset.UtcNow;
             _one.Release();
         }
+    }
+
+    public ToolResult AfterEnd(string tool, JsonObject args)
+    {
+        if (_report is not null)
+            return ToolResult.Say($"Run {RunId} has ended ({Ended}); its report is {ReportFile}. Tell the user its outcome; "
+                + "start_run starts another.", true);
+        if (tool != "report")
+            return ToolResult.Say($"Run {RunId} has ended ({Ended}) without a report. Call report with what its episodes "
+                + $"showed: {ReportFile} says only that it ended. Then tell the user the outcome. No other tool works on this run; "
+                + "start_run starts another.", true);
+        if (Unfounded(args) is { } problem)
+            return ToolResult.Say($"Not reported: {problem.Why}{(problem.Next is null ? "" : $", and the run has ended ({Ended}). Report INCONCLUSIVE")}.", true);
+        _report = _saved!;
+        Fill(_report, args);
+        Save(_report);
+        return ToolResult.Say(_unsaved is null
+            ? $"Reported. The run had already ended ({Ended}); its report now has your outcome. You can stop now."
+            : $"The run had already ended ({Ended}), and your report couldn't be saved ({_unsaved}). Tell the user the outcome and the evidence. You can stop now.");
     }
 
     static double? Number(JsonObject args, string name) =>
@@ -849,29 +869,41 @@ public sealed partial class PlaytestRun : IAsyncDisposable
         return new ToolResult(picked.Text, picked.Jpegs);
     }
 
-    async Task<string> ReportAsync(JsonObject args, CancellationToken ct)
+    (string Why, string? Next)? Unfounded(JsonObject args)
     {
         if (Text(args, "summary") is null)
-            return "Not reported: summary must be a string.";
+            return ("summary must be a string", null);
         var outcome = (Text(args, "outcome") ?? "").Trim();
         var upper = outcome.ToUpperInvariant();
         if (_host.Episodes == 0 && upper != "INCONCLUSIVE")
-            return "Not reported: no run_harness episode has been played yet. Write harness.cs and run it: the outcome must rest on an "
-                + "episode in which Jev played (probes only check assumptions). Report INCONCLUSIVE if the game can't be played at all.";
+            return ("no run_harness episode has been played yet", " Write harness.cs and run it: the outcome must rest on an "
+                + "episode in which Jev played (probes only check assumptions). Report INCONCLUSIVE if the game can't be played at all.");
         if (_host.MostDecisions < MinDecisions && upper != "INCONCLUSIVE")
-            return $"Not reported: in no episode did Jev make {MinDecisions} decisions (the most: {_host.MostDecisions}). Options that "
+            return ($"in no episode did Jev make {MinDecisions} decisions (the most: {_host.MostDecisions})", " Options that "
                 + "run alone are a script, not Jev playing. Give Jev real choices: at its decision points offer 2+ legal options that are "
-                + "each a sensible thing to do now (e.g. which target, approach or action next, or keep going vs. something else), then run again.";
+                + "each a sensible thing to do now (e.g. which target, approach or action next, or keep going vs. something else), then run again.");
         if (Flag(args, "visual", false) && _described == 0 && upper is "CONFIRMED" or "DENIED")
             return _recorder.Missing is { } why
-                ? $"Not reported: the outcome rests on how something looks, and the game's picture can't be looked at in this run ({why}). Report INCONCLUSIVE, saying so."
-                : "Not reported: the outcome rests on how something looks, and no description of the episode's frames (frames, looked at by a "
-                  + $"describer subagent) backs it{(_lookFailed is null ? "" : $" (the last one failed: {_lookFailed})")}. Describe the episode's "
-                  + "moment (open questions), hold the description against what true and false would look like, then report.";
-        _report = new JsonObject();
+                ? ($"the outcome rests on how something looks, and the game's picture can't be looked at in this run ({why})", " Report INCONCLUSIVE, saying so.")
+                : ("the outcome rests on how something looks, and no description of the episode's frames (frames, looked at by a "
+                  + $"describer subagent) backs it{(_lookFailed is null ? "" : $" (the last one failed: {_lookFailed})")}", " Describe the episode's "
+                  + "moment (open questions), hold the description against what true and false would look like, then report.");
+        return null;
+    }
+
+    static void Fill(JsonObject report, JsonObject args)
+    {
         foreach (var field in new[] { "outcome", "summary", "evidence", "findings", "visual" })
             if (args[field] is { } value)
-                _report[field] = value.DeepClone();
+                report[field] = value.DeepClone();
+    }
+
+    async Task<string> ReportAsync(JsonObject args, CancellationToken ct)
+    {
+        if (Unfounded(args) is { } problem)
+            return $"Not reported: {problem.Why}.{problem.Next}";
+        _report = new JsonObject();
+        Fill(_report, args);
         await FinishAsync(null, ct).ConfigureAwait(false);
         return _unsaved is null ? "Reported. You can stop now."
             : $"The run has ended, but its report couldn't be saved ({_unsaved}). Tell the user the outcome and the evidence. You can stop now.";
@@ -940,17 +972,7 @@ public sealed partial class PlaytestRun : IAsyncDisposable
         report["kit"] = KitVersion;
         report["level_modified"] = inPlay;
         report["research_modified"] = research;
-        try
-        {
-            File.WriteAllText(Path.Combine(RunFolder, "report.json"),
-                report.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), Utf8);
-            File.WriteAllText(Path.Combine(_memory, KitFile), KitVersion, Utf8);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            _unsaved = e.Message;
-            Console.Error.WriteLine($"report of run {RunId} not saved: {e.Message}");
-        }
+        Save(_saved = report);
         Ended = stopped ?? "reported";
         try
         {
@@ -961,6 +983,23 @@ public sealed partial class PlaytestRun : IAsyncDisposable
         {
         }
         _link.Send(json => json.WriteString("type", "result"));
+    }
+
+    string ReportFile => Path.Combine(RunFolder, "report.json");
+
+    void Save(JsonObject report)
+    {
+        _unsaved = null;
+        try
+        {
+            File.WriteAllText(ReportFile, report.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), Utf8);
+            File.WriteAllText(Path.Combine(_memory, KitFile), KitVersion, Utf8);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _unsaved = e.Message;
+            Console.Error.WriteLine($"report of run {RunId} not saved: {e.Message}");
+        }
     }
 
     public async ValueTask DisposeAsync()

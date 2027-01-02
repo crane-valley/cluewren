@@ -536,6 +536,70 @@ public class PlaytestRunTests
         Assert.Equal(earlier, run.Opening.Contains("- runs/20250101-000000: Close the gate -> no report"));
     }
 
+    static JsonObject Report(string outcome, string summary) =>
+        new() { ["outcome"] = outcome, ["summary"] = summary, ["evidence"] = new JsonArray("trace1.jsonl, 4 s") };
+
+    static async Task<JsonNode> SavedAsync(PlaytestRun run) =>
+        JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(run.RunFolder, "report.json")))!;
+
+    [Test]
+    public async Task A_run_that_ended_by_itself_takes_one_report_with_the_same_checks()
+    {
+        await using var editor = await FakeEditor.StartAsync();
+        await using var run = await OpenAsync(editor, new RunRequest("The gate opens", "verify", TimeLimitMinutes: 0.001));
+        await run.WatchAsync(default).WaitAsync(TimeSpan.FromSeconds(30));
+        var placeholder = await SavedAsync(run);
+
+        Assert.Contains("Call report", (await run.CallAsync("snapshot", [])).Text);
+        var unplayed = await run.CallAsync("report", Report("CONFIRMED", "It opens."));
+        Assert.True(unplayed.Error);
+        Assert.StartsWith("Not reported: no run_harness episode has been played yet", unplayed.Text);
+        Assert.Contains("the run has ended (timed out)", unplayed.Text);
+        Assert.True(JsonNode.DeepEquals(placeholder, await SavedAsync(run)));
+
+        var taken = await run.CallAsync("report", Report("INCONCLUSIVE", "The gate never showed."));
+        Assert.False(taken.Error, taken.Text);
+        Assert.StartsWith("Reported. The run had already ended (timed out)", taken.Text);
+        var saved = await SavedAsync(run);
+        Assert.Equal("The gate never showed.", (string?)saved["summary"]);
+        Assert.Equal("trace1.jsonl, 4 s", (string?)Assert.Single(saved["evidence"]!.AsArray()));
+        foreach (var kept in (string[])["run", "prompt", "seconds", "episodes", "stopped", "client", "kit"])
+            Assert.True(JsonNode.DeepEquals(placeholder[kept], saved[kept]), kept);
+
+        foreach (var (tool, args) in new[] { ("report", Report("INCONCLUSIVE", "Another.")), ("snapshot", new JsonObject()) })
+        {
+            var refused = await run.CallAsync(tool, args);
+            Assert.True(refused.Error);
+            Assert.Contains("has ended (timed out)", refused.Text);
+            Assert.DoesNotContainSubstring("Call report", refused.Text);
+        }
+        Assert.True(JsonNode.DeepEquals(saved, await SavedAsync(run)));
+    }
+
+    [Test]
+    public async Task A_verdict_from_play_before_the_editor_closed_becomes_the_outcome()
+    {
+        await using var editor = await FakeEditor.StartAsync();
+        await using var run = await PlaytestRun.OpenAsync(editor.Link, new RunRequest("The gate opens", "verify"), new CannedJev("wait"),
+            "test", SandboxMode.Auto);
+        await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "harness.cs"), Still
+            .Replace("g.Press(\"Jmp\"); ", "", StringComparison.Ordinal).Replace("Wait(g, 0.2)", "Wait(g, 0)", StringComparison.Ordinal)
+            .Replace("Status(Obs obs) => new();", "Status(Obs obs) => ++_looks > 5 ? new(\"done\", \"seen\") : new(); int _looks;", StringComparison.Ordinal));
+        var played = await run.CallAsync("run_harness", new JsonObject { ["seconds"] = 5.0, ["restart"] = false });
+        Assert.Contains("Episode 1", played.Text);
+        await editor.LeaveAsync();
+        await run.WatchAsync(default).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal("INCONCLUSIVE", (string?)(await SavedAsync(run))["outcome"]);
+
+        var unseen = Report("CONFIRMED", "It opens.");
+        unseen["visual"] = true;
+        Assert.StartsWith("Not reported: the outcome rests on how something looks", (await run.CallAsync("report", unseen)).Text);
+        var taken = await run.CallAsync("report", Report("CONFIRMED", "It opens."));
+        Assert.StartsWith("Reported. The run had already ended (the game went away", taken.Text);
+        var saved = await SavedAsync(run);
+        Assert.Equal(("CONFIRMED", 1), ((string?)saved["outcome"], (int)saved["episodes"]!));
+    }
+
     [Test]
     public async Task A_call_waiting_behind_the_report_finds_the_run_ended()
     {
@@ -556,5 +620,7 @@ public class PlaytestRunTests
         var answer = await late;
         Assert.True(answer.Error, answer.Text);
         Assert.Contains("has ended", answer.Text);
+        Assert.True((await run.CallAsync("report", Report("INCONCLUSIVE", "Another."))).Error);
+        Assert.Equal("the gate never showed", (string?)(await SavedAsync(run))["summary"]);
     }
 }

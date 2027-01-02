@@ -61,6 +61,22 @@ public sealed class RegressionSuiteTests : IDisposable
     }
 
     [Test]
+    [Arguments("\"initial\":", "\"budget\":900,\"initial\":", "$.cases[0].budget")]
+    [Arguments("45", "\"45\"", "$.cases[0].timeoutSeconds")]
+    [Arguments("\"ready\"", "null", "$.cases[0].initial")]
+    [Arguments("\"initial\":\"ready\",", "\"initial\":\"ready\",\"initial\":\"ready\",", "initial")]
+    [Arguments("\"initial\":\"ready\",", "", "$.cases[0] has no initial")]
+    [Arguments("\"profile\":\"stateless\",", "", "has no profile")]
+    [Arguments("\"chest\"", "\"Chest\"", "device name, in id.")]
+    [Arguments("\"ready\"", "\"two--words\"", "in initial.")]
+    [Arguments("\"open\"", "\"com1\"", "in preconditions[0].")]
+    [Arguments("\"exit\"", "\"escape\\n\"", "in expectation.")]
+    [Arguments("\"open\"", "\"exit\"", "Case 1: exit is used twice")]
+    [Arguments("45", "301", "Case 1: timeoutSeconds must be 1 to 300.")]
+    public void Invalid_input_is_named(string from, string to, string named) =>
+        Assert.Contains(named, Assert.ThrowsExactly<TestError>(() => Parse(Manifest.Replace(from, to))).Detail);
+
+    [Test]
     public void Every_case_is_checked_before_selection()
     {
         var suite = Parse(Manifest);
@@ -68,7 +84,8 @@ public sealed class RegressionSuiteTests : IDisposable
         Assert.ThrowsExactly<TestError>(() => Parse(Manifest + " {}"));
         Assert.ThrowsExactly<TestError>(() => Parse("\uFEFF" + Manifest));
         var invalid = suite with { Cases = [suite.Cases[0], suite.Cases[0]] };
-        Assert.ThrowsExactly<TestError>(() => Parse(JsonSerializer.Serialize(invalid, TestJson.Format)));
+        Assert.Contains("Case 2: an earlier case has the id chest too",
+            Assert.ThrowsExactly<TestError>(() => Parse(JsonSerializer.Serialize(invalid, TestJson.Format))).Detail);
         Assert.ThrowsExactly<TestError>(() => Parse(JsonSerializer.Serialize(suite with { Cases = [] }, TestJson.Format)));
         Assert.ThrowsExactly<TestError>(() => Parse(JsonSerializer.Serialize(suite with { Cases = [null!] }, TestJson.Format)));
         Assert.False(TestSuite.Id(new string('a', 49)));
@@ -243,11 +260,29 @@ public sealed class RegressionSuiteTests : IDisposable
         foreach (byte[] bytes in new byte[][] { [0xff], [0xef, 0xbb, 0xbf, 97], new byte[1048577] })
         {
             File.WriteAllBytes(lib, bytes);
-            Assert.Equal(Reason.InvalidSuite, Assert.ThrowsExactly<TestError>(() => new SuiteFiles(root)).Reason);
+            var error = Assert.ThrowsExactly<TestError>(() => new SuiteFiles(root));
+            Assert.Equal(Reason.InvalidSuite, error.Reason);
+            Assert.Contains("chest/lib.cs.txt", error.Detail);
         }
         File.Delete(lib);
         File.Move(harness, Path.Combine(Path.GetDirectoryName(harness)!, "HARNESS.cs.txt"));
         Assert.Equal(Reason.InvalidPath, Assert.ThrowsExactly<TestError>(() => new SuiteFiles(root)).Reason);
+    }
+
+    [Test, RequiresWindows]
+    public void Test_files_over_the_total_are_refused_with_the_file_that_passed_it()
+    {
+        File.Delete(Fixture());
+        var tests = Path.Combine(_root, "CluewrenTests");
+        var suite = Parse(Manifest);
+        var cases = Enumerable.Range(1, 16).Select(n => suite.Cases[0] with { Id = $"case-{n}" }).ToArray();
+        File.WriteAllBytes(Path.Combine(tests, "suite.json"), JsonSerializer.SerializeToUtf8Bytes(suite with { Cases = cases }, TestJson.Format));
+        foreach (var test in cases)
+            File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(Path.Combine(tests, test.Id)).FullName, "harness.cs.txt"), new byte[1 << 20]);
+        using var root = new LocalFolder(_root);
+        var error = Assert.ThrowsExactly<TestError>(() => new SuiteFiles(root));
+        Assert.Equal(Reason.InvalidSuite, error.Reason);
+        Assert.Equal("The test files have more than 16 MiB in total, counted up to case-16/harness.cs.txt.", error.Detail);
     }
 
     [Test, RequiresWindows]
